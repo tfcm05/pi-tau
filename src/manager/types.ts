@@ -41,6 +41,11 @@ export interface ManagedRun {
   args?: unknown;
   /** 恢复用的累积 agent 结果（确定性调用索引 -> 结果）。 */
   journal: JournalEntry[];
+  /**
+   * 侧文件至少失败过一次写入。仍不抛错（运行继续），但日志/UI 已可见；
+   * resume 不得假设 paid 结果可重放，直到 journalStatus 为 complete。
+   */
+  journalFragile?: boolean;
   /** 本运行最近一次持久化 checkpoint 转移。 */
   checkpoint: WorkflowCheckpoint | undefined;
   /** 该运行积极执行时持有的跨进程执行租约。 */

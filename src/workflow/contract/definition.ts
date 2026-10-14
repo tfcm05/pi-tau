@@ -458,7 +458,7 @@ const capabilities: readonly CapabilityDescriptor[] = [
     lifecycle: PRESENT_AT,
     signature: null,
     optionShape: null,
-    constraints: ["globals that depend on the Node version are not project-owned workflow APIs", "the VM realm runs inside a dedicated worker thread (RPC over postMessage / SharedArrayBuffer+Atomics), capped at 1000ms of synchronous execution; it is process-isolated from the host but not a general-purpose security sandbox"],
+    constraints: ["globals that depend on the Node version are not project-owned workflow APIs", "the VM realm runs inside a dedicated worker_threads Worker (RPC over postMessage / SharedArrayBuffer+Atomics), with sync execution capped at 1000ms and Worker resourceLimits; this is thread+vm accident isolation for determinism, not OS process isolation or a security sandbox (agent() RPC still reaches host tools)"],
     enforcementOwner: "node:vm",
     runtimeBinding: null,
     behaviorEvidence: ["tests/workflow-capability-contract.test.ts", "tests/workflow-manager.test.ts"],

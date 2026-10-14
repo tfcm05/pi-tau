@@ -19,6 +19,9 @@
 agent() 重放缓存（journal）继续住独立的追加式侧文件
 `<runId>.journal.jsonl`（见 `src/infra/persistence/journal.ts`），与事件日志
 互不隶属：事件日志记录运行状态的增量，journal 侧文件是恢复重放的专用通道。
+侧文件追加失败不抛错、不中止运行，但会写入运行日志并标记 `journalFragile`；
+**仅当头上的 `journalStatus` 为 `complete` 时**，resume 才保证免重花已付费
+agent 的 token（`partial` 会重跑缺口）。
 
 ## 提交与恢复
 

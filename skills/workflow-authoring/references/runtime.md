@@ -5,7 +5,9 @@
 <a id="script-envelope"></a>
 
 - A workflow script is a plain JavaScript module. The only legal export is the literal `export const meta = { name, description }`; the rest of the body runs inside an async function and no other `export` is allowed.
-- The script runs in a constrained VM sandbox inside a dedicated worker thread: `import`, `require()`, filesystem modules, `Date.now()`, `Math.random()`, and no-argument `new Date()` are unavailable, and synchronous execution is capped at 1000ms. Pass uncertainty (timestamps, randomness) through `args`.
+- The script runs in a constrained VM realm inside a dedicated `worker_threads` Worker (with Worker heap `resourceLimits`): `import`, `require()`, filesystem modules, `Date.now()`, `Math.random()`, and no-argument `new Date()` are unavailable, and synchronous execution is capped at 1000ms. This is thread+vm accident isolation for determinism—not OS process isolation or a security sandbox against hostile scripts (`agent()` RPC still reaches host tools). Pass uncertainty (timestamps, randomness) through `args`.
+- Journal sidecar write failures are logged on the run; resume skips re-spending tokens only when `journalStatus` is `complete`.
+- `agent({ isolation: "worktree" })` fails closed if the worktree cannot be created (`reason` is in the error). `keepWorktree` defaults to `true` (retain under `.pi/worktrees/` for merge); set `false` to delete after the call.
 - Complete runnable skeleton: [phased-budgets.js](../examples/phased-budgets.js).
 
 ## Runtime-provided API

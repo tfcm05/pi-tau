@@ -64,10 +64,7 @@ test("parallel：结果按输入顺序返回", async () => {
 });
 
 test("parallel 拒绝 promise 数组", async () => {
-  // 契约要求传入函数而非 promise。注意这里断的是 worker 侧实际抛出的文字：
-  // 宿主那份 parallel() 有一句「Wrap each call: () => agent(...)」的引导，
-  // 但脚本跑在 worker 里、拿不到宿主实现，所以那句引导是够不到的死码，
-  // 实测抛出的是 "thunk is not a function"。
+  // 契约要求传入函数而非 promise。worker 侧 parallelLocal 已给出与宿主一致的引导文案。
   const { result } = await run<{ message: string }>(`
     try {
       await parallel([Promise.resolve(1)])
@@ -76,7 +73,8 @@ test("parallel 拒绝 promise 数组", async () => {
       return { message: String(error && error.message) }
     }
   `);
-  assert.match(result.message, /thunk is not a function/);
+  assert.match(result.message, /expects an array of functions, not promises/);
+  assert.match(result.message, /Wrap each call/);
 });
 
 test("pipeline：每个 stage 收到前值、原 item 与下标，逐阶段串行", async () => {

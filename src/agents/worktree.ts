@@ -1,8 +1,18 @@
 /**
- * 每个代理独立的 git worktree 隔离。代理请求 `isolation: "worktree"` 时，
- * 它在自己分支上的临时 worktree 中运行，并行代理因此可以无冲突地
- * 编辑相同文件。结果不会自动合并——暴露路径交由调用方检查，
- * 隔离不可行时，回落为记录日志的空操作。
+ * 每个代理独立的 git worktree 隔离。
+ *
+ * `createWorktree()` 是库级 API：非 git 仓或 `worktree add` 失败时返回
+ * `{ isolated: false, cwd: baseCwd, reason }`，不抛错——调用方必须检查
+ * `isolated` / `reason`。
+ *
+ * 脚本侧 `agent({ isolation: "worktree" })`（见 `workflow/agent-call`）在
+ * `isolated === false` 时 **fail-closed**：抛出带 `reason` 的 WorkflowError，
+ * 不会静默共享工作树。
+ *
+ * `keepWorktree`（agent 选项，默认 true）：为 true 时保留
+ * `<repo>/.pi/worktrees/<id>/` 与分支供事后合并/检视；显式
+ * `keepWorktree: false` 时在 agent 返回后 `removeWorktree` 清理。
+ * 长跑大量并行时请设 false，或自行定期清理 `.pi/worktrees/`。
  */
 
 import { execFile } from "node:child_process";

@@ -12,8 +12,10 @@
  * （崩溃半行、人工编辑、旧版本）一律跳过；应有几条由计数哨兵
  * （PersistedRunState.journalSidecarCount）给出，对不上即 "partial"。
  *
- * 写侧文件是尽力而为的通道：任何失败都不冒泡——journal 只是加速恢复，
- * 不该让运行失败或杀死会话。
+ * 写侧文件失败时本模块仍返回 false、不抛错（避免一次磁盘故障杀死会话），
+ * 但调用方必须把失败变成可观测信号（运行日志 / UI）。只有侧文件完整
+ * （journalStatus: "complete"）时，resume 才保证免重跑已付费 agent；
+ * 写入失败会导致哨兵与侧文件不一致，恢复时按 partial 重跑缺口。
  */
 
 import { join } from "node:path";
@@ -85,7 +87,23 @@ function decodeJournalLine(line: unknown): PersistedJournalEntry | null {
   return entry;
 }
 
-/** 尽力追加若干条（单次 append，多行一并写入）。失败返回 false，绝不抛错。 */
+
+/**
+ * 侧文件写入失败时写入运行日志 / UI 的稳定文案。
+ * resume 免重花 token 仅在 journalStatus 为 complete 时成立。
+ */
+export function journalAppendFailureMessage(runId: string, sidecarPath?: string): string {
+  const where = sidecarPath ? ` (${sidecarPath})` : "";
+  return (
+    `journal sidecar write failed for run ${runId}${where}: ` +
+    "paid agent results may not replay on resume until journalStatus is complete"
+  );
+}
+
+/**
+ * 尽力追加若干条（单次 append，多行一并写入）。失败返回 false，绝不抛错。
+ * 调用方（manager/execute）必须在 false 时记日志并标记 journalFragile。
+ */
 export function appendJournalEntries(
   fs: PersistenceFsLayer,
   runsDir: string,

@@ -9,10 +9,11 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { defaultPersistenceFs } from "../src/infra/persistence/fs.js";
+import { defaultPersistenceFs, resolvePersistenceFs } from "../src/infra/persistence/fs.js";
 import {
   appendJournalEntries,
   deleteJournalSidecar,
+  journalAppendFailureMessage,
   journalRunCoverage,
   journalSidecarPath,
   JOURNAL_RECORD_VERSION,
@@ -153,4 +154,24 @@ test("deleteJournalSidecar 幂等，且侧文件不会比主文件活得久", ()
     assert.equal(readJournalSidecar(fs, runsDir, "run8"), null);
     assert.equal(deleteJournalSidecar(fs, runsDir, "run8"), false, "第二次没东西可删");
   });
+});
+
+test("appendJournalEntries 失败返回 false 且不抛错", () => {
+  withRunsDir((runsDir) => {
+    const failingFs = resolvePersistenceFs({
+      appendFileSync: () => {
+        throw new Error("ENOSPC");
+      },
+    });
+    const ok = appendJournalEntries(failingFs, runsDir, "run-fail", [entry(0, "x")]);
+    assert.equal(ok, false);
+    assert.equal(readJournalSidecar(fs, runsDir, "run-fail"), null, "失败时不应留下半成品（抛在 append 前）");
+  });
+});
+
+test("journalAppendFailureMessage 说明 complete 才免重花", () => {
+  const msg = journalAppendFailureMessage("abc", "/tmp/abc.journal.jsonl");
+  assert.match(msg, /journal sidecar write failed for run abc/);
+  assert.match(msg, /\/tmp\/abc\.journal\.jsonl/);
+  assert.match(msg, /journalStatus is complete/);
 });
