@@ -1,0 +1,277 @@
+把你的一个请求变成一份 JavaScript 编排脚本：把工作扇出到彼此隔离的子代理、把每个任务路由到合适的模型、交叉核验结果、最终返回一份综合答案。中间产物保存在脚本变量里，而不是塞满你的对话上下文。
+
+专为**大型重构、并行任务分发、全库审计、带来源核验的研究**而设计——这些工作单靠一个 agent、一个上下文窗口装不下。
+
+## 快速上手
+
+```text
+/plan 审计 src/routes/ 下所有路由，找出缺失鉴权检查的路由
+```
+
+规划模式把编排权集中在主会话：它只允许写入规划产物（agentType 定义、saved 工作流脚本）；探索侦察以 saved 工作流形式运行。每次分发都留在规划模式内，因此主会话能够规划多轮级联——例如 探索 → 实现 → 验证——由每轮回传的结果驱动，直到显式输出 `[PLAN COMPLETE]`。
+
+进入规划模式只走 `/plan <任务>`。正文里出现 plan / plans 不会进入，也没有意图确认轮。`/deep-research` 和 `workflow` 工具是另外的入口；工具描述里的「优先在规划模式里调用」只是给模型的提示，执行路径不会因此拒绝。`/plan off` 退出规划模式且不分发；`/plan permission` 放开 bash 白名单与 write/edit 路径限制。
+
+## 工作原理
+
+1. **编排（Orchestrate）**——Pi 用 `agent()`、`parallel()`、`pipeline()` 和 `phase()` 写出一份确定性的 JavaScript 工作流。
+2. **扇出（Fan out）**——全新的子代理会话并发运行，可选地使用不同模型或隔离的 git worktree。
+3. **验证并返回（Verify and return）**——工作流交叉核验发现、记录已完成工作以便恢复，并交付一个结果。
+
+编排本身就是普通 JavaScript：
+
+```js
+export const meta = {
+  name: 'auth_audit',
+  description: '找到缺少鉴权检查的路由并验证发现',
+  phases: [{ title: 'Scan' }, { title: 'Review' }, { title: 'Verify' }],
+}
+
+phase('Scan')
+const files = await agent('列出 src/routes/ 下的所有路由文件。', { tier: 'small' })
+
+phase('Review')
+const findings = await parallel(
+  files.split('\n').filter(Boolean).map((file) =>
+    () => agent(`审计 ${file} 是否缺少鉴权检查。`, {
+      tier: 'medium',
+      isolation: 'worktree',
+    }),
+  ),
+)
+
+phase('Verify')
+return await agent(
+  '综合并复核这些发现：\n' + findings.join('\n\n'),
+  { tier: 'big' },
+)
+```
+
+## 为什么用它
+
+- **真正的并行编排**——一个编排脚本可同时扇出最多 16 个、总计 1000 个子代理。
+- **按 agent 路由模型**——用 `small`、`medium` 或 `big` 档位，或指定确切的 provider/model 与思考层级。
+- **带日志的恢复（Journaled resume）**——中断后重放已完成的 agent，无需重跑、也无需再花它们的 token。编排器还能用**编辑过的脚本**恢复（`resumeFromRunId`）。缺省 `resumeMode` 是 `prefix`：未改动的 `agent()` 调用从缓存重放，第一个改过、新加或没跑完的调用之后全部重跑。`replay-completed` 多一件事：同一次 `parallel()` / `pipeline()` 里已经做完的调用可以跨过没跑完的缺口；改过的调用仍会让它后面全部重跑。
+- **Git worktree 隔离**——用 `isolation: "worktree"` 让并行 agent 在一次性分支上安全编辑。
+- **用量可量化**——报告每个子代理会话的真实 token 与费用；只在需要时添加 run/phase/agent 预算。
+- **后台运行可见**——从进度面板或 `/workflows` 导航器查看阶段、agent、模型、fresh/缓存 token、费用和实时 tok/s。
+- **质量模式**——用 `verify()`、`judgePanel()`、`loopUntilDry()` 和 `completenessCheck()` 组合，而不用自己重建评审循环。
+- **可复用的工作流**——把任何一次运行保存为命令，并从其他工作流中调用 saved 工作流。
+
+## 架构分层
+
+主干依赖单向无环：`commands → manager → workflow → agents → infra`。`ui` 与 `plan` 是旁路：`ui` 只被入口层引用，`plan` 依赖 `manager` 与 `workflow/patterns`，底层模块不依赖 `plan`。`manager` 不 import `agents`；`new WorkflowAgent` 只在 `workflow/run.ts`。
+
+```mermaid
+flowchart TD
+    EXT["pi-extension.ts<br/>扩展入口（注册工具/命令）"] --> CMD["commands/<br/>斜杠命令 · workflow 工具"]
+    CMD --> MGR["manager/<br/>运行生命周期：启动/暂停/恢复/事件"]
+    CMD --> UI["ui/<br/>进度面板 · 导航器 · 结果投递"]
+    PLAN["plan/<br/>/plan 规划分发（旁路）"] --> MGR
+    MGR --> WF["workflow/<br/>脚本解析 + vm 沙箱执行器"]
+    WF --> AG["agents/<br/>子代理执行单元"]
+    UI -.读取状态.-> MGR
+    MGR --> INFRA["infra/<br/>runtime · persistence · models"]
+    WF --> INFRA
+    AG --> INFRA
+    PLAN --> WF
+```
+
+一次运行的数据流：
+
+```mermaid
+flowchart LR
+    A["workflow 工具<br/>（script / saved 名 / 内置名）"] --> B["parseWorkflowScript<br/>静态解析 meta 与调用"]
+    B --> M["WorkflowManager<br/>生命周期 · 预算 · 租约 · 暂停/恢复"]
+    M --> C["runWorkflow<br/>vm 沙箱"]
+    C -->|"agent()"| E["WorkflowAgent<br/>隔离子会话 + 模型路由"]
+    E --> F["journal 逐条记录<br/>已付费结果"]
+    F --> G[("~/.pi/workflows/<br/>projects/&lt;slug&gt;-&lt;hash&gt;/")]
+    M --> H["进度面板 /<br/>/workflows 导航器"]
+    M --> I["结果投递 +<br/>workflow:lifecycle 事件"]
+```
+
+每个目录另有自己的 `README.md` 说明内部分层与对外接口；总览见 [`src/README.md`](./src/README.md)。
+
+## 对外接口
+
+| 接口 | 形式 | 说明 |
+| --- | --- | --- |
+| Pi 扩展入口 | `src/pi-extension.ts` 默认导出 `extension(pi)` | 注册 `workflow` / `workflow_control` 工具与全部斜杠命令；处理会话开始/结束与 reload 交接 |
+| 宿主工具 | `workflow`、`workflow_control` | 启动/恢复运行；`list` / `status` / `pause` / `resume` / `stop` 控制。宿主有 `tool_search` 时延迟暴露，没有则会话开始时强制激活；运行一开始会激活控制工具。`workflow` 另附结构化结果，模型看到的正文不变 |
+| 斜杠命令 | `/plan`、`/workflows*`、`/workflows-models` 等 | 见下文「命令与运行控制」 |
+| 库 API | `src/index.ts` 汇总导出 | 执行（`parseWorkflowScript` / `runWorkflow`）、运行管理（`WorkflowManager`）、持久化（`createRunPersistence` / settings / saved / paths）、模型路由（tier / spec / pre-spawn）、UI（display / navigator / panel）、规划模式（`registerPlanMode` 等）、能力契约（`WORKFLOW_CAPABILITY_CONTRACT`）。**未导出的文件视为内部实现** |
+| 生命周期事件 | `pi.events` 订阅 `workflow:lifecycle` | `started` / `resumed` / `paused` / `completed` / `failed` / `stopped` |
+| 设置文件 | 三档叠加（后者胜出） | 全局默认 `~/.pi/workflows/settings.json` → 仓内 `<cwd>/.pi/workflows/settings.json` → 项目 `~/.pi/workflows/projects/<slug>-<hash>/settings.json`；模型档位 `model-tiers.json`（全局 + 项目两档）。`PI_CODING_AGENT_DIR` 非空时，`~/.pi/workflows` 改为该配置目录下的 `workflows/`，仓内路径不变。项目键见下文 |
+| 运行存储 | `~/.pi/workflows/projects/<slug>-<hash>/` | 版本化运行记录（头 + 增量事件日志）、journal 侧文件、锁、项目级 saved；仓库之外，已结束运行每项目保留最近 300 条。`<slug>` 是工作目录 basename（小写，非 `[a-z0-9._-]` 折成 `-`，最长 48），`<hash>` 是绝对路径 sha256 的前 12 位。用户级 saved 在 `~/.pi/workflows/saved/`。协议详见 [docs/run-storage.md](./docs/run-storage.md) |
+| 脚本侧接口 | 沙箱全局函数 | `agent()` / `parallel()` / `phase()` / `verify()` 等，完整签名见下文「支持的工作流能力」 |
+
+## 支持的工作流能力
+
+已安装的扩展会从其可执行能力约定生成这份紧凑索引。阅读随附的 `workflow-authoring` 技能，了解约束、生命周期指引和可改造的示例；已配置的 route 与 agentType 值仍是环境相关的。
+
+<!-- BEGIN GENERATED SUPPORTED WORKFLOW CAPABILITIES -->
+| Name | Classification | Signature | Options and defaults |
+| --- | --- | --- | --- |
+| agent | runtime-global | `agent(prompt, options?) => Promise<string \| structured value \| null>` | `label`: string (optional, default derived from phase and call count)<br>`phase`: string (optional, default the current phase)<br>`schema`: plain JSON Schema (optional)<br>`model`: string (optional)<br>`thinking`: "off" \| "minimal" \| "low" \| "medium" \| "high" \| "xhigh" \| "max" (optional)<br>`tier`: string (optional)<br>`isolation`: "worktree" \| false (optional)<br>`keepWorktree`: boolean (optional, default true)<br>`cwd`: string (optional)<br>`thread`: string (optional)<br>`agentType`: string (optional)<br>`timeoutMs`: number \| null (optional, default run timeout; null disables)<br>`retries`: number (optional, default run retry count) |
+| parallel | runtime-global | `parallel(thunks) => Promise<Array<unknown \| null>>` | — |
+| pipeline | runtime-global | `pipeline(items, ...stages) => Promise<Array<unknown \| null>>` | — |
+| workflow | runtime-global | `workflow(savedNameOrScript, childArgs?) => Promise<unknown>` | — |
+| verify | runtime-global | `verify(item: unknown, options?: { reviewers?: number; threshold?: number; lens?: string \| string[] }) => Promise<{ real: boolean; realCount: number; total: number; votes: Array<{ real: boolean; reason?: string }> }>` | `reviewers`: number (optional, default 2)<br>`threshold`: number (optional, default 0.5)<br>`lens`: string \| string[] (optional) |
+| judgePanel | runtime-global | `judgePanel(attempts: unknown[], options?: { judges?: number; rubric?: string }) => Promise<{ index: number; attempt: unknown; score: number; judgments: Array<{ score: number; reason?: string }> } \| undefined>` | `judges`: number (optional, default 3)<br>`rubric`: string (optional, default "overall quality and correctness") |
+| loopUntilDry | runtime-global | `loopUntilDry(options: { round: (roundIndex: number) => unknown[] \| Promise<unknown[]>; key?: (item: unknown) => string; consecutiveEmpty?: number; maxRounds?: number }) => Promise<unknown[]>` | `round`: (roundIndex: number) => unknown[] \| Promise<unknown[]> (required)<br>`key`: (item: unknown) => string (optional, default JSON.stringify)<br>`consecutiveEmpty`: number (optional, default 2)<br>`maxRounds`: number (optional, default 50) |
+| completenessCheck | runtime-global | `completenessCheck(taskArgs: unknown, results: unknown) => Promise<{ complete: boolean; missing?: string[] } \| null>` | — |
+| retry | runtime-global | `retry(thunk: (attempt: number) => unknown \| Promise<unknown>, options?: { attempts?: number; until?: (result: unknown) => boolean }) => Promise<unknown>` | `attempts`: number (optional, default 3)<br>`until`: (result: unknown) => boolean (optional, default accepts the first result when omitted) |
+| gate | runtime-global | `gate(thunk: (feedback: string \| undefined, attempt: number) => unknown \| Promise<unknown>, validator: (value: unknown) => { ok: boolean; feedback?: string } \| Promise<{ ok: boolean; feedback?: string }>, options?: { attempts?: number }) => Promise<{ ok: boolean; value: unknown; attempts: number }>` | `attempts`: number (optional, default 3) |
+| checkpoint | runtime-global | `checkpoint(prompt, options?) \| checkpoint({ kind, checkpointId, payload }) => Promise<unknown>` | `default`: unknown (optional, default true when there is no UI and the option is omitted)<br>`headless`: "default" \| "abort" (optional, default "default")<br>`kind`: "confirm" \| "input" \| "select" (optional, default "confirm")<br>`choices`: string[] (optional)<br>`timeoutMs`: number (optional) |
+| log | runtime-global | `log(message) => void` | — |
+| phase | runtime-global | `phase(title, options?) => void` | `budget`: number (optional) |
+| args | runtime-global | `args: unknown` | — |
+| cwd | runtime-global | `cwd: string` | — |
+| process | runtime-global | `process: { cwd(): string }` | — |
+| budget | runtime-global | `budget: { total, spent(), remaining() }` | — |
+| script | workflow-tool-input | `script?: string` | — |
+| name | workflow-tool-input | `name?: string` | — |
+| args | workflow-tool-input | `args?: unknown` | — |
+| background | workflow-tool-input | `background?: boolean = true` | — |
+| maxAgents | workflow-tool-input | `maxAgents?: number = 1000` | — |
+| concurrency | workflow-tool-input | `concurrency?: number` | — |
+| agentRetries | workflow-tool-input | `agentRetries?: number = configured value or 0` | — |
+| agentTimeoutMs | workflow-tool-input | `agentTimeoutMs?: number = configured default or unbounded` | — |
+| tokenBudget | workflow-tool-input | `tokenBudget?: number = configured default or unlimited` | — |
+| resumeFromRunId | workflow-tool-input | `resumeFromRunId?: string` | — |
+| resumeMode | workflow-tool-input | `resumeMode?: "prefix" \| "replay-completed" = "prefix"` | — |
+<!-- END GENERATED SUPPORTED WORKFLOW CAPABILITIES -->
+
+## 内置工作流
+
+```text
+/deep-research <问题>         带来源核验的网络研究，含引用
+/plan <任务>                   受限规划，然后作为工作流分发
+```
+
+扩展内置两种精选模式，且都能通过 `workflow` 工具按名字调用——Pi 能识别可分解的请求并直接运行匹配的模式：
+
+- **`deep-research`**——`{ question, angles?, minSupport? }`：用交叉核验的网络来源研究一个问题。研究 agent 会带上两个真正能联网的工具——`web_search`（Bing 检索，`count` 默认 6、最多 10 条）和 `web_fetch`（抓取 URL、剥掉 HTML 返回正文，默认截断到 6000 字符）。它们尽力把请求做好，同时也守住边界：只允许公网 `http`/`https`（私网、环回、链路本地一概拒绝），重定向最多跟 5 跳且每跳复查，响应体最多 2MB，单次请求超时 15 秒。
+- **`plan`**——「主会话规划、工作流执行」的执行层：`{ tasks: [...], context? }` 把已规划好的任务并行扇出，返回逐任务 ledger。
+
+`/plan <任务>` 是同一概念的交互入口：它为一个任务进入规划模式（参照官方 plan-mode 示例改造，适配分发）——会话可自由读取和搜索代码库，但写入被限制为规划产物（agentType 定义和 saved 工作流脚本）。每轮先输出一份 `Design:` 文档——规划者写明整体方案、带理由的关键决策和约束——随后是 `Tasks:` / `Agents:` / `Script:` 计划；所有分段都被自动提取，设计文档作为共享上下文传给每个被分发的 agent。在敲定计划之前，规划者还能与你交互：`[PLAN CHOOSE]` 请求会弹出选择面板，供你在候选方案（含推荐）间选择；`[PLAN ASK]` 请求会弹出输入框用于澄清——你的回答会被回传（`plan-mode-answer`），规划继续。pi 会提供选项：把计划作为后台工作流分发（进度见 `/workflows`）、继续规划，或修改计划。分发后规划模式保持激活：回传的结果驱动下一轮——规划者迭代（探索 → 规划 → 分发 → 审阅结果 → 再规划），直到模型输出 `[PLAN COMPLETE]` 或你执行 `/plan off`。`/plan permission` 可以放开 bash 白名单与 write/edit 路径。菜单还能开启**自动级联**，后续每轮直接分发不再询问。
+
+规划态持久化：进入/退出、权限与轮次变更时向 transcript 追加 `plan-session` 快照（`task`、`cascade`、`round`、`allowPermission`）。每次 `session_start`（含 reload/resume/startup）从最新 `active: true` 快照恢复；无快照或 `active: false`（如 `/plan off`、`/new`）则规划模式关闭。
+
+saved 工作流在与内置工作流同名时总是胜出——无论是斜杠命令路径还是自然语言路径——因此保存你自己的 `deep-research` 会在所有地方遮蔽内置版本。
+
+## 命令与运行控制
+
+Pi 可以直接用 `workflow_control` 工具管理后台运行，而不必让你敲命令。它支持 `list`、`status`、`pause`、`resume` 和 `stop`；针对具体运行的操作使用工作流启动时返回的规范 run ID。状态输出包含运行状态、当前阶段、agent 数量、活动标签和累计 token 数。
+
+| 命令 | 用途 |
+| --- | --- |
+| `/workflows` | 打开交互式运行导航器 |
+| `/workflows status <id>` | 观察一次运行，完成时打印其结果 |
+| `/workflows pause\|resume\|stop\|rm <id>` | 控制一次运行 |
+| `/workflows save <name>` | 把最新脚本保存为可复用命令 |
+| `/plan <任务>` | 受限规划，多轮分发（级联直到 `[PLAN COMPLETE]`/`/plan off`） |
+| `/plan off` | 退出规划模式且不分发 |
+| `/plan permission [on\|off]` | 放开（或恢复）当前规划会话的 bash 白名单与 write/edit 路径限制；无参则切换 |
+| `/workflows-progress compact\|detailed\|status\|max <N>` | 实时面板的详细程度（detailed 模式下每阶段最多显示的 agent 数） |
+| `/workflows-models` | 查看模型档位与思考层级的映射 |
+
+导航器按键：`↑/↓` 选择 · `PgUp/PgDn` 翻页 · `Home/End` 跳转 · `/` 过滤（运行按名称/ID/状态，已保存工作流按名称/描述）· `enter/→` 打开 · `esc/←` 返回。过滤即时更新可见列表，`enter` 提交草稿；过滤编辑中 `esc` 取消草稿但保留已提交的查询，浏览中 `esc` 先清过滤、再按一次才返回/关闭。运行上 `p` 暂停、`x` 停止（均再按确认）、`r` 重启、`s` 保存，查看阶段/agent/详情时仍绑定该运行。已保存工作流上 `r` 重命名、`x` 删除（再按确认）；重命名 `enter` 提交、`esc` 取消；名称不能含空白、控制字符或路径分隔符。`q` 退出。
+
+agent 详情默认使用紧凑摘要：已完成的 agent 显示最终结果，活跃 agent 显示提示词和最近两条历史事件。按 `enter` 打开完整的语法高亮翻页器；翻页器内用 `j/k` 或 `↑/↓` 逐行、`PgUp/PgDn` 翻页、`g/G` 跳到首尾、`t` 切换实时尾随模式。
+
+## 运行时参考
+
+| 全局函数 | 作用 |
+| --- | --- |
+| `agent(prompt, opts)` | 派生一个隔离子代理；可选用 JSON Schema 校验其结果 |
+| `parallel(thunks)` | 并发运行 `() => agent(...)` thunks，保持输入顺序 |
+| `pipeline(items, ...stages)` | 让 items 依次流过各阶段 |
+| `phase(title, { budget? })` | 在实时视图中给工作分组，并可设置阶段预算 |
+| `verify` / `judgePanel` | 交叉核验一个结果，或挑选最佳候选 |
+| `loopUntilDry` / `completenessCheck` | 反复发现，直到不再出现新发现 |
+| `workflow(name, args)` | 内联运行一个 saved 工作流 |
+| `checkpoint(prompt, opts)` | 添加一个带日志的人工审批闸门 |
+| `budget` | 查看已花的真实 token 与剩余额度 |
+
+| agent 选项 | 说明 |
+| --- | --- |
+| `tier` | `small`、`medium` 或 `big` 模型路由 |
+| `model` | 确切的 `provider/modelId` 或 `provider/modelId:thinking`；覆盖 `tier` |
+| `agentType` | 命名角色、工具与模型的定义 |
+| `isolation` | 使用 `"worktree"` 实现无冲突的并行编辑 |
+| `schema` | 用于校验结构化结果的 JSON Schema |
+| `label` / `phase` | 展示标签与阶段覆盖 |
+| `timeoutMs` / `retries` | 可选的单 agent 超时与可恢复失败重试 |
+
+除非设置 `schema`，否则 `agent()` 解析为纯文本——仅仅让模型「返回 JSON」的提示词不会改变这一点，而且从未解析的文本上读字段会静默失败（得到 `undefined` 而不是报错），这可能让整组 `parallel()` 调用看起来「全部成功」，实际每个结果都不可用。未设置 schema 时要防御性地解析和校验，并标记无法解析的内容而不是丢弃它：
+
+```js
+function parseOrFlag(text, requiredKeys) {
+  const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  try {
+    const value = JSON.parse(fence ? fence[1] : text);
+    if (value && typeof value === "object" && requiredKeys.every((k) => k in value)) return { ok: true, value };
+  } catch {
+    // fall through
+  }
+  return { ok: false, raw: text };
+}
+```
+
+只要结果形状对下游重要，就优先用 `schema`（JSON Schema 校验 + 有界修复），而不是临时解析。
+
+<details>
+<summary><strong>模型档位与运行控制</strong></summary>
+
+模型档位位于 `~/.pi/workflows/model-tiers.json`，项目文件 `~/.pi/workflows/projects/<slug>-<hash>/model-tiers.json` 覆盖全局（项目键优先），接受 Pi CLI 风格思考后缀：
+
+```json
+{
+  "tiers": {
+    "small": "openai-codex/gpt-5.4-mini:low",
+    "medium": "openai-codex/gpt-5.4:medium",
+    "big": "openai-codex/gpt-5.5:xhigh"
+  }
+}
+```
+
+用 `/workflows-models` 交互式编辑；它会根据 cwd 识别范围，可以保存到项目或全局文件。项目保存会写出已解析的完整映射，包括当前从全局继承的键。没有配置时，扩展按能力提示对已鉴权模型排序，并在可能时分配不同模型。
+
+省略的 `tokenBudget` 和 `agentTimeoutMs` 使用配置的 `defaultTokenBudget` 与 `defaultAgentTimeoutMs` 设置；没有它们时，运行无限制、也没有硬性的每 agent 超时。需要显式闸门时再按运行或按 agent 添加。`concurrency` 上限为 16；`agentRetries` 只重试可恢复的失败。设置按顺序加载（后者胜出）：全局 `~/.pi/workflows/settings.json` → 仓内本地 `<cwd>/.pi/workflows/settings.json` → 已有的外部项目覆盖 `~/.pi/workflows/projects/<slug>-<hash>/settings.json`。仓内默认值可以纳入版本控制并随仓库共享，外部项目覆盖仍是用户私有的。`defaultTokenBudget` 是调用前的软门限，高层的 `null` 会取消低层的预算。
+
+`~/.pi/workflows/settings.json` 里还能配：`defaultConcurrency`（默认并发上限）、`defaultAgentRetries`（默认重试次数）和 `excludeSubagentTools`（不让子代理继承宿主工具）。
+
+无 schema 的 agent 调用若返回纯空白文本，属于可恢复的 `AGENT_EMPTY_OUTPUT` 失败，会像其他失败一样重试。有些模型偶尔会在本应正常的首次尝试上触发此情况；如果你主要用这类模型来跑 agent，就设 `agentRetries: 1-2`，别把孤立的空输出当成运行失败。
+
+暂停并恢复一次运行会保留它启动时的限额——`maxAgents`、`agentTimeoutMs`、`concurrency` 和 `agentRetries` 会延续而不是回退到默认值，`tokenBudget` 的统计在暂停期间是累计的，因此运行不能靠暂停再恢复来重置花费。
+
+</details>
+
+<details>
+<summary><strong>存储、恢复与持久化会话</strong></summary>
+
+扩展状态默认位于仓库之外的 `~/.pi/workflows`。`PI_CODING_AGENT_DIR` 非空时，主目录改为该配置目录下的 `workflows/`（经 `getAgentDir()`），已有文件不搬家，仓内 `<cwd>/.pi/workflows` 不变：
+
+- 全局设置与档位：`~/.pi/workflows/settings.json` 和 `model-tiers.json`
+- 项目运行、日志、锁、项目级 saved 与可选档位覆盖：`~/.pi/workflows/projects/<slug>-<hash>/`（键算法见「对外接口」）。用户级 saved：`~/.pi/workflows/saved/`
+- 仓内本地 `<cwd>/.pi/workflows/settings.json` 也会被读取作为共享默认值，位置在全局设置与外部项目覆盖之间。该路径相对于传入的项目 cwd，不向上搜索父目录；缺失、损坏或非法的文件都被忽略。保存设置仍然只指向全局或外部项目覆盖，绝不写进仓内文件。
+
+子代理默认在内存中。设置 `persistAgentSessions: true` 可把完整转录保留在 Pi 的标准会话目录。这会为每个 agent 生成一个文件，且可能存放 agent 读到的敏感材料，所以要刻意启用。
+
+未打标签的 agent（既未给 `model` 也未给 `tier`）默认在存在 `model-tiers.json` 时落到 `medium` 档。设置 `inheritMainModel: true` 可改为让它们继承会话当前的主模型，因此工作流会跟随你正在使用的模型（包括中途 `/model` 切换，只影响之后启动的运行）。显式 `model`/`tier`、agentType 模型与阶段模型一概不受影响。
+
+已完成的后台运行会把完整结果持久化到项目 run JSON 中。如果可见摘要被截短，结果交付时会附上该文件的路径。其他扩展可通过 `pi.events` 订阅 `workflow:lifecycle`（started / resumed / paused / completed / failed / stopped）。
+
+进程内会话替换（`/reload`、`/new`、恢复、fork）在已安装扩展版本未变时会保留活跃的 workflow manager。因此正在运行的后台任务会继续流式更新进度、保持可控，并把结果投递到替换后的会话。如果包版本变化，或进程即将退出，活跃运行会被暂停到日志恢复路径上，而不是混用扩展版本或在拆除后继续烧 token。进程重启走同一持久日志路径，把被中断的运行恢复为 paused，以便安全地恢复续跑。
+
+已结束的运行（完成、失败或中止）会完整保留在磁盘上，每个项目保留最近 300 条为上限——更早的被先淘汰，运行中或暂停的运行绝不动。只有更少的数量（默认 20）在结束后仍完整驻留内存以便立即访问；更早的已完成运行仍会出现在 `/workflows` 和 `workflow_control list` 中，只是从磁盘读回而非内存。库集成方可以调这两个上限——`WorkflowManager` 上的 `maxTerminalRunsInMemory` 与 persistence/run.ts 层的 `maxTerminalRunsOnDisk`。
+
+## 确定性与限制
+
+工作流脚本在 Node `vm` 沙箱中运行。`Date.now()`、`Math.random()`、`new Date()`、`require`、`import`、文件系统访问和网络访问在编排脚本内不可用。子代理使用分配给它们的工具；编排器保持确定，日志重放才可靠。
+
+日志重放——包括通过 `resumeFromRunId` 的编辑后恢复——按**位置调用序号**匹配缓存的 agent 结果。缺省 `prefix`：就地编辑某个 `agent()` 的提示词，会在该调用之前复用缓存、并从它之后的调用开始重跑。`resumeMode: "replay-completed"` 时，同一次 `parallel()` / `pipeline()` 里已经做完的调用可以跨过没跑完的缺口；改过的调用仍会让它后面全部重跑。在其前面插入、删除或重排 `agent()` 调用会改变它们的位置序号（不匹配的调用只是重跑——不会崩溃）。
+
+只有以真实结果结束的调用才会被记录——所有尝试都以可恢复失败告终（包括只产生过 `AGENT_EMPTY_OUTPUT` 的调用）永远不会被缓存。因此用 `resumeFromRunId` 恢复这样的运行，缺省会从缓存重放此前已成功、且排在第一个缺口之前的调用，并重跑那个缺口及其后的一切。选择 `replay-completed` 后，和缺口同一次扇出、已经做完的调用也会重放。这次选择会记在运行上，之后的恢复沿用它，除非再显式改掉。

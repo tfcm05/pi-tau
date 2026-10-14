@@ -1,0 +1,51 @@
+# `src/ui/navigator/` — `/workflows` 交互导航器
+
+交互式 TUI 浮层：浏览运行 / 阶段 / 代理详情，并对运行做暂停、停止、重启、
+保存、重命名、删除等操作。只读 `manager/` 与持久化状态，操作经 manager 的
+公开生命周期方法执行。
+
+## 文件分工
+
+| 文件 | 职责 |
+|---|---|
+| `model.ts` | 数据层 `NavigatorModel`：从 `WorkflowManager`/持久化读取运行列表与详情；`withRenderFrame()` 把模型重建合并进渲染帧，帧内共享持久化读取；`shortModel` |
+| `state.ts` | 状态机 `NavigatorState`：视图栈（列表/详情/确认框）、选中项、滚动偏移；有效确认框不被无关事件冲掉 |
+| `open.ts` | TUI 外壳 `openWorkflowNavigator`：浮层生命周期、按键循环、事件订阅（`agentHistory` 按 125ms 尾随合并重绘）；saved `/name` 命令的注册端口由 commands 侧注入 |
+| `keys.ts` | 按键映射：`keyToAction` 纯函数（按键 id → `NavAction`） |
+| `input.ts` | 文本输入清洗 `safeInputText`：剥控制序列、保留普通粘贴文本 |
+| `identity.ts` | 导航条目身份辅助（列表重排后选中项不漂移） |
+| `render.ts` | 渲染主调度 + 对外再导出 `renderNavigator` |
+| `render-frame.ts` | 双栏框线渲染（Phases \| agents） |
+| `render-views.ts` | 各视图的行渲染 |
+| `render-text.ts` | 详情文本渲染（Markdown / diff / code / history） |
+| `render-cache.ts` | 渲染缓存与浮层边框常量 |
+| `types.ts` | 共享类型（`ViewKind` 等） |
+| `index.ts` | 汇总导出（有跨模块消费者） |
+
+## 层次
+
+```text
+open.ts（TUI 外壳：按键循环 + 事件订阅）
+   │  keyToAction（keys.ts）        safeInputText（input.ts）
+   ▼
+state.ts（NavigatorState 状态机）── model.ts（NavigatorModel 数据层）
+   │                                      │ 只读
+   ▼                                      ▼
+render.ts ──▶ render-frame / render-views / render-text（+ render-cache）
+   │
+   ▼ 共享
+ui/display（ThemeLike、token 格式化）
+```
+
+## 对外接口
+
+经 `index.ts` 导出并由 `src/index.ts` 再导出：`openWorkflowNavigator`、
+`NavigatorModel`、`NavigatorState`、`renderNavigator`、`keyToAction`；
+类型 `NavAction`、`ViewKind`、`NavigatorOptions`。
+
+## 依赖方向
+
+- → `ui/display`（`ThemeLike` / token 格式化）、`manager/`（运行数据与生命周期操作）、
+  `infra/persistence/saved`（saved 工作流列表）、`infra/runtime`（快照类型）
+- ← `ui/panel.ts`、`commands/slash/workflows.ts`（`/workflows` 无参数时打开）、
+  `src/index.ts`
