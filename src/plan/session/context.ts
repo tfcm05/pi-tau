@@ -50,11 +50,18 @@ export function planStateText(session: PlanSessionState): string {
   const perm = session.allowPermission
     ? "Restrictions: OFF (shell + writes unrestricted)"
     : "Shell: READ-ONLY; Writes: planning artefacts only";
+  const planLine =
+    session.planId && session.planRev != null
+      ? `Active plan: ${session.planId}@${session.planRev}${session.planPath ? ` (${session.planPath})` : ""}${session.savedName ? ` → saved ${session.savedName}` : ""}`
+      : "Active plan: (none yet — write Tasks or .pi/plans/*.md)";
   return [
-    "[CURRENT MODE — /plan plan-dispatch]",
+    "[CURRENT MODE — /plan authoring + approve]",
     perm,
+    planLine,
+    `Clarified: ${session.clarified ? "yes" : "no — use [PLAN ASK]/[PLAN CHOOSE] first if the task is broad"}`,
     "Default writes: .pi/agents/*.md, ~/.pi/agent/agents/*.md, saved scripts (*.json), .pi/plans/*.md. Source changes by sub-agents.",
-    "Exit: [PLAN COMPLETE] or /plan off. Lift limits: /plan permission.",
+    "Handoff: approve planId@rev → materialize saved plan--<id> → WorkflowManager. Plan hooks cover this session only.",
+    "Exit: [PLAN COMPLETE] or /plan exit. Lift limits (this session only): /plan unlock. Inspect: /plan status|show|list. Approve: /plan approve [id@rev]. Help: /plan",
   ].join("\n");
 }
 

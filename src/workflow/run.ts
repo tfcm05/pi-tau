@@ -21,7 +21,7 @@ import { validateThinkingLevel } from "../infra/models/spec.js";
 import { createAgentStoreTools, SharedStore } from "../infra/runtime/shared-store.js";
 import { WORKFLOW_CAPABILITY_CONTRACT, type WorkflowRuntimeImplementations } from "./contract/contract.js";
 import type { ScriptWorkerData } from "./script-worker.js";
-import { createWorktree, removeWorktree, type Worktree } from "../agents/worktree.js";
+import { buildScriptWorkerOptions } from "./sandbox-limits.js";
 import { createQualityHelpers } from "./quality.js";
 import { createAgentCaller } from "./agent-call.js";
 
@@ -655,23 +655,20 @@ export async function runWorkflow<T = unknown>(
   // 宿主 RPC 派发表：直接取契约派生结果，不再手抄白名单——入口的 transport
   // 声明是唯一事实源，声明与派发不可能漂移。
   const rpcDispatchNames = new Set(WORKFLOW_CAPABILITY_CONTRACT.rpcDispatchNames);
-  // ---- 安全沙箱执行：脚本移至专属 worker 线程 ----
-  // 宿主不再在自身进程里创建 vm context：脚本（含 DETERMINISM_PRELUDE 的
-  // async IIFE）整体投递给独立 worker，worker 内再建 vm context（null 原型
-  // 承载全局 + 1000ms 同步超时，双保险）。即使未来出现新的 realm 逃逸漏洞，
-  // 破坏范围也仅限该 worker 线程——worker 内不注入任何宿主 API（fs/env/
-  // 宿主内建），脚本与宿主的全部交互收敛为两类显式 RPC：
-  //   1. await 型调用（agent/phase/checkpoint/workflow/verify/judgePanel/
-  //      completenessCheck/log）：宿主执行真实实现后回传结果或序列化错误；
-  //   2. 同步预算查询（budget.spent/remaining）：共享 SharedArrayBuffer +
-  //      Atomics 通道，保持脚本侧同步调用语义。
-  // parallel/pipeline/retry/gate/loopUntilDry 接收脚本内定义的函数，无法
-  // 跨线程传递，故在 worker 内以本地实现提供（见 script-worker.ts），其内部
-  // 对 agent() 的调用经桩回到宿主。
+  // ---- 编排脚本：独立 Worker + vm ----
+  // 保证确定性、把同步死循环关在 Worker 里；不是进程隔离，也不是防恶意
+  // 脚本的安全边界（agent() 仍可达宿主工具）。脚本（含 DETERMINISM_PRELUDE
+  // 的 async IIFE）丢给独立 Worker；Worker 内再建 null 原型的 vm context
+  // （同步最多 1000ms），并用 resourceLimits 限制堆。与宿主只走显式 RPC：
+  //   1. await 型（agent/phase/checkpoint/workflow/verify/.../log）；
+  //   2. 同步预算（SharedArrayBuffer + Atomics）。
+  // parallel/pipeline/retry/gate/loopUntilDry 因函数不能跨线程，在 worker
+  // 本地实现（见 script-worker.ts），内部调 agent() 时经桩回宿主。
   const wrapped = `${DETERMINISM_PRELUDE}\n(async () => {\n${body}\n})()`;
   const syncBuffer = new SharedArrayBuffer(SYNC_CHANNEL_BYTES);
-  const worker = new Worker(new URL("./script-worker.js", import.meta.url), {
-    workerData: {
+  const worker = new Worker(
+    new URL("./script-worker.js", import.meta.url),
+    buildScriptWorkerOptions({
       wrapped,
       globals: {
         args: options.args,
@@ -680,8 +677,8 @@ export async function runWorkflow<T = unknown>(
       },
       metaName: meta.name,
       syncBuffer,
-    } satisfies ScriptWorkerData,
-  });
+    } satisfies ScriptWorkerData),
+  );
 
   // 宿主端 RPC 分发：worker 的每条消息都走这一个入口。
   let settled = false;
@@ -821,7 +818,7 @@ export async function runWorkflow<T = unknown>(
     // journal——立即停止燃烧已耗尽的预算，代价是暂停恢复时该兄弟的工作
     // 被丢弃并重新实时运行（从未被 journal，也不在缓存中）。
     //
-    // 识别按**名字**而不是对象身份：挂起错误跨 worker 边界会被重新水合成一个
+    // 识别按**名字**而不是对象身份：挂起错误跨 worker 边界会再构造出一个
     // 新对象，`error === shared.checkpointSuspension` 在 fork 布局下恒为假，
     // 于是挂起会被当成致命错误封印运行（正是本提交要修的东西）。
     const isCheckpointSuspension =

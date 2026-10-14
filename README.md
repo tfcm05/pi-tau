@@ -1,6 +1,6 @@
 把你的一个请求变成一份 JavaScript 编排脚本：把工作扇出到彼此隔离的子代理、把每个任务路由到合适的模型、交叉核验结果、最终返回一份综合答案。中间产物保存在脚本变量里，而不是塞满你的对话上下文。
 
-专为**大型重构、并行任务分发、全库审计、带来源核验的研究**而设计——这些工作单靠一个 agent、一个上下文窗口装不下。
+适合**大型重构、并行任务分发、全库审计、带来源核验的研究**——这些活单靠一个 agent、一个上下文窗口装不下。
 
 ## 快速上手
 
@@ -8,15 +8,17 @@
 /plan 审计 src/routes/ 下所有路由，找出缺失鉴权检查的路由
 ```
 
-规划模式把编排权集中在主会话：它只允许写入规划产物（agentType 定义、saved 工作流脚本）；探索侦察以 saved 工作流形式运行。每次分发都留在规划模式内，因此主会话能够规划多轮级联——例如 探索 → 实现 → 验证——由每轮回传的结果驱动，直到显式输出 `[PLAN COMPLETE]`。
+`/plan` 是工作流的**编写与批准前端**，不是另一套运行时。复杂任务会先澄清（`[PLAN ASK]` / `[PLAN CHOOSE]`）；随后把设计、待办、文件引用和分发草稿落到 `.pi/plans/<planId>.md`。你按 **planId@rev** 批准后，扩展把该产物 **materialize** 成 saved 工作流 `plan--<planId>`（可带 tokenBudget / maxAgents / phases），再交给同一个 `WorkflowManager` 启动——和 `/workflows`、后台 `workflow` 工具走同一条链。运行记录里能看到 `plan id@rev`；失败可用「重跑上一轮」或 `/workflows resume`（journal 重放）。
 
-进入规划模式只走 `/plan <任务>`。正文里出现 plan / plans 不会进入，也没有意图确认轮。`/deep-research` 和 `workflow` 工具是另外的入口；工具描述里的「优先在规划模式里调用」只是给模型的提示，执行路径不会因此拒绝。`/plan off` 退出规划模式且不分发；`/plan permission` 放开 bash 白名单与 write/edit 路径限制。
+主会话只允许写规划产物（agentType、saved 脚本、`.pi/plans`）；源码改动由分发后的子代理完成。多轮级联仍留在规划模式内，直到 `[PLAN COMPLETE]`。
+
+进入用 `/plan <任务>`；直接敲 `/plan` 看子命令（`status` / `list` / `show` / `approve` / `unlock` / `exit`）。`unlock` 仅放开**当前会话**的 bash/写入限制。正文里出现 plan 不会进入。`/deep-research` 与 `workflow` 工具是另外的入口。
 
 ## 工作原理
 
 1. **编排（Orchestrate）**——Pi 用 `agent()`、`parallel()`、`pipeline()` 和 `phase()` 写出一份确定性的 JavaScript 工作流。
-2. **扇出（Fan out）**——全新的子代理会话并发运行，可选地使用不同模型或隔离的 git worktree。
-3. **验证并返回（Verify and return）**——工作流交叉核验发现、记录已完成工作以便恢复，并交付一个结果。
+2. **扇出（Fan out）**——拉起彼此隔离的子代理并发跑；可以指定不同模型，或用 git worktree 隔离。
+3. **验证并返回（Verify and return）**——交叉核验发现，把已完成步骤记进 journal 方便 resume，最后给出综合结果。
 
 编排本身就是普通 JavaScript：
 
@@ -49,10 +51,10 @@ return await agent(
 
 ## 为什么用它
 
-- **真正的并行编排**——一个编排脚本可同时扇出最多 16 个、总计 1000 个子代理。
+- **并行编排**——一次脚本最多同时扇出 16 个、全程累计 1000 个子代理。
 - **按 agent 路由模型**——用 `small`、`medium` 或 `big` 档位，或指定确切的 provider/model 与思考层级。
-- **带日志的恢复（Journaled resume）**——中断后重放已完成的 agent，无需重跑、也无需再花它们的 token。编排器还能用**编辑过的脚本**恢复（`resumeFromRunId`）。缺省 `resumeMode` 是 `prefix`：未改动的 `agent()` 调用从缓存重放，第一个改过、新加或没跑完的调用之后全部重跑。`replay-completed` 多一件事：同一次 `parallel()` / `pipeline()` 里已经做完的调用可以跨过没跑完的缺口；改过的调用仍会让它后面全部重跑。
-- **Git worktree 隔离**——用 `isolation: "worktree"` 让并行 agent 在一次性分支上安全编辑。
+- **带日志的恢复（Journaled resume）**——中断后重放已完成的 agent，无需重跑、也无需再花它们的 token（前提是 journal 侧文件完整，即 `journalStatus: complete`）。侧文件写入失败会记进运行日志并标 `journalFragile`，恢复时按 `partial` 重跑缺口。编排器还能用**编辑过的脚本**恢复（`resumeFromRunId`）。缺省 `resumeMode` 是 `prefix`：未改动的 `agent()` 调用从缓存重放，第一个改过、新加或没跑完的调用之后全部重跑。`replay-completed` 多一件事：同一次 `parallel()` / `pipeline()` 里已经做完的调用可以跨过没跑完的缺口；改过的调用仍会让它后面全部重跑。
+- **Git worktree 隔离**——用 `isolation: "worktree"` 让并行 agent 在一次性分支上安全编辑。创建失败会带 `reason` 抛错，不会悄悄共用主工作目录。`keepWorktree` 默认 `true`（留给后续合并）；设为 `false` 则在调用结束后删除。
 - **用量可量化**——报告每个子代理会话的真实 token 与费用；只在需要时添加 run/phase/agent 预算。
 - **后台运行可见**——从进度面板或 `/workflows` 导航器查看阶段、agent、模型、fresh/缓存 token、费用和实时 tok/s。
 - **质量模式**——用 `verify()`、`judgePanel()`、`loopUntilDry()` 和 `completenessCheck()` 组合，而不用自己重建评审循环。
@@ -60,7 +62,7 @@ return await agent(
 
 ## 架构分层
 
-主干依赖单向无环：`commands → manager → workflow → agents → infra`。`ui` 与 `plan` 是旁路：`ui` 只被入口层引用，`plan` 依赖 `manager` 与 `workflow/patterns`，底层模块不依赖 `plan`。`manager` 不 import `agents`；`new WorkflowAgent` 只在 `workflow/run.ts`。
+主干依赖单向无环：`commands → manager → workflow → agents → infra`。`ui` 与 `plan` 是旁路：`ui` 只被入口层引用，`plan` 依赖 `manager` 与 `workflow/patterns`（经 artefact materialize 写出 saved 再启动），底层模块不依赖 `plan`；计划与运行用 `args.planRef` 反链。`manager` 不 import `agents`；`new WorkflowAgent` 只在 `workflow/run.ts`。
 
 ```mermaid
 flowchart TD
@@ -103,12 +105,12 @@ flowchart LR
 | 库 API | `src/index.ts` 汇总导出 | 执行（`parseWorkflowScript` / `runWorkflow`）、运行管理（`WorkflowManager`）、持久化（`createRunPersistence` / settings / saved / paths）、模型路由（tier / spec / pre-spawn）、UI（display / navigator / panel）、规划模式（`registerPlanMode` 等）、能力契约（`WORKFLOW_CAPABILITY_CONTRACT`）。**未导出的文件视为内部实现** |
 | 生命周期事件 | `pi.events` 订阅 `workflow:lifecycle` | `started` / `resumed` / `paused` / `completed` / `failed` / `stopped` |
 | 设置文件 | 三档叠加（后者胜出） | 全局默认 `~/.pi/workflows/settings.json` → 仓内 `<cwd>/.pi/workflows/settings.json` → 项目 `~/.pi/workflows/projects/<slug>-<hash>/settings.json`；模型档位 `model-tiers.json`（全局 + 项目两档）。`PI_CODING_AGENT_DIR` 非空时，`~/.pi/workflows` 改为该配置目录下的 `workflows/`，仓内路径不变。项目键见下文 |
-| 运行存储 | `~/.pi/workflows/projects/<slug>-<hash>/` | 版本化运行记录（头 + 增量事件日志）、journal 侧文件、锁、项目级 saved；仓库之外，已结束运行每项目保留最近 300 条。`<slug>` 是工作目录 basename（小写，非 `[a-z0-9._-]` 折成 `-`，最长 48），`<hash>` 是绝对路径 sha256 的前 12 位。用户级 saved 在 `~/.pi/workflows/saved/`。协议详见 [docs/run-storage.md](./docs/run-storage.md) |
+| 运行存储 | `~/.pi/workflows/projects/<slug>-<hash>/` | 版本化运行记录（头 + 增量事件日志）、journal 侧文件、锁、项目级 saved；仓库之外，已结束运行每项目保留最近 300 条。`<slug>` 是工作目录 basename（小写，非 `[a-z0-9._-]` 折成 `-`，最长 48），`<hash>` 是绝对路径 sha256 的前 12 位。用户级 saved 在 `~/.pi/workflows/saved/`。落盘约定见 [`src/infra/persistence/README.md`](./src/infra/persistence/README.md) |
 | 脚本侧接口 | 沙箱全局函数 | `agent()` / `parallel()` / `phase()` / `verify()` 等，完整签名见下文「支持的工作流能力」 |
 
 ## 支持的工作流能力
 
-已安装的扩展会从其可执行能力约定生成这份紧凑索引。阅读随附的 `workflow-authoring` 技能，了解约束、生命周期指引和可改造的示例；已配置的 route 与 agentType 值仍是环境相关的。
+下表由已安装扩展的能力约定生成。写脚本时按需读 `workflow-authoring` 技能（约束、生命周期、示例）；具体的 route / agentType 仍取决于当前环境。
 
 <!-- BEGIN GENERATED SUPPORTED WORKFLOW CAPABILITIES -->
 | Name | Classification | Signature | Options and defaults |
@@ -150,14 +152,16 @@ flowchart LR
 /plan <任务>                   受限规划，然后作为工作流分发
 ```
 
-扩展内置两种精选模式，且都能通过 `workflow` 工具按名字调用——Pi 能识别可分解的请求并直接运行匹配的模式：
+扩展内置两种模式，都可用 `workflow` 工具的 `name` 调用，也有对应斜杠命令：
 
 - **`deep-research`**——`{ question, angles?, minSupport? }`：用交叉核验的网络来源研究一个问题。研究 agent 会带上两个真正能联网的工具——`web_search`（Bing 检索，`count` 默认 6、最多 10 条）和 `web_fetch`（抓取 URL、剥掉 HTML 返回正文，默认截断到 6000 字符）。它们尽力把请求做好，同时也守住边界：只允许公网 `http`/`https`（私网、环回、链路本地一概拒绝），重定向最多跟 5 跳且每跳复查，响应体最多 2MB，单次请求超时 15 秒。
 - **`plan`**——「主会话规划、工作流执行」的执行层：`{ tasks: [...], context? }` 把已规划好的任务并行扇出，返回逐任务 ledger。
 
-`/plan <任务>` 是同一概念的交互入口：它为一个任务进入规划模式（参照官方 plan-mode 示例改造，适配分发）——会话可自由读取和搜索代码库，但写入被限制为规划产物（agentType 定义和 saved 工作流脚本）。每轮先输出一份 `Design:` 文档——规划者写明整体方案、带理由的关键决策和约束——随后是 `Tasks:` / `Agents:` / `Script:` 计划；所有分段都被自动提取，设计文档作为共享上下文传给每个被分发的 agent。在敲定计划之前，规划者还能与你交互：`[PLAN CHOOSE]` 请求会弹出选择面板，供你在候选方案（含推荐）间选择；`[PLAN ASK]` 请求会弹出输入框用于澄清——你的回答会被回传（`plan-mode-answer`），规划继续。pi 会提供选项：把计划作为后台工作流分发（进度见 `/workflows`）、继续规划，或修改计划。分发后规划模式保持激活：回传的结果驱动下一轮——规划者迭代（探索 → 规划 → 分发 → 审阅结果 → 再规划），直到模型输出 `[PLAN COMPLETE]` 或你执行 `/plan off`。`/plan permission` 可以放开 bash 白名单与 write/edit 路径。菜单还能开启**自动级联**，后续每轮直接分发不再询问。
+`/plan <任务>` 是同一概念的交互入口：它为一个任务进入规划模式（参照官方 plan-mode 示例改造，适配分发）——会话可自由读取和搜索代码库，但写入被限制为规划产物（agentType 定义和 saved 工作流脚本）；shell 默认只读白名单（`curl`/`wget` 仅允许公网 `http`/`https` 字面目标）。每轮先输出一份 `Design:` 文档——规划者写明整体方案、带理由的关键决策和约束——随后是 `Tasks:` / `Agents:` / `Script:` 计划；所有分段都被自动提取，设计文档作为共享上下文传给每个被分发的 agent。在敲定计划之前，规划者还能与你交互：`[PLAN CHOOSE]` 请求会弹出选择面板，供你在候选方案（含推荐）间选择；`[PLAN ASK]` 请求会弹出输入框用于澄清——你的回答会被回传（`plan-mode-answer`），规划继续。有 UI 时 pi 会询问是否分发；**无 UI 默认留在规划模式**，只有设置 `PI_PLAN_HEADLESS_AUTO_DISPATCH=1` 才自动分发。分发后规划模式保持激活：回传的结果驱动下一轮，直到 `[PLAN COMPLETE]` 或 `/plan exit`。`/plan unlock`（别名 `permission`）放开**当前会话**的 bash/写入限制（resume 后会清掉，不会跨会话静默保持）。菜单还能开启**自动级联**；也可 `/plan approve [id@rev]` 从斜杠批准。
 
-规划态持久化：进入/退出、权限与轮次变更时向 transcript 追加 `plan-session` 快照（`task`、`cascade`、`round`、`allowPermission`）。每次 `session_start`（含 reload/resume/startup）从最新 `active: true` 快照恢复；无快照或 `active: false`（如 `/plan off`、`/new`）则规划模式关闭。
+规划态持久化：进入/退出、权限与轮次变更时向 transcript 追加 `plan-session` 快照（`task`、`cascade`、`round`、`allowPermission`）。`session_start` 从最新 `active: true` 快照恢复，但会**清掉** `allowPermission`。无快照或 `active: false` 则规划模式关闭。
+
+**信任边界：** plan 的 tool 钩子只约束规划主会话；分发出去的子代理按工作流工具集运行，不受 plan bash/write 策略约束——源码改动本就发生在分发阶段。
 
 saved 工作流在与内置工作流同名时总是胜出——无论是斜杠命令路径还是自然语言路径——因此保存你自己的 `deep-research` 会在所有地方遮蔽内置版本。
 
@@ -167,13 +171,18 @@ Pi 可以直接用 `workflow_control` 工具管理后台运行，而不必让你
 
 | 命令 | 用途 |
 | --- | --- |
-| `/workflows` | 打开交互式运行导航器 |
+| `/workflows` | 打开运行导航器 |
 | `/workflows status <id>` | 观察一次运行，完成时打印其结果 |
 | `/workflows pause\|resume\|stop\|rm <id>` | 控制一次运行 |
 | `/workflows save <name>` | 把最新脚本保存为可复用命令 |
-| `/plan <任务>` | 受限规划，多轮分发（级联直到 `[PLAN COMPLETE]`/`/plan off`） |
-| `/plan off` | 退出规划模式且不分发 |
-| `/plan permission [on\|off]` | 放开（或恢复）当前规划会话的 bash 白名单与 write/edit 路径限制；无参则切换 |
+| `/plan` / `/plan help` | 子命令帮助卡 |
+| `/plan <任务>` | 进入规划（复杂任务先澄清；级联直到 `[PLAN COMPLETE]` / `/plan exit`） |
+| `/plan status` | 当前会话与绑定产物 |
+| `/plan list` | 列出 `.pi/plans` |
+| `/plan show [id]` | 查看产物摘要（默认当前绑定） |
+| `/plan approve [id@rev]` | 按修订批准：写成 saved 并启动运行 |
+| `/plan unlock [on\|off]` | 放开（或恢复）**当前会话**的 bash/写入限制；无参则切换。别名 `permission`；resume 后不保持放开态 |
+| `/plan exit` | 退出规划模式。别名 `off` |
 | `/workflows-progress compact\|detailed\|status\|max <N>` | 实时面板的详细程度（detailed 模式下每阶段最多显示的 agent 数） |
 | `/workflows-models` | 查看模型档位与思考层级的映射 |
 
@@ -237,7 +246,7 @@ function parseOrFlag(text, requiredKeys) {
 }
 ```
 
-用 `/workflows-models` 交互式编辑；它会根据 cwd 识别范围，可以保存到项目或全局文件。项目保存会写出已解析的完整映射，包括当前从全局继承的键。没有配置时，扩展按能力提示对已鉴权模型排序，并在可能时分配不同模型。
+用 `/workflows-models` 编辑；它会根据 cwd 识别范围，可以保存到项目或全局文件。项目保存会写出已解析的完整映射，包括当前从全局继承的键。没有配置时，扩展按能力提示对已鉴权模型排序，并在可能时分配不同模型。
 
 省略的 `tokenBudget` 和 `agentTimeoutMs` 使用配置的 `defaultTokenBudget` 与 `defaultAgentTimeoutMs` 设置；没有它们时，运行无限制、也没有硬性的每 agent 超时。需要显式闸门时再按运行或按 agent 添加。`concurrency` 上限为 16；`agentRetries` 只重试可恢复的失败。设置按顺序加载（后者胜出）：全局 `~/.pi/workflows/settings.json` → 仓内本地 `<cwd>/.pi/workflows/settings.json` → 已有的外部项目覆盖 `~/.pi/workflows/projects/<slug>-<hash>/settings.json`。仓内默认值可以纳入版本控制并随仓库共享，外部项目覆盖仍是用户私有的。`defaultTokenBudget` 是调用前的软门限，高层的 `null` 会取消低层的预算。
 
@@ -264,13 +273,15 @@ function parseOrFlag(text, requiredKeys) {
 
 已完成的后台运行会把完整结果持久化到项目 run JSON 中。如果可见摘要被截短，结果交付时会附上该文件的路径。其他扩展可通过 `pi.events` 订阅 `workflow:lifecycle`（started / resumed / paused / completed / failed / stopped）。
 
-进程内会话替换（`/reload`、`/new`、恢复、fork）在已安装扩展版本未变时会保留活跃的 workflow manager。因此正在运行的后台任务会继续流式更新进度、保持可控，并把结果投递到替换后的会话。如果包版本变化，或进程即将退出，活跃运行会被暂停到日志恢复路径上，而不是混用扩展版本或在拆除后继续烧 token。进程重启走同一持久日志路径，把被中断的运行恢复为 paused，以便安全地恢复续跑。
+进程内会话替换（`/reload`、`/new`、恢复、fork）在已安装扩展版本未变时会保留活跃的 workflow manager。因此正在运行的后台任务会继续流式更新进度、保持可控，并把结果投递到替换后的会话。如果包版本变化，或进程即将退出，活跃运行会被暂停到日志恢复路径上，而不是混用扩展版本或在拆除后继续烧 token。进程重启走同一持久日志路径，把中断的运行标成 paused，之后可以安全续跑。
 
-已结束的运行（完成、失败或中止）会完整保留在磁盘上，每个项目保留最近 300 条为上限——更早的被先淘汰，运行中或暂停的运行绝不动。只有更少的数量（默认 20）在结束后仍完整驻留内存以便立即访问；更早的已完成运行仍会出现在 `/workflows` 和 `workflow_control list` 中，只是从磁盘读回而非内存。库集成方可以调这两个上限——`WorkflowManager` 上的 `maxTerminalRunsInMemory` 与 persistence/run.ts 层的 `maxTerminalRunsOnDisk`。
+已结束的运行（完成、失败或中止）会完整保留在磁盘上，每个项目保留最近 300 条为上限——更早的被先淘汰，运行中或暂停的运行绝不动。默认只在内存里保留最近 20 条终态，方便马上再打开；更早的已完成运行仍会出现在 `/workflows` 和 `workflow_control list` 中，只是从磁盘读回而非内存。库集成方可以调这两个上限——`WorkflowManager` 上的 `maxTerminalRunsInMemory` 与 persistence/run.ts 层的 `maxTerminalRunsOnDisk`。
 
 ## 确定性与限制
 
-工作流脚本在 Node `vm` 沙箱中运行。`Date.now()`、`Math.random()`、`new Date()`、`require`、`import`、文件系统访问和网络访问在编排脚本内不可用。子代理使用分配给它们的工具；编排器保持确定，日志重放才可靠。
+工作流脚本在独立的 `worker_threads` Worker 里跑 Node `vm`（带堆内存 `resourceLimits`，同步执行最多 1000ms）。这保证编排确定、同步死循环不拖垮主线程，但**不是**进程级隔离，也不是防恶意脚本的安全沙箱——脚本仍可通过 `agent()` 用到宿主分配的工具。`Date.now()`、`Math.random()`、无参 `new Date()`、`require`、`import`、文件系统和网络在编排脚本里都不可用。子代理使用分配给它们的工具；编排器保持确定，日志重放才可靠。
+
+journal 侧文件写失败时运行照常继续，但会打进运行日志；只有 `journalStatus: complete` 时，resume 才保证不必重花已付费 agent 的 token。
 
 日志重放——包括通过 `resumeFromRunId` 的编辑后恢复——按**位置调用序号**匹配缓存的 agent 结果。缺省 `prefix`：就地编辑某个 `agent()` 的提示词，会在该调用之前复用缓存、并从它之后的调用开始重跑。`resumeMode: "replay-completed"` 时，同一次 `parallel()` / `pipeline()` 里已经做完的调用可以跨过没跑完的缺口；改过的调用仍会让它后面全部重跑。在其前面插入、删除或重排 `agent()` 调用会改变它们的位置序号（不匹配的调用只是重跑——不会崩溃）。
 

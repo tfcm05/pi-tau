@@ -20,6 +20,7 @@ const session = {
   cascade: false,
   round: 1,
   allowPermission: false,
+  clarified: true,
 };
 
 test("Design 写在 Tasks 后面时，编号行不会被收成任务", () => {

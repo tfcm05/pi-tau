@@ -1,16 +1,38 @@
 /** 规划模式提示词。 */
 
+import { needsClarification } from "../artefact/complexity.js";
+
 /** 分发结果回传后，让规划者基于该结果继续，或在全部完成时收尾。 */
 export function planRefinePrompt(): string {
-  return "The previous message is the dispatch result that just came back. Continue planning from it: if tasks remain, output a new Tasks:/Agents:/Script: structure and dispatch again; if all are complete, output a single line [PLAN COMPLETE].";
+  return "The previous message is the dispatch result that just came back. Continue planning from it: if tasks remain, update `.pi/plans/<planId>.md` (bump todos / Tasks) and output Tasks:/Agents:/Script: again; if all are complete, output a single line [PLAN COMPLETE]. Failed runs can be resumed via the approve UI («重跑上一轮») or /workflows resume <runId> (journal replay).";
 }
 
-export function planningPrompt(task: string): string {
+/** 复杂任务：先澄清，禁止本轮直接写 Tasks。 */
+export function planningClarifyFirstPrompt(task: string): string {
   return `[PLAN]
 
 Task: ${task}
 
-Output is parsed and dispatched as written.
+This task looks multi-part or broad. Before writing Tasks/Agents/Script or creating a plan file:
+1. Output [PLAN ASK] with 2–5 concrete clarifying questions, OR
+2. Output [PLAN CHOOSE] with labeled options (A. … / B. …).
+
+Do NOT output Tasks:/Agents:/Script: in this turn. After the user answers, write \`.pi/plans/<slug>.md\` (front matter: planId, rev, optional tokenBudget/maxAgents/phases) with Design, checkable todos, file refs, and a 分发草稿 section, then output Tasks:/Agents:/Script: matching that file.
+
+Plan mode only authors and approves; dispatch materializes the plan into a saved workflow (plan--<planId>) and starts it in WorkflowManager. Sub-agents are not under plan bash/write hooks.
+
+When finished, one exclusive line: [PLAN COMPLETE]`;
+}
+
+export function planningPrompt(task: string, opts?: { clarifyFirst?: boolean }): string {
+  if (opts?.clarifyFirst ?? needsClarification(task)) {
+    return planningClarifyFirstPrompt(task);
+  }
+  return `[PLAN]
+
+Task: ${task}
+
+You are the authoring front-end for workflows. Output is synced into \`.pi/plans/<planId>.md\` and only runs after the user approves planId@rev (which saves \`plan--<planId>\` and starts WorkflowManager). Prefer also writing that markdown via the write tool.
 
 Design:
 <approach, decisions, constraints. Brief if the plan is a single task.>
@@ -23,10 +45,15 @@ Agents:
 - <agentType>: one-line purpose. The [agentType:] marker assigns the task; this section is shared context. Default agentType is Implement.
 
 Script: plan
-- plan: tasks in parallel (default)
+- plan: parallel task dispatch (default) → saved as plan--<planId>
 - deep-research: question defaults to the first task, or Script: deep-research {"question":"..."}
-- saved name, e.g. Script: code-review {"target":"src/"} — JSON overlays {tasks, context}
+- Optional front matter on the plan file: tokenBudget, maxAgents, phases
 
 Before Tasks, [PLAN ASK] plus the question, or [PLAN CHOOSE] plus "A. …" / "B. …", occupies the round.
 When finished, one exclusive line: [PLAN COMPLETE]`;
+}
+
+/** 模型跳过澄清就抛 Tasks 时的纠偏。 */
+export function planClarifyRequiredPrompt(): string {
+  return "Clarification is still required for this task. Output [PLAN ASK] (2–5 questions) or [PLAN CHOOSE] with options. Do not output Tasks:/Agents:/Script: until the user answers.";
 }

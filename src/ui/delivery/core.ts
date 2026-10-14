@@ -143,7 +143,7 @@ function clearRunPending(
 
     const persistence = manager.getPersistence?.();
     if (persistence) {
-      // 清除标记是一条元数据增量：不水合历史，也不重写整条记录。
+      // 清除标记是一条元数据增量：不加载完整历史，也不重写整条记录。
       if (persistence.updateMetadata) {
         if (!persistence.updateMetadata(runId, { pendingDelivery: undefined }, deliveryId)) {
           const peek = persistence.loadPreview ? persistence.loadPreview(runId) : persistence.load(runId);
@@ -179,7 +179,7 @@ function persistRunPending(manager: WorkflowManager, run: ManagedRun): boolean {
     // 随后 manager 的写入会覆盖它。
     const persistence = manager.getPersistence?.();
     if (!persistence) return true;
-    // 先试元数据增量：记录存在时不必为挂标记水合整条历史。
+    // 先试元数据增量：记录存在时不必为挂标记去加载整条历史。
     if (persistence.updateMetadata?.(run.runId, { pendingDelivery: run.pendingDelivery, sessionId: run.sessionId })) {
       return true;
     }

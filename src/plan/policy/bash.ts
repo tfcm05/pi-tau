@@ -1,5 +1,7 @@
 /** 规划模式 bash 只读白名单与命令安全判定。 */
 
+import { looksLikePublicHttpUrl } from "../../infra/net/public-url.js";
+
 // 规划模式 bash：先拦破坏性，再必须命中 SAFE 白名单（默认拒绝）。
 // DESTRUCTIVE 后半段是「SAFE 会放行但选项会写盘/执行」的补丁。
 const DESTRUCTIVE_PATTERNS = [
@@ -62,7 +64,7 @@ const SAFE_PATTERNS = [
   // 类型检查 / 看运行时版本（tsc 不带 --noEmit 会写出 .js）
   /^\s*(?:npx\s+)?tsc\s+--noEmit\b/i,
   /^\s*node\s+--version/i,
-  // 只读网络拉取；写文件由上面 curl/wget 破坏性补丁拦
+  // 只读网络拉取；写文件由破坏性补丁拦；目标 URL 另见 planNetworkFetchAllowed
   /^\s*(curl|wget)\s/i,
   // 只打印匹配行；原地编辑由 sed -i 补丁拦
   /^\s*sed\s+-n/i,
@@ -102,7 +104,7 @@ function stripTransparentWrappers(command: string): string {
 
 /**
  * 只豁免安全的 stderr 流操作（不写任何文件）：丢弃到 /dev/null、合并到 &1、
- * 关闭（&-）——都是只读惯用法。真正的文件重定向（`>file`、`>>file`、
+ * 关闭（&-）——都是只读惯用法。实际的文件重定向（`>file`、`>>file`、
  * `2>file`）仍由 DESTRUCTIVE 拦截。
  */
 function stripStderrRedirections(part: string): string {
@@ -266,6 +268,112 @@ function hasUnquotedRedirect(s: string): boolean {
   return false;
 }
 
+
+/**
+ * 从 curl/wget 命令抽出目标 URL（位置参数与部分长选项）。
+ * 无法可靠解析时返回 []，由调用方判为不安全。
+ */
+export function extractCurlWgetUrls(command: string): string[] {
+  const trimmed = command.trim();
+  if (!/^(?:curl|wget)\b/i.test(trimmed)) return [];
+  // 配置文件 / unix socket 能绕开字面 URL 检查——直接视为无可接受目标
+  if (/(?:^|\s)(?:-K|--config|--unix-socket|--abstract-unix-socket)(?:\s|=|$)/i.test(trimmed)) {
+    return [];
+  }
+  const tokens = tokenizeShellish(trimmed);
+  if (tokens.length === 0) return [];
+  const urls: string[] = [];
+  // 跳过命令名
+  for (let i = 1; i < tokens.length; i++) {
+    const t = tokens[i]!;
+    if (t === "--") {
+      for (let j = i + 1; j < tokens.length; j++) {
+        const u = tokens[j]!;
+        if (looksLikeUrlToken(u)) urls.push(stripQuotes(u));
+      }
+      break;
+    }
+    if (t.startsWith("-")) {
+      // 吃掉带参短/长选项的下一个 token（粗略：已知会吞下一参的选项）
+      if (/^-(?!-).*[oOdFeHAbTuA]$/.test(t) || /^(?:--(?:output(?:-document)?|header|user-agent|referer|proxy|connect-timeout|max-time|retry|output-file|directory-prefix|user|password|bind-address))$/i.test(t)) {
+        i++;
+      } else if (/^--[^=]+=/.test(t)) {
+        // --foo=bar 已自带值
+      }
+      continue;
+    }
+    if (looksLikeUrlToken(t)) urls.push(stripQuotes(t));
+  }
+  return urls;
+}
+
+function stripQuotes(s: string): string {
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    return s.slice(1, -1);
+  }
+  return s;
+}
+
+function looksLikeUrlToken(t: string): boolean {
+  const s = stripQuotes(t);
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(s)) return true; // scheme:
+  if (/^\/\//.test(s)) return true;
+  // wget 常写裸主机/路径；含点或以 http 预感
+  if (/^[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?:[:/].*)?$/.test(s)) return true;
+  return false;
+}
+
+/** 粗粒度、引号感知的空白分词（不做完整 shell 展开）。 */
+function tokenizeShellish(command: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let quote: "'" | '"' | null = null;
+  const push = () => {
+    if (cur) out.push(cur);
+    cur = "";
+  };
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i]!;
+    if (quote) {
+      cur += ch;
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      push();
+      continue;
+    }
+    cur += ch;
+  }
+  push();
+  return out;
+}
+
+/**
+ * curl/wget 额外闸门：每个目标须通过同步公网 http(s) 粗检。
+ * 非 curl/wget 返回 true。无 URL、file://、localhost、字面私网 → false。
+ * 不做 DNS（规划钩子是同步的）；主机名解析到私网的缺口见文档。
+ */
+function normalizeFetchUrl(raw: string): string {
+  const u = raw.trim();
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(u)) return u; // 已有 scheme
+  if (u.startsWith("//")) return `https:${u}`;
+  return `https://${u}`; // wget 常见裸主机
+}
+
+export function planNetworkFetchAllowed(command: string): boolean {
+  const trimmed = command.trim();
+  if (!/^(?:curl|wget)\b/i.test(trimmed)) return true;
+  const urls = extractCurlWgetUrls(trimmed);
+  if (urls.length === 0) return false;
+  return urls.every((u) => looksLikePublicHttpUrl(normalizeFetchUrl(u)));
+}
+
 function atomLooksSafe(p: string): boolean {
   const trimmed = p.trim();
   if (!trimmed) return true;
@@ -274,8 +382,12 @@ function atomLooksSafe(p: string): boolean {
   const timeoutRest = trimmed.match(/^timeout(?:\s+--?\S+)*\s+\d+(?:\.\d+)?\s+(.+)$/);
   if (timeoutRest) return isSafeCommand(timeoutRest[1]!);
   if (hasUnquotedRedirect(trimmed)) return false;
-  return DESTRUCTIVE_PATTERNS.every((pat) => !pat.test(trimmed)) &&
-    SAFE_PATTERNS.some((pat) => pat.test(trimmed));
+  if (!(DESTRUCTIVE_PATTERNS.every((pat) => !pat.test(trimmed)) &&
+    SAFE_PATTERNS.some((pat) => pat.test(trimmed)))) {
+    return false;
+  }
+  // SAFE 命中后的额外闸门（curl/wget SSRF 字面量）
+  return planNetworkFetchAllowed(trimmed);
 }
 
 function isSafeSegment(segment: string): boolean {
@@ -307,8 +419,8 @@ function unwrapToolPrefixes(command: string): string {
 }
 
 /**
- * 命令安全当且仅当：命令替换、列表分隔后的每一段、管道每一侧都安全
- * （不含破坏性模式、匹配只读模式）。`timeout N cmd` / `env cmd` 对 cmd 递归。
+ * 命令算安全，需要：命令替换、列表分隔后的每一段、管道每一侧都安全
+ * （不含破坏性模式，且命中只读模式）。`timeout N cmd` / `env cmd` 对 cmd 递归。
  */
 export function isSafeCommand(command: string): boolean {
   if (typeof command !== "string" || !command.trim()) return true;

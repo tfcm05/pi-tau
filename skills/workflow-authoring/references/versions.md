@@ -15,4 +15,4 @@ The package (package.json), the skill (SKILL.md `metadata.version`), and the gen
 ## Current versions
 
 - Contract format: `1.0.0`
-- Contract content / skill / extension: `2.0.0`
+- Contract content / skill / extension: `2.0.1`
