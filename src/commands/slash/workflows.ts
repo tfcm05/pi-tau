@@ -136,8 +136,7 @@ export function registerWorkflowCommands(
   manager: WorkflowManager | (() => WorkflowManager),
   opts: WorkflowCommandOptions = {},
 ): void {
-  // 优先使用 opts.getManager，否则接受第二个参数作为 getter（或值）。两种形式都支持，
-  // 以便嵌入方可传入实时访问器集合或裸管理器。
+  // 优先用 opts.getManager；否则第二个参数可以是 getter 或裸管理器，两种写法都认。
   const getManager = opts.getManager ?? (typeof manager === "function" ? manager : () => manager);
   const getCwd = () => opts.getCwd?.() ?? opts.cwd ?? process.cwd();
   const getStorage = () => opts.getStorage?.() ?? opts.storage;

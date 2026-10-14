@@ -105,7 +105,7 @@ flowchart LR
 | 库 API | `src/index.ts` 汇总导出 | 执行（`parseWorkflowScript` / `runWorkflow`）、运行管理（`WorkflowManager`）、持久化（`createRunPersistence` / settings / saved / paths）、模型路由（tier / spec / pre-spawn）、UI（display / navigator / panel）、规划模式（`registerPlanMode` 等）、能力契约（`WORKFLOW_CAPABILITY_CONTRACT`）。**未导出的文件视为内部实现** |
 | 生命周期事件 | `pi.events` 订阅 `workflow:lifecycle` | `started` / `resumed` / `paused` / `completed` / `failed` / `stopped` |
 | 设置文件 | 三档叠加（后者胜出） | 全局默认 `~/.pi/workflows/settings.json` → 仓内 `<cwd>/.pi/workflows/settings.json` → 项目 `~/.pi/workflows/projects/<slug>-<hash>/settings.json`；模型档位 `model-tiers.json`（全局 + 项目两档）。`PI_CODING_AGENT_DIR` 非空时，`~/.pi/workflows` 改为该配置目录下的 `workflows/`，仓内路径不变。项目键见下文 |
-| 运行存储 | `~/.pi/workflows/projects/<slug>-<hash>/` | 版本化运行记录（头 + 增量事件日志）、journal 侧文件、锁、项目级 saved；仓库之外，已结束运行每项目保留最近 300 条。`<slug>` 是工作目录 basename（小写，非 `[a-z0-9._-]` 折成 `-`，最长 48），`<hash>` 是绝对路径 sha256 的前 12 位。用户级 saved 在 `~/.pi/workflows/saved/`。协议详见 [docs/run-storage.md](./docs/run-storage.md) |
+| 运行存储 | `~/.pi/workflows/projects/<slug>-<hash>/` | 版本化运行记录（头 + 增量事件日志）、journal 侧文件、锁、项目级 saved；仓库之外，已结束运行每项目保留最近 300 条。`<slug>` 是工作目录 basename（小写，非 `[a-z0-9._-]` 折成 `-`，最长 48），`<hash>` 是绝对路径 sha256 的前 12 位。用户级 saved 在 `~/.pi/workflows/saved/`。落盘约定见 [`src/infra/persistence/README.md`](./src/infra/persistence/README.md) |
 | 脚本侧接口 | 沙箱全局函数 | `agent()` / `parallel()` / `phase()` / `verify()` 等，完整签名见下文「支持的工作流能力」 |
 
 ## 支持的工作流能力
@@ -171,7 +171,7 @@ Pi 可以直接用 `workflow_control` 工具管理后台运行，而不必让你
 
 | 命令 | 用途 |
 | --- | --- |
-| `/workflows` | 打开交互式运行导航器 |
+| `/workflows` | 打开运行导航器 |
 | `/workflows status <id>` | 观察一次运行，完成时打印其结果 |
 | `/workflows pause\|resume\|stop\|rm <id>` | 控制一次运行 |
 | `/workflows save <name>` | 把最新脚本保存为可复用命令 |
@@ -246,7 +246,7 @@ function parseOrFlag(text, requiredKeys) {
 }
 ```
 
-用 `/workflows-models` 交互式编辑；它会根据 cwd 识别范围，可以保存到项目或全局文件。项目保存会写出已解析的完整映射，包括当前从全局继承的键。没有配置时，扩展按能力提示对已鉴权模型排序，并在可能时分配不同模型。
+用 `/workflows-models` 编辑；它会根据 cwd 识别范围，可以保存到项目或全局文件。项目保存会写出已解析的完整映射，包括当前从全局继承的键。没有配置时，扩展按能力提示对已鉴权模型排序，并在可能时分配不同模型。
 
 省略的 `tokenBudget` 和 `agentTimeoutMs` 使用配置的 `defaultTokenBudget` 与 `defaultAgentTimeoutMs` 设置；没有它们时，运行无限制、也没有硬性的每 agent 超时。需要显式闸门时再按运行或按 agent 添加。`concurrency` 上限为 16；`agentRetries` 只重试可恢复的失败。设置按顺序加载（后者胜出）：全局 `~/.pi/workflows/settings.json` → 仓内本地 `<cwd>/.pi/workflows/settings.json` → 已有的外部项目覆盖 `~/.pi/workflows/projects/<slug>-<hash>/settings.json`。仓内默认值可以纳入版本控制并随仓库共享，外部项目覆盖仍是用户私有的。`defaultTokenBudget` 是调用前的软门限，高层的 `null` 会取消低层的预算。
 
