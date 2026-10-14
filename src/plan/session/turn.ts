@@ -1,16 +1,29 @@
 /**
- * agent_end 回合引擎：每轮结束时判定下一步——[PLAN COMPLETE] 收尾、
- * [PLAN ASK]/[PLAN CHOOSE] 收集回答、无任务时用回传结果驱动 refine，其余情况
- * 解析计划并后台分发。
+ * agent_end 回合引擎：完成 / 澄清 / 同步产物 / 按 planId@rev 批准 /
+ * materialize → saved → WorkflowManager。
  *
- * 跨回合存活的状态与宿主回调一律经 `deps` 存取；本模块不含注册逻辑，
- * 注册器（register.ts）只做薄接线。
+ * plan 不另起运行时：批准只是把版本化产物交进管理器。
  */
 
 import type { AgentEndEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { createCodingTools } from "@earendil-works/pi-coding-agent";
 import type { WorkflowManager } from "../../manager/index.js";
 import type { WorkflowStorage } from "../../infra/persistence/saved.js";
-import { resolveWorkflowInvocation } from "../../workflow/patterns/builtin.js";
+import { createWebTools } from "../../workflow/patterns/research/index.js";
+import {
+  APPROVE_PREFIX,
+  DISPATCH_OPEN_TODOS,
+  DISPATCH_RESUME_LAST,
+  approveLabelFor,
+  formatApproveSummary,
+  formatTodosChecklist,
+  loadPlanArtefact,
+  matchesApprovedRef,
+  materializePlan,
+  needsClarification,
+  syncArtefactFromDispatchPlan,
+  type PlanArtefact,
+} from "../artefact/index.js";
 import { type PlanInteraction, showPlanInteraction } from "../ui.js";
 import {
   extractDispatchPlan,
@@ -20,20 +33,38 @@ import {
   type MinimalMessage,
   type TextBlock,
 } from "../parse/parse.js";
-import { planRefinePrompt } from "../parse/prompts.js";
-import { buildDispatchArgs, parseScriptLine } from "../parse/dispatch.js";
+import { planClarifyRequiredPrompt, planRefinePrompt } from "../parse/prompts.js";
 import type { PlanSessionState } from "./persist.js";
 
-export const DISPATCH_NOW = "立即分发（本轮）";
+export const DISPATCH_NOW = "立即分发（本轮）"; // 兼容旧测试文案；有 UI 时不再展示
 export const DISPATCH_CASCADE = "自动级联分发（后续轮次直接分发）";
 export const DISPATCH_STAY = "留在规划模式";
 export const DISPATCH_REVISE = "修改计划";
 
-/** 选择框取消或未知返回值都留在规划模式，只有明确的两项才会分发。 */
+/** 无 UI 时若要自动分发，显式设置此环境变量为 1/true/yes/on。默认留在规划模式。 */
+export const PLAN_HEADLESS_AUTO_DISPATCH_ENV = "PI_PLAN_HEADLESS_AUTO_DISPATCH";
+
+/**
+ * 无交互 UI 时的分发策略。默认 stay，避免无头环境静默 DISPATCH_NOW。
+ * 仅当 PI_PLAN_HEADLESS_AUTO_DISPATCH 为 1/true/yes/on 时才 dispatch。
+ */
+export function resolveHeadlessDispatchChoice(
+  env: NodeJS.Dict<string> | Record<string, string | undefined> = process.env,
+): "dispatch" | "stay" {
+  const raw = String(env[PLAN_HEADLESS_AUTO_DISPATCH_ENV] ?? "").trim().toLowerCase();
+  if (raw === "1" || raw === "true" || raw === "yes" || raw === "on") return "dispatch";
+  return "stay";
+}
+
+/** 选择框取消或未知返回值都留在规划模式。 */
 export function classifyDispatchChoice(
   choice: string | undefined,
-): "dispatch" | "cascade" | "revise" | "stay" {
-  if (choice === DISPATCH_NOW) return "dispatch";
+): "dispatch" | "cascade" | "revise" | "stay" | "resume" | "todos" {
+  if (!choice) return "stay";
+  if (choice === DISPATCH_RESUME_LAST) return "resume";
+  if (choice === DISPATCH_OPEN_TODOS) return "todos";
+  if (choice.startsWith(APPROVE_PREFIX)) return "dispatch";
+  if (choice === DISPATCH_NOW) return "dispatch"; // 无头/旧路径
   if (choice === DISPATCH_CASCADE) return "cascade";
   if (choice === DISPATCH_REVISE) return "revise";
   return "stay";
@@ -41,14 +72,23 @@ export function classifyDispatchChoice(
 
 /** 记录还在就挡住下一次分发，直到 workflow-result 清掉 activeRunId。记录被删掉则放行。 */
 export function activeRunBlocksDispatch(manager: WorkflowManager, runId: string): boolean {
-  if (manager.getRun(runId)) return true;
-  return manager.listRuns().some((run) => run.runId === runId);
+  const live = manager.getRun(runId);
+  if (live) {
+    return live.status === "running" || live.status === "pending" || live.status === "paused";
+  }
+  const persisted = manager.listRuns().find((run) => run.runId === runId);
+  if (!persisted) return false;
+  return persisted.status === "running" || persisted.status === "pending" || persisted.status === "paused";
 }
 
-/**
- * 回合引擎的宿主环境。会话状态是注册器里的可变绑定，
- * 因此以取值器传入——每轮读到的都是调用当刻的值，而不是快照。
- */
+function noteFailedRun(session: PlanSessionState, manager: WorkflowManager, runId: string): void {
+  const status =
+    manager.getRun(runId)?.status ?? manager.listRuns().find((r) => r.runId === runId)?.status;
+  if (status === "failed" || status === "aborted") {
+    session.lastFailedRunId = runId;
+  }
+}
+
 export interface PlanTurnDeps {
   pi: ExtensionAPI;
   readonly session: PlanSessionState | null;
@@ -59,6 +99,66 @@ export interface PlanTurnDeps {
   persistSession(): void;
 }
 
+function bindArtefactToSession(session: PlanSessionState, doc: PlanArtefact): void {
+  session.planId = doc.planId;
+  session.planPath = doc.path;
+  session.planRev = doc.rev;
+}
+
+async function dispatchPackage(
+  deps: PlanTurnDeps,
+  ctx: ExtensionContext,
+  session: PlanSessionState,
+  doc: PlanArtefact,
+): Promise<void> {
+  const storage = deps.getStorage();
+  if (!storage) {
+    ctx.ui.notify("无法分发：未配置 saved 工作流存储。", "error");
+    return;
+  }
+  let pack;
+  try {
+    pack = materializePlan(doc);
+  } catch (error) {
+    ctx.ui.notify(`物化计划失败：${error instanceof Error ? error.message : error}`, "error");
+    return;
+  }
+
+  try {
+    storage.save({
+      name: pack.savedName,
+      description: pack.description,
+      script: pack.script,
+    });
+  } catch (error) {
+    ctx.ui.notify(`写入 saved「${pack.savedName}」失败：${error instanceof Error ? error.message : error}`, "error");
+    return;
+  }
+
+  const exec: Parameters<WorkflowManager["startInBackground"]>[2] = {};
+  if (pack.tokenBudget != null) exec.tokenBudget = pack.tokenBudget;
+  if (pack.maxAgents != null) exec.maxAgents = pack.maxAgents;
+  if (pack.toolset === "web-research") {
+    exec.toolset = "web-research";
+    exec.tools = [...createCodingTools(deps.getCwd()), ...createWebTools()];
+  }
+
+  try {
+    const { runId } = deps.getManager().startInBackground(pack.script, pack.args, exec);
+    session.activeRunId = runId;
+    session.savedName = pack.savedName;
+    session.round += 1;
+    bindArtefactToSession(session, doc);
+    deps.persistSession();
+    ctx.ui.notify(
+      `已批准 ${pack.planRef.planId}@${pack.planRef.rev} → saved「${pack.savedName}」→ 运行 ${runId}（第 ${session.round} 轮）。结果回传后继续规划；全部完成输出 [PLAN COMPLETE]，或 /plan off。失败可用「重跑上一轮」或 /workflows resume。`,
+      "info",
+    );
+  } catch (error) {
+    ctx.ui.notify(`分发启动失败：${error instanceof Error ? error.message : error}`, "error");
+  }
+}
+
 export async function runPlanTurn(
   event: AgentEndEvent,
   ctx: ExtensionContext,
@@ -67,7 +167,6 @@ export async function runPlanTurn(
   const { pi, exitPlan, persistSession } = deps;
 
   if (!deps.session) return;
-  // 收窄为本地绑定：原实现靠闭包变量收窄，而取值器是属性，跨 await 后不再保持。
   const session = deps.session;
 
   const lastAssistant = [...(event.messages as unknown[])].reverse().find(
@@ -76,20 +175,17 @@ export async function runPlanTurn(
   if (!lastAssistant) return;
   const text = getTextContent(lastAssistant.content);
 
-  // 模型用专用的标记行来关闭循环。
   if (/^\s*\[PLAN COMPLETE\]\s*$/m.test(text)) {
     exitPlan(ctx, "规划分发完成，已退出规划模式。");
     return;
   }
 
-  // 用户交互请求：模型输出 [PLAN ASK]（澄清提问）或 [PLAN CHOOSE]
-  // （方案选择面板）时，弹 UI 收集回答/选择并回传，模型基于回答继续
-  // 规划。交互请求独占一轮（取代当轮 Tasks），用户取消或环境无 UI 时
-  // 也回传提示，避免模型停留在交互状态。
   const interaction: PlanInteraction | undefined = extractPlanInteraction(text);
   if (interaction) {
     const answer = await showPlanInteraction(ctx.ui, interaction, ctx.hasUI);
     const got = answer?.trim();
+    session.clarified = true;
+    persistSession();
     ctx.ui.notify(
       got
         ? `已收到规划交互回答：${got.length > 60 ? got.slice(0, 60) + "…" : got}`
@@ -100,7 +196,7 @@ export async function runPlanTurn(
       {
         customType: "plan-mode-answer",
         content:
-          `User's answer to the planning interaction request:\n${got || "(No answer provided: the user cancelled, or the current environment has no interactive UI — output a Tasks:/Agents:/Script: plan and dispatch directly, or continue planning.)"}`,
+          `User's answer to the planning interaction request:\n${got || "(No answer provided: the user cancelled, or the current environment has no interactive UI — write \`.pi/plans/<planId>.md\` and output Tasks:/Agents:/Script: to continue, or keep asking.)"}`,
         display: false,
       },
       { triggerTurn: true },
@@ -111,11 +207,10 @@ export async function runPlanTurn(
   const plan = extractDispatchPlan(session.task, text);
 
   if (!plan || plan.tasks.length === 0) {
-    // 本轮没有任务列表。若由回传的工作流结果驱动，就提示模型基于该结果继续规划。
-    // 先清掉 activeRunId，结果已经回来，下一轮才允许再分发。
     const lastUser = lastUserMessage(event.messages);
     if (lastUser?.customType === "workflow-result") {
       if (session.activeRunId) {
+        noteFailedRun(session, deps.getManager(), session.activeRunId);
         session.activeRunId = undefined;
         persistSession();
       }
@@ -125,7 +220,25 @@ export async function runPlanTurn(
       );
       return;
     }
-    return; // 安静地留在规划模式。
+    // 复杂任务尚未澄清：纠偏，禁止空转。
+    if (!session.clarified && needsClarification(session.task)) {
+      pi.sendMessage(
+        { customType: "plan-mode-refine", content: planClarifyRequiredPrompt(), display: false },
+        { triggerTurn: true },
+      );
+      return;
+    }
+    return;
+  }
+
+  // 有 Tasks 但还没澄清：拦住，先问清。
+  if (!session.clarified && needsClarification(session.task)) {
+    ctx.ui.notify("任务较复杂：请先 [PLAN ASK] / [PLAN CHOOSE]，澄清后再写 Tasks。", "warning");
+    pi.sendMessage(
+      { customType: "plan-mode-refine", content: planClarifyRequiredPrompt(), display: false },
+      { triggerTurn: true },
+    );
+    return;
   }
 
   if (session.activeRunId && activeRunBlocksDispatch(deps.getManager(), session.activeRunId)) {
@@ -135,78 +248,123 @@ export async function runPlanTurn(
     );
     return;
   }
+  if (session.activeRunId) {
+    noteFailedRun(session, deps.getManager(), session.activeRunId);
+    session.activeRunId = undefined;
+    persistSession();
+  }
 
-  const taskList = plan.tasks.map((t, i) => `${i + 1}. ${t.description}`).join("\n");
+  // 聊天草稿 → 磁盘产物（唯一真相），然后按 planId@rev 批准。
+  const existing =
+    (session.planId ? loadPlanArtefact(deps.getCwd(), session.planId) : undefined) ??
+    (session.planPath ? loadPlanArtefact(deps.getCwd(), session.planPath) : undefined);
+  let artefact: PlanArtefact;
+  try {
+    artefact = syncArtefactFromDispatchPlan(deps.getCwd(), session.task, plan, existing);
+  } catch (error) {
+    ctx.ui.notify(`同步计划产物失败：${error instanceof Error ? error.message : error}`, "error");
+    return;
+  }
+  bindArtefactToSession(session, artefact);
+  persistSession();
+
+  const tryResumeLast = async (): Promise<boolean> => {
+    const id = session.lastFailedRunId;
+    if (!id) return false;
+    try {
+      const ok = await deps.getManager().resume(id);
+      if (ok) {
+        session.activeRunId = id;
+        persistSession();
+        ctx.ui.notify(`已 resume ${id}（journal 可重放已付费片段）。`, "info");
+        return true;
+      }
+      ctx.ui.notify(`无法 resume ${id}。`, "warning");
+    } catch (error) {
+      ctx.ui.notify(`resume 失败：${error instanceof Error ? error.message : error}`, "error");
+    }
+    return false;
+  };
+
   if (!session.cascade) {
-    const choice = ctx.hasUI
-      ? await ctx.ui.select(`计划就绪（第 ${session.round + 1} 轮，${plan.tasks.length} 个任务，脚本 ${plan.script}）：\n${taskList}\n\n下一步？`, [
-          DISPATCH_NOW,
-          DISPATCH_CASCADE,
-          DISPATCH_STAY,
-          DISPATCH_REVISE,
-        ])
-      : DISPATCH_NOW;
+    let choice: string | undefined;
+    if (ctx.hasUI) {
+      const options = [
+        approveLabelFor(artefact),
+        DISPATCH_CASCADE,
+        DISPATCH_OPEN_TODOS,
+        DISPATCH_STAY,
+        DISPATCH_REVISE,
+      ];
+      if (session.lastFailedRunId) options.splice(1, 0, DISPATCH_RESUME_LAST);
+      choice = await ctx.ui.select(
+        `${formatApproveSummary(artefact)}\n\n批准即写入 saved 并启动 WorkflowManager。钉住的是当前 rev——改文件后请再走一轮。`,
+        options,
+      );
+    } else if (resolveHeadlessDispatchChoice() === "dispatch") {
+      choice = approveLabelFor(artefact);
+      ctx.ui.notify(
+        `无 UI：已按 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}=1 批准 ${artefact.planId}@${artefact.rev}。`,
+        "warning",
+      );
+    } else {
+      ctx.ui.notify(
+        `无 UI：默认留在规划模式。产物已写 ${artefact.path}（${artefact.planId}@${artefact.rev}）。自动分发请设 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}=1。`,
+        "info",
+      );
+      return;
+    }
+
     const kind = classifyDispatchChoice(choice);
+    if (kind === "todos") {
+      ctx.ui.notify(formatTodosChecklist(artefact), "info");
+      return;
+    }
+    if (kind === "resume") {
+      await tryResumeLast();
+      return;
+    }
     if (kind === "cascade") {
       session.cascade = true;
       persistSession();
+      // 级联：本轮也按当前 rev 分发一次。
     } else if (kind === "revise") {
       if (ctx.hasUI) {
-        const refinement = await ctx.ui.editor("修改计划（作为补充指令发回）:", "");
+        const refinement = await ctx.ui.editor("修改计划（作为补充指令发回；也可直接改 .pi/plans 文件）：", "");
         if (refinement?.trim()) {
-          pi.sendMessage({ customType: "plan-mode-refine", content: refinement.trim(), display: false }, { triggerTurn: true });
+          pi.sendMessage(
+            { customType: "plan-mode-refine", content: refinement.trim(), display: false },
+            { triggerTurn: true },
+          );
           return;
         }
       }
-      return; // 留在规划模式。
-    } else if (kind !== "dispatch") {
-      return; // 留在规划模式，或选择框被取消。
+      return;
+    } else if (kind === "dispatch") {
+      // 有 UI 时必须命中当前 planId@rev，防止静默/过期批准。
+      if (ctx.hasUI && !matchesApprovedRef(choice, artefact)) {
+        ctx.ui.notify("批准已过期或文案不匹配：请重新选择当前 planId@rev。", "warning");
+        return;
+      }
+    } else {
+      return;
     }
   }
 
-  // 包装 workflow 工具的 `name` 入口：经同一注册表解析所选脚本
-  // （saved 优先于内置），计划可分发为内置 plan / deep-research
-  // 或任意 saved 工作流，并携带所需执行上下文（如 web 工具）。
-  const { name: scriptName, args: explicitArgs } = parseScriptLine(plan.script);
-  const storage = deps.getStorage();
-  const resolved = storage
-    ? resolveWorkflowInvocation(scriptName, explicitArgs, { storage, cwd: deps.getCwd() })
-    : undefined;
-  if (!resolved) {
+  // cascade / 已批准：再读盘，防止批准后文件被改。
+  const latest = loadPlanArtefact(deps.getCwd(), artefact.planId) ?? artefact;
+  if (!session.cascade && ctx.hasUI && latest.rev !== artefact.rev) {
     ctx.ui.notify(
-      `分发脚本未找到：${scriptName}（非内置 plan/deep-research 且不在 saved/ 中）。留在规划模式，请修正 Script: 行或先创建脚本。`,
-      "error",
+      `计划已变为 ${latest.planId}@${latest.rev}（批准时是 @${artefact.rev}）。请再批准一次。`,
+      "warning",
     );
+    bindArtefactToSession(session, latest);
+    persistSession();
     return;
   }
-
-  try {
-    const sharedContext = [
-      session.task,
-      plan.design ? `Design document (Design: section, shared by all sub-agents):\n${plan.design}` : "",
-      plan.agentsNote ? `Agents (Agents: section, shared by all sub-agents):\n${plan.agentsNote}` : "",
-    ]
-      .filter(Boolean)
-      .join("\n\n");
-    const { runId } = deps.getManager().startInBackground(
-      resolved.script,
-      buildDispatchArgs(scriptName, explicitArgs, plan.tasks, sharedContext),
-      { tools: resolved.tools, toolset: resolved.toolset },
-    );
-    session.activeRunId = runId;
-    session.round += 1;
-    persistSession();
-    ctx.ui.notify(
-      `第 ${session.round} 轮分发已启动（${runId}）——${plan.tasks.length} 个任务并行执行。结果回传后我会继续规划，全部完成后输出 [PLAN COMPLETE] 结束，或 /plan off 手动退出。`,
-      "info",
-    );
-    // 保持在规划模式：回传的结果驱动下一轮。
-  } catch (error) {
-    ctx.ui.notify(`分发启动失败：${error instanceof Error ? error.message : error}`, "error");
-  }
+  await dispatchPackage(deps, ctx, session, latest);
 }
 
-/** 一轮中的最后一条非 assistant 消息（用户文本或回传的自定义消息）。 */
 function lastUserMessage(messages: unknown[]): { customType?: string } | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i] as { role?: string; customType?: string };

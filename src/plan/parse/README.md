@@ -1,7 +1,7 @@
 # `src/plan/parse/` — 规划文本解析
 
-把规划者的自然语言输出切成结构化分发信息。纯字符串处理：不弹窗、不发消息、
-不碰会话状态。
+把规划者的自然语言输出切成结构化草稿。纯字符串处理：不弹窗、不发消息、
+不碰会话状态。真正的真相在 `../artefact/`（sync 进 `.pi/plans` 后再批准）。
 
 ## 文件分工
 
@@ -21,7 +21,7 @@
    └─ extractDispatchPlan ──▶ { agents, script }
                                   │
                                   ▼
-                          parseScriptLine ──▶ buildDispatchArgs ──▶ workflow 入参
+                          syncArtefactFromDispatchPlan ──▶ 批准 planId@rev ──▶ materialize ──▶ WorkflowManager
 ```
 
 ## 对外接口与依赖

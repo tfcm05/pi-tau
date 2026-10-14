@@ -8,8 +8,11 @@ import type { WorkflowStorage } from "../../infra/persistence/saved.js";
 import { isBashLikeTool, isSafeCommand } from "../policy/bash.js";
 import { isPlanningArtefactPath, isWriteTool } from "../policy/write.js";
 import { planningPrompt, planRefinePrompt } from "../parse/prompts.js";
+import { needsClarification } from "../artefact/complexity.js";
+import { formatApproveSummary, loadPlanArtefact, listPlanArtefacts } from "../artefact/index.js";
 import {
   PLAN_SESSION_ENTRY,
+  clearPermissionOnResume,
   restorePlanSessionFromBranch,
   toPlanSessionSnapshot,
   unconsumedWorkflowResult,
@@ -72,11 +75,19 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
   }
 
   function enterPlan(task: string, initial?: Partial<Omit<PlanSession, "task">>): void {
+    const clarifyFirst = needsClarification(task);
     session = {
       task,
       cascade: initial?.cascade ?? false,
       round: initial?.round ?? 0,
       allowPermission: initial?.allowPermission ?? false,
+      // 简单任务视为已澄清；复杂任务等 [PLAN ASK]/CHOOSE 回答后再 true
+      clarified: initial?.clarified ?? !clarifyFirst,
+      ...(initial?.planId ? { planId: initial.planId } : {}),
+      ...(initial?.planPath ? { planPath: initial.planPath } : {}),
+      ...(initial?.planRev != null ? { planRev: initial.planRev } : {}),
+      ...(initial?.savedName ? { savedName: initial.savedName } : {}),
+      ...(initial?.lastFailedRunId ? { lastFailedRunId: initial.lastFailedRunId } : {}),
     };
     persistSession();
   }
@@ -88,7 +99,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
     applyPlanUi(ctx);
     ctx.ui.notify(
       next
-        ? "规划模式权限已放开：只读 shell 白名单与写入路径都不再拦截。"
+        ? "规划模式权限已放开（仅当前会话）：只读 shell 白名单与写入路径都不再拦截。resume/reload 后会自动恢复限制。"
         : "规划模式权限已恢复：shell 只读白名单 + 写入仅规划产物。",
       next ? "warning" : "info",
     );
@@ -167,15 +178,25 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
     }
     const restored = restorePlanSessionFromBranch(entries);
     if (!restored) return;
-    session = restored;
+    const { state, clearedPermission } = clearPermissionOnResume(restored);
+    session = state;
+    if (clearedPermission) persistSession();
     applyPlanUi(ctx);
-    ctx.ui.notify(`已恢复规划模式：${restored.task.length > 48 ? restored.task.slice(0, 48) + "…" : restored.task}`, "info");
+    const taskLabel = state.task.length > 48 ? state.task.slice(0, 48) + "…" : state.task;
+    if (clearedPermission) {
+      ctx.ui.notify(
+        `已恢复规划模式：${taskLabel}。/plan permission 不会跨会话保持——限制已重新开启，需要时再执行 /plan permission on。`,
+        "warning",
+      );
+    } else {
+      ctx.ui.notify(`已恢复规划模式：${taskLabel}`, "info");
+    }
     await reattachActiveRun(ctx, entries);
   }
 
 
   pi.registerCommand("plan", {
-    description: "规划分发：/plan <任务> 进入；/plan off 退出；/plan permission [on|off] 放开 shell 与写入限制",
+    description: "规划分发：/plan <任务> 进入；/plan show [id] 查看产物；/plan off；/plan permission [on|off]（仅当前会话）",
     async handler(args: string, ctx: ExtensionCommandContext) {
       const raw = args.trim();
       const [head, ...rest] = raw.split(/\s+/);
@@ -192,11 +213,25 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
         setPermission(ctx, next);
         return;
       }
-      if (!raw) return ctx.ui.notify("用法：/plan <任务> · /plan off · /plan permission [on|off]", "warning");
+      if (sub === "show") {
+        const id = rest[0] || session?.planId;
+        if (!id) {
+          const listed = listPlanArtefacts(getCwd());
+          if (!listed.length) return ctx.ui.notify("还没有 .pi/plans 产物。", "info");
+          return ctx.ui.notify(
+            listed.map((p) => `${p.planId}@${p.rev}  ${p.path}  ${p.task.slice(0, 40)}`).join("\n"),
+            "info",
+          );
+        }
+        const doc = loadPlanArtefact(getCwd(), id);
+        if (!doc) return ctx.ui.notify(`找不到计划 ${id}`, "warning");
+        return ctx.ui.notify(formatApproveSummary(doc), "info");
+      }
+      if (!raw) return ctx.ui.notify("用法：/plan <任务> · /plan show [id] · /plan off · /plan permission [on|off]", "warning");
       enterPlan(raw);
       ctx.ui.setStatus("plan-mode", ctx.ui.theme.fg("warning", "⏸ plan"));
       pi.sendMessage(
-        { customType: "plan-mode-start", content: planningPrompt(raw), display: false },
+        { customType: "plan-mode-start", content: planningPrompt(raw, { clarifyFirst: needsClarification(raw) }), display: false },
         { triggerTurn: true },
       );
     },
@@ -213,6 +248,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
   }));
 
   // 将写入限制为规划产物，将 shell 限制为只读命令（/plan permission 时两者都跳过）。
+  // 这些钩子只约束规划主会话；分发出去的子代理不受 plan 策略约束（见 plan/README）。
   pi.on("tool_call", async (event) => {
     if (!session) return;
     if (session.allowPermission) return;

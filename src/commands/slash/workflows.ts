@@ -25,13 +25,21 @@ const STATUS_ICON: Record<string, string> = {
 const USAGE =
   "用法：/workflows [list] | status <id> | watch <id> | stop <id> | pause <id> | resume <id> | rm <id> | save <name> [runId]";
 
+function planRefLabel(args: unknown): string {
+  if (!args || typeof args !== "object") return "";
+  const ref = (args as { planRef?: { planId?: unknown; rev?: unknown } }).planRef;
+  if (!ref || typeof ref.planId !== "string") return "";
+  const rev = typeof ref.rev === "number" ? `@${ref.rev}` : "";
+  return ` · plan ${ref.planId}${rev}`;
+}
+
 function summarizeRun(run: PersistedRunState): string {
   const icon = STATUS_ICON[run.status] ?? "?";
   // 头部摘要：列表行不为计数水合历史。
   const summary = runSummary(run);
   const segment = fmtTokenSegment(tokenFigures(run.tokenUsage), fmtFull);
   const tokens = segment ? ` · ${segment}` : "";
-  return `${icon} ${run.runId}  ${run.workflowName} [${run.status}] ${summary.done}/${summary.total} 个 agent${tokens}`;
+  return `${icon} ${run.runId}  ${run.workflowName} [${run.status}] ${summary.done}/${summary.total} 个 agent${tokens}${planRefLabel(run.args)}`;
 }
 
 function oneLineProgress(snapshot: WorkflowSnapshot): string {
@@ -95,6 +103,8 @@ function watchRun(manager: WorkflowManager, pi: ExtensionAPI, ctx: ExtensionComm
 
 function renderPersistedStatus(run: PersistedRunState): string {
   const lines = [`${STATUS_ICON[run.status] ?? "?"} ${run.workflowName}（${run.runId}）：${run.status}`];
+  const plan = planRefLabel(run.args);
+  if (plan) lines.push(`  来自计划：${plan.replace(/^ · plan /, "")}`);
   if (run.currentPhase) lines.push(`  阶段：${run.currentPhase}`);
   for (const agent of run.agents) {
     const icon =

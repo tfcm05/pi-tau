@@ -1,40 +1,54 @@
-# `src/plan/` — 规划分发子模块
+# `src/plan/` — 规划分发（编写 + 批准前端）
 
-`/plan` 的具体实现。外面不直接用这里的文件：唯一的跨桶消费者是 `src/index.ts`（公开桶），`commands` / `pi-extension` 经它取用。
+`/plan` **不是**第二套工作流引擎。它只做两件事：
+
+1. 把任务写成版本化产物（`.pi/plans/<planId>.md`，含 todos / 文件 / 预算 / 分发草稿）
+2. 用户按 **planId@rev** 批准后，`materialize` 成 saved 工作流 `plan--<planId>`，再交给 `WorkflowManager`
+
+子代理、journal、resume、预算上限全部仍走 `manager` / `workflow`——和 `/workflows`、工具入口是同一条执行链。
 
 ## 分层
 
 ```text
 session/                会话与命令
-  register.ts           注册 /plan、工具钩子，把 agent_end 接到 turn.ts
-  turn.ts               回合判定：完成 / 交互 / 分发选择 / refine
-  context.ts            当次请求的规划卡，不写回会话
-  persist.ts            恢复/重载后重建规划会话
+  register.ts           /plan、/plan show、工具钩子 → turn
+  turn.ts               澄清 → 同步产物 → 批准 planId@rev → materialize → startInBackground
+  context.ts / persist.ts
 
-parse/                  解析与提示词
-  parse.ts              Tasks / Agents / Script / Design / [PLAN ASK|CHOOSE]
-  prompts.ts            规划提示词
-  dispatch.ts           Script 行 → workflow 入参
+artefact/               产物与一等交接（见 artefact/README.md）
+  sync → materialize → PlanDispatchPackage
 
-policy/                 权限策略
-  bash.ts               只读 shell 白名单（isSafeCommand）
-  write.ts              只允许写入规划产物
-
-ui.ts                   [PLAN ASK] / [PLAN CHOOSE] 弹窗收集
-index.ts                对外汇总导出（有跨模块消费者）
+parse/                  Tasks / ASK / CHOOSE 文本解析 + 提示词
+policy/                 仅罩规划主会话的 bash / write
+ui.ts                   交互弹窗
 ```
 
-桶内不设 `index.ts`；需要符号时直达具体文件。单文件能力留在顶层。
+## 数据链
 
-## 依赖方向
+```text
+/plan <任务>
+  │  复杂任务先 [PLAN ASK]|[PLAN CHOOSE]
+  ▼
+聊天输出 Tasks/Agents/Script  ──sync──▶  .pi/plans/<id>.md  (rev++)
+  │
+  ▼ 用户批准「批准分发 id@rev」
+materialize() ──▶ saved plan--<id>  +  args.planRef
+  │
+  ▼
+WorkflowManager.startInBackground(script, args, { tokenBudget, maxAgents })
+  │
+  ▼
+/workflows 列表显示 · plan id@rev；失败可 resume（journal）
+```
 
-- → `manager/`、`infra/persistence`、`workflow/patterns/builtin`（内置模式清单）
-- ← `src/index.ts`（公开桶）。`/plan` 的**脚本生成器不在本桶**：`generatePlanWorkflow` 与其他内置模式同住 `workflow/patterns/plan/`，本桶不跨桶代转它。
-- 桶内：`session` → `parse` / `policy` / `ui`；`parse` → `ui`（仅类型）
+## 信任边界
 
-## 不变量
+- 两道闸门（bash / write）**只罩规划主会话**；分发出去的子代理按工作流自己的工具集跑。
+- `/plan permission` 不跨 resume/reload 保持。
+- 无 UI 默认不分发；`PI_PLAN_HEADLESS_AUTO_DISPATCH=1` 才按当前 rev 自动批准。
+- 有 UI 时必须点中当前 `planId@rev`，不会静默 `DISPATCH_NOW`。
 
-- **脚本生成器不在本桶**：`generatePlanWorkflow` 与其他内置模式同住 `workflow/patterns/plan/`；本桶只负责进入规划与解析，不再跨桶代转它。
-- 两道权限闸门各自独立：`policy/bash.ts`（只读 shell 白名单）与 `policy/write.ts`（只允许写规划产物），都由 `session/register.ts` 的工具钩子执行；`/plan permission` 放开的是这两处，别在钩子里再加判断。
-- `parse` → `ui` 只是**类型**依赖（`PlanInteraction`），所以解析层不会把 UI 拖进来。
-- 进入规划只走 `/plan <任务>`，挂在 `session/register.ts`。正文里出现 plan 不会进入，也没有意图确认轮。不要再注册第二套入口。
+## 依赖
+
+- → `manager/`、`infra/persistence`（saved）、`workflow/patterns`（脚本模板）
+- ← `src/index.ts`；脚本生成器仍住在 `workflow/patterns/plan/`，由 `artefact/materialize` 调用
