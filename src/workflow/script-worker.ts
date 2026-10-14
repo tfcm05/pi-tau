@@ -17,11 +17,11 @@
  *  - budget.spent()/remaining()：同步 RPC——经共享 SharedArrayBuffer +
  *    Atomics 通道取宿主实时值，保持脚本侧同步调用语义。
  *
- * 威胁模型（务必读）：本文件跑在 worker_threads Worker 内，不是独立 OS
- * 进程。vm + Worker resourceLimits 的目的是确定性与意外失控隔离；恶意脚本
- * 仍可通过 agent() RPC 触达宿主工具。vm context 用 Object.create(null) +
- * 1000ms 同步超时；Worker 内不注入 fs/env。realm 逃逸时破坏范围限于本
- * Worker 线程（同进程地址空间仍共享）。
+ * 边界说明：本文件跑在 worker_threads 的 Worker 里，不是独立进程。
+ * vm 与 Worker `resourceLimits` 用来保证确定性、挡住同步死循环；
+ * 恶意脚本仍可通过 `agent()` 用到宿主工具。vm context 是
+ * Object.create(null)，同步超时 1000ms；Worker 内不注入 fs/env。
+ * 即便逃出 vm realm，也只在本 Worker 线程内（与宿主仍共享进程地址空间）。
  */
 
 import { parentPort, workerData } from "node:worker_threads";
@@ -199,8 +199,8 @@ function errorMessage(error: unknown): string {
 // 改为 context 内工厂闭包捕获 bridge 后，桩的 .constructor 是 vm realm 的
 // Function，而 bridge 引用被闭包封存、脚本无法反射触及；即便 realm 被攻破，
 // 得到的也只是 vm realm 自身（无 process/require/模块），逃逸链在 realm
-// 内终止。再配合 Worker resourceLimits（堆上限）与同步 1000ms 超时，构成
-// 「线程 + vm realm」双层事故隔离——不是 OS 进程隔离。
+// 内终止。再加上 Worker resourceLimits（堆上限）与同步 1000ms 超时，
+// 形成「线程 + vm」双层事故隔离——仍不是 OS 进程隔离。
 
 const bridgeStubFactory = new vm.Script(`
 (bridge, data) => {

@@ -135,7 +135,7 @@ export class WorkflowManager extends EventEmitter {
       persistRun: (managed, required) => this.persistRun(managed, required),
       schedulePersist: (managed) => this.schedulePersist(managed),
       appendJournalEntry: (runId, entry) => {
-        // 返回写入是否成功；失败由 execute 记日志并标记 journalFragile。
+        // 把写入成败交回 execute；失败时由那边记日志并标 journalFragile。
         return this.persistence.appendJournalEntry(runId, entry);
       },
       releaseRunLease: (managed) => this.releaseRunLease(managed),

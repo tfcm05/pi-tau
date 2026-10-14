@@ -1,5 +1,5 @@
 /**
- * 沙箱启动选项与 journal 写入失败可观测性。
+ * Worker 启动上限，以及 journal 写失败时的可见性约定。
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -28,8 +28,8 @@ test("resourceLimits copy is not a live shared mutable object", () => {
 });
 
 /**
- * Mirrors execute.ts: first sidecar write failure sets journalFragile and emits one log.
- * Kept here as a pure contract so the manager wiring cannot silently regress.
+ * 与 execute.ts 一致：侧文件首次写失败时标 journalFragile，并只打一条日志。
+ * 用纯契约单测，避免 manager 接线静默回退。
  */
 test("journal fragile visibility contract: warn once with complete-only resume wording", () => {
   const managed = {

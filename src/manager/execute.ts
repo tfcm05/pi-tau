@@ -56,7 +56,7 @@ export interface RunExecutionHost {
   schedulePersist(managed: ManagedRun): void;
   /**
    * 尽力把一条 journal 记录追加到运行的侧文件（见 infra/persistence/journal.ts）。
-   * 返回是否写入成功；失败不抛错，由 execute 记日志并标记 journalFragile。
+   * 返回是否写入成功；失败不抛错。execute 在失败时记日志并标记 journalFragile。
    */
   appendJournalEntry(runId: string, entry: PersistedJournalEntry): boolean;
   releaseRunLease(managed: ManagedRun): void;

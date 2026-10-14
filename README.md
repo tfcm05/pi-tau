@@ -51,8 +51,8 @@ return await agent(
 
 - **真正的并行编排**——一个编排脚本可同时扇出最多 16 个、总计 1000 个子代理。
 - **按 agent 路由模型**——用 `small`、`medium` 或 `big` 档位，或指定确切的 provider/model 与思考层级。
-- **带日志的恢复（Journaled resume）**——中断后重放已完成的 agent。**仅当侧文件完整（`journalStatus: complete`）时**才免重跑、免再花那些 token；侧文件写入失败会写入运行日志并标记脆弱，恢复时按 `partial` 重跑缺口。编排器还能用**编辑过的脚本**恢复（`resumeFromRunId`）。缺省 `resumeMode` 是 `prefix`：未改动的 `agent()` 调用从缓存重放，第一个改过、新加或没跑完的调用之后全部重跑。`replay-completed` 多一件事：同一次 `parallel()` / `pipeline()` 里已经做完的调用可以跨过没跑完的缺口；改过的调用仍会让它后面全部重跑。
-- **Git worktree 隔离**——用 `isolation: "worktree"` 让并行 agent 在一次性分支上编辑；创建失败会带 `reason` **抛错**（不静默共享 cwd）。`keepWorktree` 默认 `true`（保留供合并）；设 `false` 则在调用结束后清理。
+- **带日志的恢复（Journaled resume）**——中断后重放已完成的 agent，无需重跑、也无需再花它们的 token（前提是 journal 侧文件完整，即 `journalStatus: complete`）。侧文件写入失败会记进运行日志并标 `journalFragile`，恢复时按 `partial` 重跑缺口。编排器还能用**编辑过的脚本**恢复（`resumeFromRunId`）。缺省 `resumeMode` 是 `prefix`：未改动的 `agent()` 调用从缓存重放，第一个改过、新加或没跑完的调用之后全部重跑。`replay-completed` 多一件事：同一次 `parallel()` / `pipeline()` 里已经做完的调用可以跨过没跑完的缺口；改过的调用仍会让它后面全部重跑。
+- **Git worktree 隔离**——用 `isolation: "worktree"` 让并行 agent 在一次性分支上安全编辑。创建失败会带 `reason` 抛错，不会悄悄共用主工作目录。`keepWorktree` 默认 `true`（保留以便合并）；设为 `false` 则在调用结束后删除。
 - **用量可量化**——报告每个子代理会话的真实 token 与费用；只在需要时添加 run/phase/agent 预算。
 - **后台运行可见**——从进度面板或 `/workflows` 导航器查看阶段、agent、模型、fresh/缓存 token、费用和实时 tok/s。
 - **质量模式**——用 `verify()`、`judgePanel()`、`loopUntilDry()` 和 `completenessCheck()` 组合，而不用自己重建评审循环。
@@ -270,9 +270,9 @@ function parseOrFlag(text, requiredKeys) {
 
 ## 确定性与限制
 
-工作流编排脚本在 **`worker_threads` Worker + Node `vm` realm** 中运行（带 Worker `resourceLimits` 堆上限，同步执行 1000ms 封顶）。这是为了**确定性与意外失控隔离**，**不是** OS 进程隔离，也**不是**对抗恶意脚本的安全边界——脚本仍可通过 `agent()` RPC 使用宿主分配的工具。`Date.now()`、`Math.random()`、无参 `new Date()`、`require`、`import`、文件系统与网络在编排脚本内不可用。子代理使用分配给它们的工具；编排器保持确定，日志重放才可靠。
+工作流脚本在独立的 `worker_threads` Worker 里跑 Node `vm`（带堆内存 `resourceLimits`，同步执行最多 1000ms）。这保证编排确定、同步死循环不拖垮主线程，但**不是**进程级隔离，也不是防恶意脚本的安全沙箱——脚本仍可通过 `agent()` 用到宿主分配的工具。`Date.now()`、`Math.random()`、无参 `new Date()`、`require`、`import`、文件系统和网络在编排脚本里都不可用。子代理使用分配给它们的工具；编排器保持确定，日志重放才可靠。
 
-Journal 侧文件写入失败时运行继续，但会在运行日志中可见；**只有 `journalStatus: complete` 时 resume 才保证免重花已付费 agent 的 token**。
+journal 侧文件写失败时运行照常继续，但会打进运行日志；只有 `journalStatus: complete` 时，resume 才保证不必重花已付费 agent 的 token。
 
 日志重放——包括通过 `resumeFromRunId` 的编辑后恢复——按**位置调用序号**匹配缓存的 agent 结果。缺省 `prefix`：就地编辑某个 `agent()` 的提示词，会在该调用之前复用缓存、并从它之后的调用开始重跑。`resumeMode: "replay-completed"` 时，同一次 `parallel()` / `pipeline()` 里已经做完的调用可以跨过没跑完的缺口；改过的调用仍会让它后面全部重跑。在其前面插入、删除或重排 `agent()` 调用会改变它们的位置序号（不匹配的调用只是重跑——不会崩溃）。
 

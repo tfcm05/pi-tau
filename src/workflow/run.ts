@@ -655,16 +655,15 @@ export async function runWorkflow<T = unknown>(
   // 宿主 RPC 派发表：直接取契约派生结果，不再手抄白名单——入口的 transport
   // 声明是唯一事实源，声明与派发不可能漂移。
   const rpcDispatchNames = new Set(WORKFLOW_CAPABILITY_CONTRACT.rpcDispatchNames);
-  // ---- 编排脚本沙箱：专属 worker_threads + vm realm ----
-  // 目的是确定性与意外失控隔离，不是 OS 进程隔离，也不是对抗恶意脚本的
-  // 安全边界（agent() RPC 仍可达宿主工具）。脚本（含 DETERMINISM_PRELUDE
-  // 的 async IIFE）投递给独立 Worker；Worker 内再建 null-prototype vm
-  // context（同步执行 1000ms 上限）。Worker 带 resourceLimits 限制堆大小。
-  // 脚本与宿主的交互收敛为显式 RPC：
+  // ---- 编排脚本：独立 Worker + vm ----
+  // 保证确定性、把同步死循环关在 Worker 里；不是进程隔离，也不是防恶意
+  // 脚本的安全边界（agent() 仍可达宿主工具）。脚本（含 DETERMINISM_PRELUDE
+  // 的 async IIFE）丢给独立 Worker；Worker 内再建 null 原型的 vm context
+  // （同步最多 1000ms），并用 resourceLimits 限制堆。与宿主只走显式 RPC：
   //   1. await 型（agent/phase/checkpoint/workflow/verify/.../log）；
   //   2. 同步预算（SharedArrayBuffer + Atomics）。
   // parallel/pipeline/retry/gate/loopUntilDry 因函数不能跨线程，在 worker
-  // 本地实现（见 script-worker.ts），内部对 agent() 的调用经桩回宿主。
+  // 本地实现（见 script-worker.ts），内部调 agent() 时经桩回宿主。
   const wrapped = `${DETERMINISM_PRELUDE}\n(async () => {\n${body}\n})()`;
   const syncBuffer = new SharedArrayBuffer(SYNC_CHANNEL_BYTES);
   const worker = new Worker(

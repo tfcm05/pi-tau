@@ -1,18 +1,17 @@
 /**
- * 每个代理独立的 git worktree 隔离。
+ * 每个代理独立的 git worktree 隔离。代理请求 `isolation: "worktree"` 时，
+ * 它在自己分支上的临时 worktree 中运行，并行代理因此可以无冲突地
+ * 编辑相同文件。结果不会自动合并——暴露路径交由调用方检查。
  *
- * `createWorktree()` 是库级 API：非 git 仓或 `worktree add` 失败时返回
- * `{ isolated: false, cwd: baseCwd, reason }`，不抛错——调用方必须检查
- * `isolated` / `reason`。
+ * `createWorktree()` 是库 API：非 git 仓或 `worktree add` 失败时返回
+ * `{ isolated: false, cwd: baseCwd, reason }`，不抛错。脚本侧
+ * `agent({ isolation: "worktree" })`（见 `workflow/agent-call`）在
+ * `isolated === false` 时抛出带 `reason` 的 WorkflowError，不会静默退回
+ * 共享工作目录。
  *
- * 脚本侧 `agent({ isolation: "worktree" })`（见 `workflow/agent-call`）在
- * `isolated === false` 时 **fail-closed**：抛出带 `reason` 的 WorkflowError，
- * 不会静默共享工作树。
- *
- * `keepWorktree`（agent 选项，默认 true）：为 true 时保留
- * `<repo>/.pi/worktrees/<id>/` 与分支供事后合并/检视；显式
- * `keepWorktree: false` 时在 agent 返回后 `removeWorktree` 清理。
- * 长跑大量并行时请设 false，或自行定期清理 `.pi/worktrees/`。
+ * `keepWorktree`（默认 true）保留 `<repo>/.pi/worktrees/<id>/` 与分支，
+ * 方便事后合并；设为 `false` 则在 agent 返回后调用 `removeWorktree`。
+ * 长跑、大量并行时建议设 false，或定期清理 `.pi/worktrees/`。
  */
 
 import { execFile } from "node:child_process";

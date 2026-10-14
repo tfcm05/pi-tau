@@ -1,27 +1,25 @@
 /**
- * Orchestration-script worker launch caps.
+ * 编排脚本 Worker 的启动上限。
  *
- * The script runs in a `worker_threads` Worker + Node `vm` realm. That is
- * **thread + realm isolation for determinism and accident containment**, not
- * OS process isolation and not a security boundary against a hostile script
- * that reaches the host through `agent()` RPC.
+ * 脚本跑在 `worker_threads` Worker + Node `vm` 里：用来保证确定性、
+ * 把同步死循环关在 Worker 内。这不是进程隔离，也不是防恶意脚本的
+ * 安全边界——脚本仍可通过 `agent()` 用到宿主工具。
  *
- * `resourceLimits` constrain the Worker heap (V8); they do not create a
- * separate process address space. Sync `vm` execution is also capped at
- * 1000ms in `script-worker.ts` (async RPC waits are outside that timeout).
+ * `resourceLimits` 限制 Worker 堆（V8），不会单独划出进程地址空间。
+ * 同步 vm 执行另有 1000ms 上限（见 `script-worker.ts`；异步 RPC 等待
+ * 不计入该超时）。
  */
 
 import type { ResourceLimits, WorkerOptions } from "node:worker_threads";
 
-/** Default heap caps for the script Worker. Tunable in tests via override. */
+/** 脚本 Worker 默认堆上限。测试里可通过参数覆盖。 */
 export const SCRIPT_WORKER_RESOURCE_LIMITS: ResourceLimits = Object.freeze({
   maxOldGenerationSizeMb: 256,
   maxYoungGenerationSizeMb: 64,
 });
 
 /**
- * Options passed to `new Worker(...)` for the orchestration sandbox.
- * Kept in one place so docs, launch site, and tests share the same contract.
+ * `new Worker(...)` 的选项。集中在此，便于启动处、文档与测试共用同一约定。
  */
 export function buildScriptWorkerOptions(
   workerData: unknown,

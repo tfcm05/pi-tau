@@ -20,13 +20,13 @@ export const DETERMINISM_BLOCKLIST = /\bDate\s*\.\s*now\b|\bMath\s*\.\s*random\b
  *   - Date() / new Date()  -> 抛出（无参），new Date(arg) 仍可用
  *
  * 用 vm realm 自己的 Math/Date/Reflect，避免从宿主注入对象。桩函数在
- * `script-worker.ts` 的 vm context 内创建（闭包捕获 bridge），因此桩的
- * `.constructor` 是 vm realm 的 Function，而不是宿主 Function——这关掉了
- * 旧的 `fn.constructor.constructor("return process")` 逃逸路径。
+ * `script-worker.ts` 的 vm context 里创建（闭包捕获 bridge），所以桩的
+ * `.constructor` 是 vm 的 Function，不是宿主的——因而堵住了旧的
+ * `fn.constructor.constructor("return process")` 逃逸。
  *
- * 即便如此，vm + worker_threads 仍不是安全沙箱：目的是确定性与事故隔离；
- * 脚本经 `agent()` RPC 仍可触达宿主工具。本 prelude 防的是受信任脚本里的
- * 意外非确定性，不是对抗恶意代码的墙。
+ * 即便如此，vm + worker_threads 仍不是安全沙箱：目标是确定性和事故隔离；
+ * 脚本经 `agent()` 仍能用到宿主工具。本 prelude 防的是受信任脚本里的
+ * 意外非确定性，不是防恶意代码。
  */
 export const DETERMINISM_PRELUDE = [
   '"use strict";',

@@ -5,9 +5,9 @@
 <a id="script-envelope"></a>
 
 - A workflow script is a plain JavaScript module. The only legal export is the literal `export const meta = { name, description }`; the rest of the body runs inside an async function and no other `export` is allowed.
-- The script runs in a constrained VM realm inside a dedicated `worker_threads` Worker (with Worker heap `resourceLimits`): `import`, `require()`, filesystem modules, `Date.now()`, `Math.random()`, and no-argument `new Date()` are unavailable, and synchronous execution is capped at 1000ms. This is thread+vm accident isolation for determinism—not OS process isolation or a security sandbox against hostile scripts (`agent()` RPC still reaches host tools). Pass uncertainty (timestamps, randomness) through `args`.
-- Journal sidecar write failures are logged on the run; resume skips re-spending tokens only when `journalStatus` is `complete`.
-- `agent({ isolation: "worktree" })` fails closed if the worktree cannot be created (`reason` is in the error). `keepWorktree` defaults to `true` (retain under `.pi/worktrees/` for merge); set `false` to delete after the call.
+- The script runs in a constrained VM inside a dedicated `worker_threads` Worker (with heap `resourceLimits`). `import`, `require()`, filesystem modules, `Date.now()`, `Math.random()`, and no-argument `new Date()` are unavailable; synchronous execution is capped at 1000ms. This keeps the orchestrator deterministic and contains runaway sync loops—it is not OS process isolation, and it is not a security sandbox (`agent()` still reaches host tools). Pass uncertainty (timestamps, randomness) through `args`.
+- If the journal sidecar fails to write, the run logs it. Resume only skips re-spending tokens when `journalStatus` is `complete`.
+- `agent({ isolation: "worktree" })` throws (with `reason`) if the worktree cannot be created; it never silently shares the base cwd. `keepWorktree` defaults to `true` (keep under `.pi/worktrees/` for merge); set `false` to delete after the call.
 - Complete runnable skeleton: [phased-budgets.js](../examples/phased-budgets.js).
 
 ## Runtime-provided API
