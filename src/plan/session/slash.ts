@@ -1,6 +1,6 @@
 /**
- * `/plan` 子命令目录：名称、别名、帮助文案、参数解析。
- * register.ts 只做接线；帮助与路由都从这里出，避免用法字符串散落。
+ * `/plan` 子命令目录：名称、别名、帮助文案、参数解析与分层补全。
+ * register.ts 只做接线；帮助、路由与补全都从这里出，避免用法字符串散落。
  */
 
 export type PlanSubcommandName =
@@ -148,4 +148,58 @@ function formatSubUsage(spec: PlanSubcommandSpec): string {
 /** 一行速查（notify 用，或嵌在错误提示里）。 */
 export function formatPlanUsageLine(): string {
   return "用法：/plan <任务> | status | list | show [id] | approve [id@rev] | unlock [on|off] | exit · 无参数看帮助";
+}
+
+/** 与宿主 AutocompleteItem 对齐；本文件不依赖 pi-tui。 */
+export interface PlanArgumentCompletion {
+  value: string;
+  label: string;
+  description?: string;
+}
+
+const UNLOCK_MODE_COMPLETIONS = [
+  { mode: "on", description: "放开限制" },
+  { mode: "off", description: "恢复限制" },
+] as const;
+
+/**
+ * `/plan` 参数分层补全。
+ * - 空 / 首词前缀 → 规范子命令名（含 help）
+ * - `unlock`/`permission` + 空格或第二词前缀 → on/off（value 为整段参数）
+ * - 无匹配 → null（自由任务输入不强迫子命令）
+ *
+ * 宿主用 item.value **整段替换** argumentPrefix。
+ */
+export function getPlanArgumentCompletions(
+  argumentPrefix: string,
+): PlanArgumentCompletion[] | null {
+  const raw = argumentPrefix.replace(/^\s+/, "");
+
+  const leveled = /^(\S+)(\s+)(.*)$/.exec(raw);
+  if (leveled) {
+    const head = leveled[1] ?? "";
+    const rest = leveled[3] ?? "";
+    const headLower = head.toLowerCase();
+    if (headLower === "unlock" || headLower === "permission") {
+      const second = (rest.match(/^\S*/)?.[0] ?? "").toLowerCase();
+      const items = UNLOCK_MODE_COMPLETIONS.filter((m) => m.mode.startsWith(second)).map(
+        (m) => {
+          const value = `${head} ${m.mode}`;
+          return { value, label: value, description: m.description };
+        },
+      );
+      return items.length ? items : null;
+    }
+    return null;
+  }
+
+  const prefix = raw.toLowerCase();
+  const items = PLAN_SUBCOMMANDS.filter(
+    (spec) => !prefix || spec.name.toLowerCase().startsWith(prefix),
+  ).map((spec) => ({
+    value: spec.name,
+    label: spec.name,
+    description: spec.summary,
+  }));
+  return items.length ? items : null;
 }

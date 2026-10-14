@@ -30,6 +30,7 @@ import {
   PLAN_COMMAND_DESCRIPTION,
   formatPlanHelp,
   formatPlanUsageLine,
+  getPlanArgumentCompletions,
   parsePlanSlashArgs,
 } from "./slash.js";
 
@@ -299,6 +300,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
 
   pi.registerCommand("plan", {
     description: PLAN_COMMAND_DESCRIPTION,
+    getArgumentCompletions: getPlanArgumentCompletions,
     async handler(args: string, ctx: ExtensionCommandContext) {
       const intent = parsePlanSlashArgs(args);
 
