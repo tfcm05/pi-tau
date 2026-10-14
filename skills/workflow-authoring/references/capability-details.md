@@ -2,7 +2,7 @@
 # Workflow exhaustive capability facts
 
 Contract format: `1.0.0`<br>
-Contract content / skill / extension: `2.0.0`
+Contract content / skill / extension: `2.0.1`
 
 Each fact below is projected from the installed extension's capability contract. Put interpretive judgment in the [hand-written reference](runtime.md) beside this file.
 

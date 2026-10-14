@@ -46,3 +46,8 @@ runLiveCall（限流器体内）
 - 导出 `createAgentImpl` 与 `AgentCallerContext` 类型；**唯一消费者是 `../agent-call.ts`**（`createAgentCaller` 转交同一 ctx）。不经 `workflow/index.ts` 导出，属内部实现。
 - → `agents/`（registry、worktree）、`infra/runtime`（errors、agent-usage、shared-store、config）、`infra/models`（routing、spec）、`../value.ts`、`../scopes.ts`。
 - 值层真实依赖 `agents/`（`WorkflowAgentRunner` 经 SDK 拉起子代理），故本层不能脱离 SDK 单测——可单测的质量逻辑在 `../quality.ts`。
+
+## worktree 隔离
+
+- `isolation: "worktree"`：创建失败即抛错（带 `reason`），不会悄悄共用主检出目录。
+- `keepWorktree` 默认 `true`（保留在 `.pi/worktrees/` 供合并/检视）；设为 `false` 则在 agent 返回后删除。
