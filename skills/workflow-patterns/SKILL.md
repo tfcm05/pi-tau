@@ -2,7 +2,7 @@
 name: workflow-patterns
 description: Parameter formats for the built-in deep-research and plan workflows, invoked by the workflow tool's name parameter or the /deep-research and /plan slash commands. A saved workflow with the same name wins. To write new scripts see workflow-authoring.
 metadata:
-  version: "2.0.0"
+  version: "2.0.1"
 ---
 
 # workflow patterns
@@ -25,7 +25,7 @@ In-script `await workflow(savedNameOrScript, childArgs)` does not use this table
 | `deep-research` | Research a question by cross-validating web sources | `{ question: string, angles?: number, minSupport?: number }` — `angles` default 4, `minSupport` default 2 |
 | `plan` | Dispatch tasks the main session already planned | `{ tasks: [{ description, label?, constraints?, agentType? }], context?: string }` |
 
-`/plan <task>`: interactive planner (restricted writes; `Design:` / `Tasks:` / `Agents:` / `Script:`; cascade until `[PLAN COMPLETE]` or `/plan exit`). Bare `/plan` prints the subcommand card. `Script:` runs as written. Cascade, `plan-session`, and web-tool bounds: repository README.
+`/plan <task>`: interactive planner (restricted writes; `Design:` / `Tasks:` / `Agents:` / `Script:`; cascade until `[PLAN COMPLETE]` or `/plan exit`). Bare `/plan` prints the subcommand card. `Script:` picks a template (`plan` or `deep-research`) plus optional JSON args; approve materializes the built-in script to `plan--<planId>` (it does not run a free-form script body). Cascade, `plan-session`, and web-tool bounds: repository README.
 
 `name: "plan"` is the same dispatch layer without the interactive loop.
 

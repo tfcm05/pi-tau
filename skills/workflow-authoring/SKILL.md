@@ -2,7 +2,7 @@
 name: workflow-authoring
 description: Guidance for writing, editing, reviewing, and debugging JavaScript workflow scripts for pi-dynamic-workflows. Load when authoring or modifying workflow scripts; not needed for merely running an existing workflow.
 metadata:
-  version: "2.0.0"
+  version: "2.0.1"
 ---
 
 # Workflow authoring
