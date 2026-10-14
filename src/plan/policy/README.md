@@ -1,6 +1,6 @@
 # `src/plan/policy/` — 规划模式权限判定
 
-规划模式的两道权限闸门的**纯判定函数**：不注册钩子、不持状态；真正的阻断
+规划模式的两道权限闸门的**纯判定函数**：不注册钩子、不持状态；实际阻断
 发生在 `../session/register.js` 的 `tool_call` 钩子里
 （`session.allowPermission` 为真时整体跳过）。
 

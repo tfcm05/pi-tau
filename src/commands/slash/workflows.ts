@@ -1,6 +1,6 @@
 /**
- * `/workflows` 斜杠命令：列出、检查和控制后台 workflow 运行。
- * 与扩展唯一的 WorkflowManager 共享，使后台运行可达。
+ * `/workflows` 斜杠命令：列出、查看和控制后台 workflow 运行。
+ * 与扩展里唯一的 WorkflowManager 共用，后台运行可在这里查看和操作。
  */
 
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
@@ -35,7 +35,7 @@ function planRefLabel(args: unknown): string {
 
 function summarizeRun(run: PersistedRunState): string {
   const icon = STATUS_ICON[run.status] ?? "?";
-  // 头部摘要：列表行不为计数水合历史。
+  // 头部摘要：列表行不为计数去还原完整历史。
   const summary = runSummary(run);
   const segment = fmtTokenSegment(tokenFigures(run.tokenUsage), fmtFull);
   const tokens = segment ? ` · ${segment}` : "";
@@ -150,7 +150,7 @@ export function registerWorkflowCommands(
 
   pi.registerCommand("workflows", {
     description:
-      "管理工作流运行。无参数打开导航器（交互式）| status/stop/pause/resume <id> | rm <id> | save <name> [runId]",
+      "管理工作流运行：无参数打开导航器；status/stop/pause/resume <id>｜rm <id>｜save <name> [runId]",
     async handler(args: string, ctx: ExtensionCommandContext) {
       const manager = getManager();
       const parts = args.trim().split(/\s+/).filter(Boolean);
@@ -178,7 +178,7 @@ export function registerWorkflowCommands(
           }
           const runs = manager.listRuns();
           if (!runs.length) {
-            await print("还没有 workflow 运行。可用后台 workflow 启动一个（background: true）。");
+            await print("还没有 workflow 运行。可用 /deep-research、/plan 批准后的分发，或 workflow 工具（background: true）启动。");
             return;
           }
           await print(["workflow 运行：", ...runs.map(summarizeRun), "", USAGE].join("\n"));

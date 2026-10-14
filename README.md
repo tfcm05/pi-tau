@@ -1,6 +1,6 @@
 把你的一个请求变成一份 JavaScript 编排脚本：把工作扇出到彼此隔离的子代理、把每个任务路由到合适的模型、交叉核验结果、最终返回一份综合答案。中间产物保存在脚本变量里，而不是塞满你的对话上下文。
 
-专为**大型重构、并行任务分发、全库审计、带来源核验的研究**而设计——这些工作单靠一个 agent、一个上下文窗口装不下。
+适合**大型重构、并行任务分发、全库审计、带来源核验的研究**——这些活单靠一个 agent、一个上下文窗口装不下。
 
 ## 快速上手
 
@@ -17,8 +17,8 @@
 ## 工作原理
 
 1. **编排（Orchestrate）**——Pi 用 `agent()`、`parallel()`、`pipeline()` 和 `phase()` 写出一份确定性的 JavaScript 工作流。
-2. **扇出（Fan out）**——全新的子代理会话并发运行，可选地使用不同模型或隔离的 git worktree。
-3. **验证并返回（Verify and return）**——工作流交叉核验发现、记录已完成工作以便恢复，并交付一个结果。
+2. **扇出（Fan out）**——拉起彼此隔离的子代理并发跑；可以指定不同模型，或用 git worktree 隔离。
+3. **验证并返回（Verify and return）**——交叉核验发现，把已完成步骤记进 journal 方便 resume，最后给出综合结果。
 
 编排本身就是普通 JavaScript：
 
@@ -51,10 +51,10 @@ return await agent(
 
 ## 为什么用它
 
-- **真正的并行编排**——一个编排脚本可同时扇出最多 16 个、总计 1000 个子代理。
+- **并行编排**——一次脚本最多同时扇出 16 个、全程累计 1000 个子代理。
 - **按 agent 路由模型**——用 `small`、`medium` 或 `big` 档位，或指定确切的 provider/model 与思考层级。
 - **带日志的恢复（Journaled resume）**——中断后重放已完成的 agent，无需重跑、也无需再花它们的 token（前提是 journal 侧文件完整，即 `journalStatus: complete`）。侧文件写入失败会记进运行日志并标 `journalFragile`，恢复时按 `partial` 重跑缺口。编排器还能用**编辑过的脚本**恢复（`resumeFromRunId`）。缺省 `resumeMode` 是 `prefix`：未改动的 `agent()` 调用从缓存重放，第一个改过、新加或没跑完的调用之后全部重跑。`replay-completed` 多一件事：同一次 `parallel()` / `pipeline()` 里已经做完的调用可以跨过没跑完的缺口；改过的调用仍会让它后面全部重跑。
-- **Git worktree 隔离**——用 `isolation: "worktree"` 让并行 agent 在一次性分支上安全编辑。创建失败会带 `reason` 抛错，不会悄悄共用主工作目录。`keepWorktree` 默认 `true`（保留以便合并）；设为 `false` 则在调用结束后删除。
+- **Git worktree 隔离**——用 `isolation: "worktree"` 让并行 agent 在一次性分支上安全编辑。创建失败会带 `reason` 抛错，不会悄悄共用主工作目录。`keepWorktree` 默认 `true`（留给后续合并）；设为 `false` 则在调用结束后删除。
 - **用量可量化**——报告每个子代理会话的真实 token 与费用；只在需要时添加 run/phase/agent 预算。
 - **后台运行可见**——从进度面板或 `/workflows` 导航器查看阶段、agent、模型、fresh/缓存 token、费用和实时 tok/s。
 - **质量模式**——用 `verify()`、`judgePanel()`、`loopUntilDry()` 和 `completenessCheck()` 组合，而不用自己重建评审循环。
@@ -110,7 +110,7 @@ flowchart LR
 
 ## 支持的工作流能力
 
-已安装的扩展会从其可执行能力约定生成这份紧凑索引。阅读随附的 `workflow-authoring` 技能，了解约束、生命周期指引和可改造的示例；已配置的 route 与 agentType 值仍是环境相关的。
+下表由已安装扩展的能力约定生成。写脚本时按需读 `workflow-authoring` 技能（约束、生命周期、示例）；具体的 route / agentType 仍取决于当前环境。
 
 <!-- BEGIN GENERATED SUPPORTED WORKFLOW CAPABILITIES -->
 | Name | Classification | Signature | Options and defaults |
@@ -152,7 +152,7 @@ flowchart LR
 /plan <任务>                   受限规划，然后作为工作流分发
 ```
 
-扩展内置两种精选模式，且都能通过 `workflow` 工具按名字调用——Pi 能识别可分解的请求并直接运行匹配的模式：
+扩展内置两种模式，都可用 `workflow` 工具的 `name` 调用，也有对应斜杠命令：
 
 - **`deep-research`**——`{ question, angles?, minSupport? }`：用交叉核验的网络来源研究一个问题。研究 agent 会带上两个真正能联网的工具——`web_search`（Bing 检索，`count` 默认 6、最多 10 条）和 `web_fetch`（抓取 URL、剥掉 HTML 返回正文，默认截断到 6000 字符）。它们尽力把请求做好，同时也守住边界：只允许公网 `http`/`https`（私网、环回、链路本地一概拒绝），重定向最多跟 5 跳且每跳复查，响应体最多 2MB，单次请求超时 15 秒。
 - **`plan`**——「主会话规划、工作流执行」的执行层：`{ tasks: [...], context? }` 把已规划好的任务并行扇出，返回逐任务 ledger。
@@ -180,7 +180,7 @@ Pi 可以直接用 `workflow_control` 工具管理后台运行，而不必让你
 | `/plan status` | 当前会话与绑定产物 |
 | `/plan list` | 列出 `.pi/plans` |
 | `/plan show [id]` | 查看产物摘要（默认当前绑定） |
-| `/plan approve [id@rev]` | 按修订批准并启动 WorkflowManager |
+| `/plan approve [id@rev]` | 按修订批准：写成 saved 并启动运行 |
 | `/plan unlock [on\|off]` | 放开（或恢复）**当前会话**的 bash/写入限制；无参则切换。别名 `permission`；resume 后不保持放开态 |
 | `/plan exit` | 退出规划模式。别名 `off` |
 | `/workflows-progress compact\|detailed\|status\|max <N>` | 实时面板的详细程度（detailed 模式下每阶段最多显示的 agent 数） |
@@ -273,9 +273,9 @@ function parseOrFlag(text, requiredKeys) {
 
 已完成的后台运行会把完整结果持久化到项目 run JSON 中。如果可见摘要被截短，结果交付时会附上该文件的路径。其他扩展可通过 `pi.events` 订阅 `workflow:lifecycle`（started / resumed / paused / completed / failed / stopped）。
 
-进程内会话替换（`/reload`、`/new`、恢复、fork）在已安装扩展版本未变时会保留活跃的 workflow manager。因此正在运行的后台任务会继续流式更新进度、保持可控，并把结果投递到替换后的会话。如果包版本变化，或进程即将退出，活跃运行会被暂停到日志恢复路径上，而不是混用扩展版本或在拆除后继续烧 token。进程重启走同一持久日志路径，把被中断的运行恢复为 paused，以便安全地恢复续跑。
+进程内会话替换（`/reload`、`/new`、恢复、fork）在已安装扩展版本未变时会保留活跃的 workflow manager。因此正在运行的后台任务会继续流式更新进度、保持可控，并把结果投递到替换后的会话。如果包版本变化，或进程即将退出，活跃运行会被暂停到日志恢复路径上，而不是混用扩展版本或在拆除后继续烧 token。进程重启走同一持久日志路径，把中断的运行标成 paused，之后可以安全续跑。
 
-已结束的运行（完成、失败或中止）会完整保留在磁盘上，每个项目保留最近 300 条为上限——更早的被先淘汰，运行中或暂停的运行绝不动。只有更少的数量（默认 20）在结束后仍完整驻留内存以便立即访问；更早的已完成运行仍会出现在 `/workflows` 和 `workflow_control list` 中，只是从磁盘读回而非内存。库集成方可以调这两个上限——`WorkflowManager` 上的 `maxTerminalRunsInMemory` 与 persistence/run.ts 层的 `maxTerminalRunsOnDisk`。
+已结束的运行（完成、失败或中止）会完整保留在磁盘上，每个项目保留最近 300 条为上限——更早的被先淘汰，运行中或暂停的运行绝不动。默认只在内存里保留最近 20 条终态，方便马上再打开；更早的已完成运行仍会出现在 `/workflows` 和 `workflow_control list` 中，只是从磁盘读回而非内存。库集成方可以调这两个上限——`WorkflowManager` 上的 `maxTerminalRunsInMemory` 与 persistence/run.ts 层的 `maxTerminalRunsOnDisk`。
 
 ## 确定性与限制
 

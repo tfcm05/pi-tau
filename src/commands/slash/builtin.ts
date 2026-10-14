@@ -1,9 +1,9 @@
 /**
  * 内置 workflow 命令：`/deep-research`。
  *
- * 每个命令都通过 WorkflowManager 的后台路径启动其对应的 workflow——命令立即返回，
- * 进度显示在任务面板与 `/workflows` 中（任何受管运行均如普通运行一样可暂停/停止），
- * 报告在完成时经 installResultDelivery 回传到对话。若在处理器中内联运行，则会阻塞
+ * 经 WorkflowManager 后台路径启动对应 workflow：命令立刻返回；
+ * 进度进任务面板和 `/workflows`（可暂停/停止，与其它受管运行相同）；
+ * 完成后由 installResultDelivery 把报告送回对话。若在处理器中内联运行，则会阻塞
  * 整个会话直至 workflow 结束。
  */
 
@@ -170,7 +170,7 @@ export function registerBuiltinWorkflows(
 
   if (!alreadyRegistered(pi, "deep-research")) {
     pi.registerCommand("deep-research", {
-      description: "通过交叉核对的来源在网页上研究一个问题",
+      description: "带来源交叉核验的网络研究",
       async handler(args: string, ctx: ExtensionCommandContext) {
         if (runSavedShadowIfPresent("deep-research", args, ctx)) return;
         const question = args.trim();

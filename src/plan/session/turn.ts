@@ -238,7 +238,7 @@ export async function runPlanTurn(
       ];
       if (session.lastFailedRunId) options.splice(1, 0, DISPATCH_RESUME_LAST);
       choice = await ctx.ui.select(
-        `${formatApproveSummary(artefact)}\n\n批准即写入 saved 并启动 WorkflowManager。钉住的是当前 rev——改文件后请再走一轮。`,
+        `${formatApproveSummary(artefact)}\n\n批准后会写入 saved 并启动运行。钉住的是当前 rev——改文件后请再批准一次。`,
         options,
       );
     } else if (resolveHeadlessDispatchChoice() === "dispatch") {

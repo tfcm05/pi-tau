@@ -32,13 +32,13 @@ export const PLAN_SUBCOMMANDS: readonly PlanSubcommandSpec[] = [
   {
     name: "approve",
     aliases: [],
-    summary: "按 planId@rev 批准并启动 WorkflowManager",
+    summary: "按 planId@rev 批准：写成 saved 并启动运行",
     usage: "[id@rev]",
   },
   {
     name: "unlock",
     aliases: ["permission"],
-    summary: "本会话放开 / 恢复工具限制",
+    summary: "放开或恢复本会话的 bash/写入限制",
     usage: "[on|off]",
   },
   { name: "exit", aliases: ["off", "quit"], summary: "退出规划模式", usage: "" },
@@ -131,13 +131,13 @@ export function formatPlanHelp(): string {
   ].join(" · ");
 
   return [
-    "规划分发 — 编写产物，按 planId@rev 批准后交给 WorkflowManager",
+    "规划分发 — 编写产物，按 planId@rev 批准后启动工作流",
     "",
     "用法",
     body,
     "",
     `无参数或 /plan help 显示本页。别名：${aliases}`,
-    "运行控制见 /workflows；子代理不受 plan 工具钩子约束。",
+    "运行控制见 /workflows；子代理不受规划主会话的工具钩子约束。",
   ].join("\n");
 }
 

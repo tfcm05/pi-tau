@@ -41,7 +41,7 @@ export function formatApproveSummary(doc: PlanArtefact): string {
   const tasks = doc.tasks.map((t, i) => `  ${i + 1}. ${t.description}`).join("\n");
   return [
     `计划 ${formatPlanRefId(doc.planId, doc.rev)} · ${doc.path}`,
-    `模板：${doc.scriptTemplate || "plan"} · 将写入 saved「${`plan--${doc.planId}`}」再启动`,
+    `模板：${doc.scriptTemplate || "plan"} · 批准后写入 saved「${`plan--${doc.planId}`}」并启动`,
     todoLine,
     files,
     budget,
