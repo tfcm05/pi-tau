@@ -10,6 +10,7 @@ import {
   getPlanArgumentCompletions,
   isPlanSubcommandToken,
   parsePlanSlashArgs,
+  type PlanArgumentCompletion,
 } from "../src/plan/session/slash.js";
 
 test("empty and help aliases open the help intent", () => {
@@ -78,7 +79,7 @@ test("argument completions: empty prefix lists all canonical subcommands", () =>
     PLAN_SUBCOMMANDS.map((s) => s.name),
   );
   for (const spec of PLAN_SUBCOMMANDS) {
-    const row = items.find((i) => i.value === spec.name);
+    const row: PlanArgumentCompletion | undefined = items.find((i) => i.value === spec.name);
     assert.ok(row, spec.name);
     assert.equal(row.label, spec.name);
     assert.equal(row.description, spec.summary);
