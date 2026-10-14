@@ -4,6 +4,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  PLAN_COMMAND_ARGUMENT_HINT,
+  PLAN_COMMAND_DESCRIPTION,
+  planSlashListDescription,
   PLAN_SUBCOMMANDS,
   formatPlanHelp,
   formatPlanUsageLine,
@@ -63,6 +66,17 @@ test("catalog is the single source for help rows", () => {
   }
   assert.match(formatPlanUsageLine(), /status/);
   assert.match(formatPlanUsageLine(), /approve/);
+});
+
+
+test("slash list uses concise description + official argumentHint shape", () => {
+  assert.match(PLAN_COMMAND_ARGUMENT_HINT, /unlock \[on\|off\]/);
+  assert.match(PLAN_COMMAND_ARGUMENT_HINT, /<任务>/);
+  assert.equal(PLAN_COMMAND_DESCRIPTION, "规划分发");
+  assert.equal(planSlashListDescription(), `规划分发 ${PLAN_COMMAND_ARGUMENT_HINT}`);
+  // 一行速查复用同一 hint，避免与输入时说明两套文案
+  assert.match(formatPlanUsageLine(), /unlock \[on\|off\]/);
+  assert.ok(!formatPlanUsageLine().includes("无参数看子命令"));
 });
 
 test("reserved token helper matches aliases", () => {

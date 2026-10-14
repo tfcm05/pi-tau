@@ -30,7 +30,7 @@ agent_end ──▶ turn.ts runPlanTurn 判定顺序：
 
 ## register.ts 的事件面
 
-- `registerCommand("plan")`：无参数 / `help` 打出子命令卡；`<任务>` 进入；`status` / `list` / `show` / `approve` / `unlock`（别名 `permission`）/ `exit`（别名 `off`）。解析见 `slash.ts`。
+- `registerCommand("plan")`：斜杠列表用 `description` + `argumentHint`（`[<任务>|status|…|unlock [on|off]|exit]`）；宿主暂未把扩展的 `argumentHint` 拷进补全，故参数提示也写进 `description`。空参 / `help` 打出子命令卡；分层 `getArgumentCompletions` 仍保留。解析见 `slash.ts`。
 - `tool_call`：非 `allowPermission` 时按 `policy/bash` / `policy/write` 阻断。钩子**只约束规划主会话**；分发出去的子代理不在此策略下。
 - `agent_end`：薄接线，只把注册器状态与宿主回调接给 `turn.ts` 的 `runPlanTurn`。判定顺序：`[PLAN COMPLETE]` → `[PLAN ASK]`/`[PLAN CHOOSE]` → 有任务则解析；选择框取消留在规划模式；`activeRunId` 的运行记录还在则不再次分发；否则后台分发。无任务且上一条是 `workflow-result` 则清掉 `activeRunId` 并注入 refine 提示。会话保持存活，直到 `[PLAN COMPLETE]` 或 `/plan exit`。
   - 依赖以**显式取值器**（`get session()` 等）传入，而非转发 options 对象：新增依赖时编译器在此报错，而 `options.getX?.()` 少一处 `?.` 仍能编译通过。
