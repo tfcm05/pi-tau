@@ -1,0 +1,96 @@
+/** `/workflows` 导航器按键映射。 */
+
+import type { NavigatorModel } from "./model.js";
+import type { NavigatorState } from "./state.js";
+import type { ViewKind } from "./types.js";
+
+/** 按键应做什么。从解析出的按键 id 到动作的纯映射。 */
+export type NavAction =
+  | { type: "move"; delta: number }
+  | { type: "page"; direction: -1 | 1 }
+  | { type: "jump"; edge: "start" | "end" }
+  | { type: "toggleTail" }
+  | { type: "togglePager" }
+  | { type: "openPager" }
+  | { type: "drill" }
+  | { type: "back" }
+  | { type: "close" }
+  | { type: "pause" }
+  | { type: "stop" }
+  | { type: "restart" }
+  | { type: "save" }
+  | { type: "deleteSaved" }
+  | { type: "filter" }
+  | { type: "rename" }
+  | { type: "none" };
+
+export function keyToAction(keyId: string | undefined, kind: ViewKind, itemKind?: "run" | "saved"): NavAction {
+  switch (keyId) {
+    case "up":
+      return { type: "move", delta: -1 };
+    case "down":
+      return { type: "move", delta: 1 };
+    case "k":
+      return { type: "move", delta: -1 };
+    case "j":
+      return { type: "move", delta: 1 };
+    case "pageUp":
+    case "ctrl+u":
+    case "ctrl+b":
+      return { type: "page", direction: -1 };
+    case "pageDown":
+    case "ctrl+d":
+    case "ctrl+f":
+      return { type: "page", direction: 1 };
+    case "space":
+      return kind === "detail" || kind === "savedDetail" ? { type: "page", direction: 1 } : { type: "none" };
+    case "home":
+    case "g":
+      return { type: "jump", edge: "start" };
+    case "end":
+    case "G":
+    case "shift+g":
+      return { type: "jump", edge: "end" };
+    case "t":
+      return kind === "detail" ? { type: "toggleTail" } : { type: "none" };
+    case "enter":
+    case "return":
+      if (kind === "detail") return { type: "togglePager" };
+      if (kind === "savedDetail") return { type: "none" };
+      return { type: "drill" };
+    case "right":
+      if (kind === "detail") return { type: "openPager" };
+      if (kind === "savedDetail") return { type: "none" };
+      return { type: "drill" };
+    case "escape":
+    case "esc":
+    case "left":
+      return { type: "back" };
+    case "q":
+      return { type: "close" };
+    case "p":
+      return { type: "pause" };
+    case "x":
+      if (kind === "savedDetail" || itemKind === "saved") return { type: "deleteSaved" };
+      return { type: "stop" };
+    case "/":
+      return kind === "runs" ? { type: "filter" } : { type: "none" };
+    case "r":
+      return kind === "savedDetail" || itemKind === "saved" ? { type: "rename" } : { type: "restart" };
+    case "s":
+      if (itemKind === "saved") return { type: "none" };
+      return { type: "save" };
+    default:
+      return { type: "none" };
+  }
+}
+
+export function currentCount(state: NavigatorState, model: NavigatorModel): number {
+  if (state.kind === "runs") return model.visible(state.filter).items.length;
+  if (state.kind === "phases" && state.runId) return model.phases(state.runId).length;
+  if (state.kind === "agents" && state.runId && state.phase) return model.agents(state.runId, state.phase).length;
+  return 0;
+}
+
+import type { OverlayAnchor } from "@earendil-works/pi-tui";
+

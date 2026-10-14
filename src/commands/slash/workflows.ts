@@ -1,0 +1,292 @@
+/**
+ * `/workflows` 斜杠命令：列出、检查和控制后台 workflow 运行。
+ * 与扩展唯一的 WorkflowManager 共享，使后台运行可达。
+ */
+
+import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { fmtFull, fmtTokenSegment, renderWorkflowText, tokenFigures } from "../../ui/display/index.js";
+import { recomputeWorkflowSnapshot, type WorkflowSnapshot } from "../../infra/runtime/snapshot.js";
+import { runSummary, type PersistedRunState } from "../../infra/persistence/run.js";
+import { createSavedCommands, registerSavedWorkflow } from "./saved.js";
+import type { WorkflowManager } from "../../manager/index.js";
+import type { WorkflowStorage } from "../../infra/persistence/saved.js";
+import { openWorkflowNavigator } from "../../ui/navigator/index.js";
+import { FINAL_EVENTS, PROGRESS_EVENTS } from "../../workflow/events.js";
+
+const STATUS_ICON: Record<string, string> = {
+  pending: "·",
+  running: "◆",
+  paused: "⏸",
+  completed: "✓",
+  failed: "✗",
+  aborted: "⊘",
+};
+
+const USAGE =
+  "用法：/workflows [list] | status <id> | watch <id> | stop <id> | pause <id> | resume <id> | rm <id> | save <name> [runId]";
+
+function summarizeRun(run: PersistedRunState): string {
+  const icon = STATUS_ICON[run.status] ?? "?";
+  // 头部摘要：列表行不为计数水合历史。
+  const summary = runSummary(run);
+  const segment = fmtTokenSegment(tokenFigures(run.tokenUsage), fmtFull);
+  const tokens = segment ? ` · ${segment}` : "";
+  return `${icon} ${run.runId}  ${run.workflowName} [${run.status}] ${summary.done}/${summary.total} 个 agent${tokens}`;
+}
+
+function oneLineProgress(snapshot: WorkflowSnapshot): string {
+  const total = snapshot.agents.length;
+  const done = snapshot.agents.filter((a) => a.status === "done").length;
+  const running = snapshot.agents.filter((a) => a.status === "running").length;
+  const errs = snapshot.agents.filter((a) => a.status === "error").length;
+  const phase = snapshot.currentPhase ? ` · ${snapshot.currentPhase}` : "";
+  return `◆ ${snapshot.name}：${done}/${total} 完成${running ? `，${running} 运行中` : ""}${
+    errs ? `，${errs} 错误` : ""
+  }${phase}`;
+}
+
+/**
+ * 订阅运行中运行的事件，把实时进度流式显示到状态栏，完成时打印最终快照。
+ * 非阻塞：运行处于活动状态且被关注时返回 true，否则返回 false。
+ * 监听器在完成时清理，不会泄漏。
+ */
+function watchRun(manager: WorkflowManager, pi: ExtensionAPI, ctx: ExtensionCommandContext, id: string): boolean {
+  const active = manager.getRun(id);
+  if (active?.status !== "running") return false;
+
+  const key = `wf:${id}`;
+  const update = () => {
+    const run = manager.getRun(id);
+    if (run) ctx.ui.setStatus(key, oneLineProgress(run.snapshot));
+  };
+  const onEvent = (e: { runId?: string }) => {
+    if (!e || e.runId === id) update();
+  };
+  let settled = false;
+  const progressEvents = PROGRESS_EVENTS;
+  const finalEvents = FINAL_EVENTS;
+  const finish = (e: { runId?: string }) => {
+    if (e && e.runId !== id) return;
+    if (settled) return;
+    settled = true;
+    for (const ev of progressEvents) manager.off(ev, onEvent);
+    for (const ev of finalEvents) manager.off(ev, finish);
+    // 监听器已经摘完了；此后 UI/ctx 的任何失败都不可行动——一次陈旧的 setStatus
+    // 或者已销毁的 ctx 不得把收尾变成异常。
+    try {
+      ctx.ui.setStatus(key, undefined);
+      const run = manager.getRun(id);
+      if (run) {
+        pi.sendMessage({
+          customType: "workflows",
+          content: renderWorkflowText(recomputeWorkflowSnapshot(run.snapshot), run.status),
+          display: true,
+        });
+      }
+    } catch {
+      // 忽略：收尾失败没有可做的事，抛出去只会掩盖真正的原因。
+    }
+  };
+  for (const ev of progressEvents) manager.on(ev, onEvent);
+  for (const ev of finalEvents) manager.on(ev, finish);
+  update();
+  return true;
+}
+
+function renderPersistedStatus(run: PersistedRunState): string {
+  const lines = [`${STATUS_ICON[run.status] ?? "?"} ${run.workflowName}（${run.runId}）：${run.status}`];
+  if (run.currentPhase) lines.push(`  阶段：${run.currentPhase}`);
+  for (const agent of run.agents) {
+    const icon =
+      agent.status === "done" ? "✓" : agent.status === "error" ? "✗" : agent.status === "running" ? "◆" : "·";
+    lines.push(`  ${icon} ${agent.label}`);
+  }
+  const tokenSegment = fmtTokenSegment(tokenFigures(run.tokenUsage), fmtFull);
+  if (tokenSegment) lines.push(`  token：${tokenSegment}`);
+  if (run.durationMs) lines.push(`  耗时：${(run.durationMs / 1000).toFixed(1)}s`);
+  return lines.join("\n");
+}
+
+export interface WorkflowCommandOptions {
+  /** 已保存 workflow 存储，启用 `/workflows save`。 */
+  storage?: WorkflowStorage;
+  /** 扩展可能在 session_start 后替换存储时的实时存储访问器。 */
+  getStorage?: () => WorkflowStorage | undefined;
+  /** 通过 `save` 注册的已保存 workflow 的工作目录。 */
+  cwd?: string;
+  /** 实时 cwd 访问器。 */
+  getCwd?: () => string;
+  /** 实时管理器访问器，优先于闭包捕获的 manager。 */
+  getManager?: () => WorkflowManager;
+}
+
+/** 针对共享管理器注册 `/workflows` 命令。幂等。 */
+export function registerWorkflowCommands(
+  pi: ExtensionAPI,
+  manager: WorkflowManager | (() => WorkflowManager),
+  opts: WorkflowCommandOptions = {},
+): void {
+  // 优先使用 opts.getManager，否则接受第二个参数作为 getter（或值）。两种形式都支持，
+  // 以便嵌入方可传入实时访问器集合或裸管理器。
+  const getManager = opts.getManager ?? (typeof manager === "function" ? manager : () => manager);
+  const getCwd = () => opts.getCwd?.() ?? opts.cwd ?? process.cwd();
+  const getStorage = () => opts.getStorage?.() ?? opts.storage;
+  try {
+    const taken = (pi.getCommands?.() ?? []).some((c: { name: string }) => c.name === "workflows");
+    if (taken) return;
+  } catch {
+    // 某些宿主可能没有 getCommands，回退并尝试注册。
+  }
+
+  pi.registerCommand("workflows", {
+    description:
+      "管理工作流运行。无参数打开导航器（交互式）| status/stop/pause/resume <id> | rm <id> | save <name> [runId]",
+    async handler(args: string, ctx: ExtensionCommandContext) {
+      const manager = getManager();
+      const parts = args.trim().split(/\s+/).filter(Boolean);
+      const sub = (parts[0] ?? "list").toLowerCase();
+      const id = parts[1];
+      const print = (text: string) => pi.sendMessage({ customType: "workflows", content: text, display: true });
+
+      switch (sub) {
+        case "ui":
+        case "list": {
+          // 导航器**只在 TUI** 打开：它是 ui.custom() 组件，在 RPC 宿主里是
+          // no-op，即使那里 ctx.hasUI 为真（对话框与通知走 RPC 扩展 UI 协议，
+          // 自定义组件不走）。其余情形——包括显式 `list`——一律给纯文本运行列表。
+          const wantsNavigator = sub !== "list" || parts.length === 0;
+          if (wantsNavigator && ctx.mode === "tui") {
+            await openWorkflowNavigator(pi, manager, ctx.ui, {
+              storage: getStorage(),
+              cwd: getCwd(),
+              getStorage,
+              getCwd,
+              getManager,
+              savedCommands: createSavedCommands({ pi, getCwd, getManager, getStorage }),
+            });
+            return;
+          }
+          const runs = manager.listRuns();
+          if (!runs.length) {
+            await print("还没有 workflow 运行。可用后台 workflow 启动一个（background: true）。");
+            return;
+          }
+          await print(["workflow 运行：", ...runs.map(summarizeRun), "", USAGE].join("\n"));
+          return;
+        }
+        case "watch":
+        case "status": {
+          if (!id) {
+            ctx.ui.notify(USAGE, "warning");
+            return;
+          }
+          // 运行中的运行把实时进度流式显示到状态栏，完成时打印最终快照——无需再次执行命令。
+          if (watchRun(manager, pi, ctx, id)) {
+            ctx.ui.notify(
+              ctx.mode === "tui"
+                ? `正在观察 ${id}，进度实时显示在状态栏，完成后打印结果。`
+                : `正在观察 ${id}，最终状态在完成时会打印到这里。`,
+              "info",
+            );
+            return;
+          }
+          const live = manager.getSnapshot(id);
+          if (live) {
+            const status = manager.getRun(id)?.status ?? "running";
+            await print(renderWorkflowText(recomputeWorkflowSnapshot(live), status));
+            return;
+          }
+          const run = manager.listRuns().find((r) => r.runId === id);
+          if (!run) {
+            ctx.ui.notify(`不存在 workflow 运行 "${id}"`, "error");
+            return;
+          }
+          await print(renderPersistedStatus(run));
+          return;
+        }
+        case "stop": {
+          if (!id) return ctx.ui.notify(USAGE, "warning");
+          ctx.ui.notify(
+            manager.stop(id) ? `已停止 ${id}` : `无法停止 ${id}（未在运行）`,
+            manager.getRun(id) ? "info" : "warning",
+          );
+          return;
+        }
+        case "pause": {
+          if (!id) return ctx.ui.notify(USAGE, "warning");
+          ctx.ui.notify(manager.pause(id) ? `已暂停 ${id}` : `无法暂停 ${id}（未在运行）`, "info");
+          return;
+        }
+        case "resume": {
+          if (!id) return ctx.ui.notify(USAGE, "warning");
+          const ok = await manager.resume(id);
+          ctx.ui.notify(ok ? `已恢复 ${id}` : `暂无法恢复 ${id}`, ok ? "info" : "warning");
+          return;
+        }
+        case "rm": {
+          if (manager.deleteRun(id)) {
+            ctx.ui.notify(`已删除运行 ${id}`, "info");
+            return;
+          }
+          // 区分租约拒绝与“没有这个运行”：运行可能存在、
+          // 但被另一个活进程持锁（在别的会话里恢复/运行中）——此时报“不存在运行”
+          // 是在说谎，那个进程还在烧 token。
+          const known = manager.getRun(id) ?? manager.getPersistence?.().load(id);
+          ctx.ui.notify(
+            known ? `无法删除 ${id}：它正在另一个活动会话中运行` : `不存在运行 ${id}`,
+            known ? "warning" : "info",
+          );
+          return;
+        }
+        case "save": {
+          const name = id;
+          if (!name) return ctx.ui.notify("用法：/workflows save <name> [runId]", "warning");
+          const storage = getStorage();
+          if (!storage) return ctx.ui.notify("无法保存（未配置存储）", "error");
+          const runs = manager.listRuns();
+          const runIdArg = parts[2];
+          // 挑选指定名称的运行，否则选择最近仍带脚本的运行。
+          const run = runIdArg ? runs.find((r) => r.runId === runIdArg) : runs.find((r) => r.script);
+          if (!run?.script) {
+            ctx.ui.notify(runIdArg ? `运行 ${runIdArg} 没有可保存的脚本` : "没有可保存的运行", "error");
+            return;
+          }
+          let saved: ReturnType<WorkflowStorage["save"]>;
+          try {
+            saved = storage.save({
+              name,
+              description: run.workflowName,
+              script: run.script,
+            });
+          } catch (error) {
+            ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
+            return;
+          }
+          const registration = registerSavedWorkflow(
+            pi,
+            getCwd,
+            saved,
+            getManager,
+            // 始终在调用时重新解析存储——不要闭包捕获本次 save 调用的实例，
+            // 否则后续项目切换会让加载器指向源项目的存储。
+            () => getStorage()?.load(name) != null,
+            () => getStorage()?.load(name) ?? null,
+          );
+          // 把被拒绝的注册说出来：文件已经落盘了，但一个由宿主/其他扩展占用的
+          // 名字永远不会变成斜杠命令——报「已保存」会静默误导。
+          if (registration.ok) {
+            ctx.ui.notify(`已保存 /${name}（来自 ${run.runId}）`, "info");
+          } else {
+            ctx.ui.notify(
+              `已保存 "${name}" 到库里，但无法把它注册为斜杠命令：${registration.message}`,
+              "warning",
+            );
+          }
+          return;
+        }
+        default:
+          ctx.ui.notify(`未知子命令 "${sub}"。${USAGE}`, "warning");
+      }
+    },
+  });
+}

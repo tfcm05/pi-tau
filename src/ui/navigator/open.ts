@@ -1,0 +1,411 @@
+/** `/workflows` 导航器 TUI 外壳。 */
+
+/**
+ * 保存的 `/name` 命令的注册面。导航器只声明需要什么，由 commands 侧构造并注入，
+ * 使呈现层不反向依赖命令注册实现。
+ */
+export interface SavedCommandsPort {
+  /** 该名称能否用作 `/name` 命令（是否已被 Pi 或其他扩展占用）。 */
+  availability(name: string): { ok: true } | { ok: false; message: string };
+  /** 把已保存的 workflow 注册为命令（幂等）。 */
+  register(workflow: SavedWorkflow): { ok: true } | { ok: false; message: string };
+  /** 记录删除后释放该名称的命令所有权。 */
+  unclaim(name: string): void;
+}
+
+import {
+  type ExtensionAPI,
+  type ExtensionUIContext,
+  getMarkdownTheme,
+  type Theme,
+} from "@earendil-works/pi-coding-agent";
+import type { Component, Focusable, OverlayAnchor, TUI } from "@earendil-works/pi-tui";
+import { parseKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import type { WorkflowManager } from "../../manager/index.js";
+import { WORKFLOW_EVENT_NAMES } from "../../workflow/events.js";
+import {
+  isSafeSavedWorkflowName,
+  type SavedWorkflow,
+  type SavedWorkflowMutationResult,
+  type WorkflowStorage,
+} from "../../infra/persistence/saved.js";
+import { savedIdentity, sameIdentity } from "./identity.js";
+import { currentCount, keyToAction } from "./keys.js";
+import { NavigatorModel } from "./model.js";
+import {
+  BOX_BORDER_LEFT,
+  BOX_BORDER_OVERHEAD,
+  BOX_BORDER_RIGHT,
+  NavigatorTextRenderCache,
+  renderNavigatorFrame,
+} from "./render.js";
+import { NavigatorState, type ConfirmKind } from "./state.js";
+import type { ItemIdentity } from "./types.js";
+
+export interface NavigatorOptions {
+  storage?: WorkflowStorage;
+  /** 会话开始后扩展可能替换存储时的实时存储访问器。 */
+  getStorage?: () => WorkflowStorage | undefined;
+  cwd?: string;
+  /** 实时 cwd 访问器。 */
+  getCwd?: () => string;
+  /**
+   * 从导航器注册已保存的 `/name` 命令时使用的实时管理器访问器。
+   * 优先于闭包捕获的 `manager` 参数，让保存走当前会话的管理器
+   * （后台路径），而非陈旧的快照。
+   */
+  getManager?: () => WorkflowManager;
+  /**
+   * 保存的 `/name` 命令的注册面。省略时文件仍会落盘，但不触碰命令，
+   * 并在界面上说明未同步。
+   */
+  savedCommands?: SavedCommandsPort;
+  /** 浮层锚点位置："center"（默认）或 "right-center"（侧栏）。 */
+  anchor?: OverlayAnchor;
+}
+
+/**
+ * 以聚焦浮层打开交互式 `/workflows` 导航器。用户关闭时（顶层 esc 或 `q`）
+ * 返回的 Promise 完成。
+ */
+export function openWorkflowNavigator(
+  pi: ExtensionAPI,
+  manager: WorkflowManager,
+  ui: ExtensionUIContext,
+  opts: NavigatorOptions = {},
+): Promise<void> {
+  const model = new NavigatorModel(manager, () => opts.getStorage?.() ?? opts.storage);
+  const savedCommands: SavedCommandsPort = opts.savedCommands ?? {
+    availability: () => ({ ok: true }),
+    register: () => ({ ok: false, message: "未注入命令注册面，命令未同步。" }),
+    unclaim: () => {},
+  };
+  const state = new NavigatorState();
+
+  return ui.custom<void>(
+    (tui: TUI, theme: Theme, _keybindings, done: (r: undefined) => void) => {
+      const rerender = () => tui.requestRender();
+      const markdownTheme = getMarkdownTheme();
+      const renderCache = new NavigatorTextRenderCache();
+      // 导航器要「全部事件」：任何一次状态变化都得重绘，含终结事件。
+      const events = WORKFLOW_EVENT_NAMES;
+      const onEvent = () => {
+        // 这里不再急切地 model.visible()：每次调用都重建整个
+        // 可见模型（storage.list() + 每个已存脚本一次 SHA-256 + 运行聚合），
+        // 而事件按每个流式 agent ~4 次/秒触发。渲染帧自己会计算
+        // model.visible() 并 reconcile 选择，重建因此被合并进帧里。
+        rerender();
+      };
+      for (const ev of events) manager.on(ev, onEvent);
+
+      // 每个并行 agent 的历史每秒可更新数次，但只有 agent 详情消费这些
+      // 更新，因此忽略无关 agent，并把对应更新合并到适度的尾随重绘节奏。
+      let historyRenderTimer: ReturnType<typeof setTimeout> | undefined;
+      let historyRenderTarget: { runId: string; agentId: number } | undefined;
+      const onAgentHistory = (event: { runId: string; agentId?: number }) => {
+        if (
+          state.kind !== "detail" ||
+          event.runId !== state.runId ||
+          event.agentId === undefined ||
+          event.agentId !== state.agentId
+        ) {
+          return;
+        }
+        // 重绘已排定时仍保留最新的匹配目标。若合并窗口内导航切换了
+        // agent，待处理的重绘应跟随新 agent，而不是最初创建共享计时器
+        // 的那个事件。
+        historyRenderTarget = { runId: event.runId, agentId: event.agentId };
+        if (historyRenderTimer) return;
+        historyRenderTimer = setTimeout(() => {
+          historyRenderTimer = undefined;
+          const target = historyRenderTarget;
+          historyRenderTarget = undefined;
+          if (target && state.kind === "detail" && target.runId === state.runId && target.agentId === state.agentId) {
+            rerender();
+          }
+        }, 125);
+        (historyRenderTimer as { unref?: () => void }).unref?.();
+      };
+      manager.on("agentHistory", onAgentHistory);
+
+      const cleanup = () => {
+        for (const ev of events) manager.off(ev, onEvent);
+        manager.off("agentHistory", onAgentHistory);
+        if (historyRenderTimer) clearTimeout(historyRenderTimer);
+        historyRenderTimer = undefined;
+        historyRenderTarget = undefined;
+      };
+
+      const act = (data: string) => {
+        const key = parseKey(data);
+        const snapshot = () => model.visible(state.effectiveFilter());
+        const notifyMutation = (verb: string, result: SavedWorkflowMutationResult) => {
+          if (result.ok) ui.notify(verb, "info");
+          else ui.notify(result.message, "error");
+        };
+        const executeConfirmed = (action: ConfirmKind, target: ItemIdentity) => {
+          if (target.kind === "run") {
+            const item = model.runs().find((candidate) => candidate.runId === target.runId);
+            if (!item) return;
+            const status = item.status;
+            if (action === "pause") {
+              if (status !== "running") {
+                ui.notify(`无法暂停 ${target.runId}`, "warning");
+                return;
+              }
+              ui.notify(
+                manager.pause(target.runId) ? `已暂停 ${target.runId}` : `无法暂停 ${target.runId}`,
+                "info",
+              );
+            } else if (action === "stop") {
+              if (status !== "running" && status !== "paused") {
+                ui.notify(`无法停止 ${target.runId}`, "warning");
+                return;
+              }
+              ui.notify(manager.stop(target.runId) ? `已停止 ${target.runId}` : `无法停止 ${target.runId}`, "info");
+            }
+            return;
+          }
+          if (action !== "deleteSaved") return;
+          const workflow = model.saved().find((candidate) => sameIdentity(target, savedIdentity(candidate)));
+          if (!workflow) {
+            ui.notify("该已保存 workflow 已不存在。", "warning");
+            return;
+          }
+          const result = model.deleteSaved(workflow);
+          if (result.ok) savedCommands.unclaim(workflow.name);
+          notifyMutation(`已删除 /${workflow.name}`, result);
+          if (result.ok && state.kind === "savedDetail") state.back();
+        };
+        try {
+          // 文本模式独占所有按键。防止粘贴文本、Unicode 或控制序列
+          // 泄漏到破坏性的浏览绑定中。
+          if (state.mode === "filter" || state.mode === "rename") {
+            if (key === "escape" || key === "esc") state.cancelInput();
+            else if (key === "backspace" || data === String.fromCharCode(127) || data === "\b") state.backspaceInput();
+            else if (key === "enter" || key === "return") {
+              if (state.mode === "filter") state.applyFilter(model);
+              else if (!isSafeSavedWorkflowName(state.draft)) {
+                ui.notify(
+                  "已保存 workflow 的名称必须是非空、可作斜杠命令的安全名称，且不能含空白、控制字符或路径。",
+                  "warning",
+                );
+              } else {
+                const rename = state.takeRename();
+                if (rename) {
+                  const workflow = model
+                    .saved()
+                    .find((candidate) => sameIdentity(rename.target, savedIdentity(candidate)));
+                  if (!workflow) ui.notify("该已保存 workflow 已不存在。", "warning");
+                  else if (rename.name === workflow.name) ui.notify(`已保留 /${workflow.name}`, "info");
+                  else {
+                    const availability = savedCommands.availability(rename.name);
+                    if (!availability.ok) ui.notify(availability.message, "error");
+                    else {
+                      const result = model.renameSaved(workflow, rename.name);
+                      if (!result.ok) ui.notify(result.message, "error");
+                      else if (!result.workflow) ui.notify("重命名未返回已保存的 workflow。", "error");
+                      else {
+                        const saved = result.workflow;
+                        state.replaceSavedIdentity(rename.target, saved);
+                        const registered = savedCommands.register(saved);
+                        if (!registered.ok)
+                          ui.notify(`已重命名 /${workflow.name} 为 /${saved.name}，但 ${registered.message}`, "error");
+                        else ui.notify(`已重命名 /${workflow.name} 为 /${saved.name}`, "info");
+                      }
+                    }
+                  }
+                }
+              }
+            } else state.appendInput(data);
+            rerender();
+            return;
+          }
+          if (state.mode === "confirm") {
+            const pendingAction = state.confirmationAction;
+            const action: ConfirmKind | undefined =
+              (pendingAction === "pause" && key === "p") ||
+              ((pendingAction === "stop" || pendingAction === "deleteSaved") && key === "x")
+                ? pendingAction
+                : undefined;
+            const target = action ? state.confirm(action, snapshot()) : undefined;
+            if (target && action) executeConfirmed(action, target);
+            else state.cancelConfirmation();
+            rerender();
+            return;
+          }
+
+          const item = state.kind === "runs" ? state.currentItem(snapshot()) : undefined;
+          const action = keyToAction(key, state.kind, item?.kind);
+          switch (action.type) {
+            case "move":
+              if (state.kind === "runs") state.moveRuns(action.delta, snapshot());
+              else state.move(action.delta, currentCount(state, model), snapshot());
+              break;
+            case "page":
+              state.movePage(action.direction, currentCount(state, model), snapshot());
+              break;
+            case "jump":
+              state.jump(action.edge, currentCount(state, model), snapshot());
+              break;
+            case "toggleTail":
+              state.toggleTail();
+              break;
+            case "togglePager":
+              state.togglePager();
+              break;
+            case "openPager":
+              state.openPager();
+              break;
+            case "filter":
+              state.beginFilter();
+              break;
+            case "rename": {
+              const workflow = state.activeSaved(snapshot(), model.saved());
+              if (workflow) state.beginRename(workflow);
+              break;
+            }
+            case "drill":
+              state.drill(model, snapshot());
+              break;
+            case "back":
+              if (!state.back()) {
+                cleanup();
+                done(undefined);
+              }
+              break;
+            case "close":
+              cleanup();
+              done(undefined);
+              return;
+            case "deleteSaved": {
+              const workflow = state.activeSaved(snapshot(), model.saved());
+              if (workflow) state.beginConfirmation("deleteSaved", savedIdentity(workflow), snapshot());
+              break;
+            }
+            case "pause": {
+              const runId = state.activeRunId(model, snapshot());
+              if (runId) state.beginConfirmation("pause", { kind: "run", runId }, snapshot());
+              break;
+            }
+            case "stop": {
+              const runId = state.activeRunId(model, snapshot());
+              if (runId) state.beginConfirmation("stop", { kind: "run", runId }, snapshot());
+              break;
+            }
+            case "restart": {
+              const id = state.activeRunId(model, snapshot());
+              const run = id ? manager.listRuns().find((candidate) => candidate.runId === id) : undefined;
+              if (!run?.script)
+                ui.notify(id ? `无法重启 ${id}（未保存脚本）` : "未选择可重启的运行", "warning");
+              else {
+                try {
+                  const { runId: newId } = manager.startInBackground(run.script, run.args);
+                  ui.notify(`已重启 ${run.workflowName || "workflow"}（新运行 ID：${newId}）`, "info");
+                } catch (error) {
+                  ui.notify(
+                    `重启 ${run.workflowName || "workflow"} 失败：${error instanceof Error ? error.message : error}`,
+                    "error",
+                  );
+                }
+              }
+              break;
+            }
+            case "save": {
+              const id = state.activeRunId(model, snapshot());
+              const run = id ? manager.listRuns().find((candidate) => candidate.runId === id) : undefined;
+              const storage = opts.getStorage?.() ?? opts.storage;
+              if (!run?.script) ui.notify("没有可保存的运行脚本", "warning");
+              else if (!storage) ui.notify("无法保存（未配置存储）", "error");
+              else {
+                const name = run.workflowName || "workflow";
+                const availability = savedCommands.availability(name);
+                if (!availability.ok) {
+                  ui.notify(availability.message, "error");
+                  break;
+                }
+                try {
+                  const saved = storage.save({
+                    name,
+                    description: run.workflowName,
+                    script: run.script,
+                  });
+                  const registered = savedCommands.register(saved);
+                  ui.notify(
+                    registered.ok ? `已保存 /${name}` : `已保存 /${name}，但 ${registered.message}`,
+                    registered.ok ? "info" : "error",
+                  );
+                } catch (error) {
+                  ui.notify(error instanceof Error ? error.message : String(error), "error");
+                }
+              }
+              break;
+            }
+            default:
+              return;
+          }
+        } catch (error) {
+          ui.notify(`workflow 操作失败：${error instanceof Error ? error.message : error}`, "error");
+        }
+        rerender();
+      };
+
+      // 把渲染内容包进可视边框，增强与屏幕边界的对比。沿用 pi-ask-user
+      // 的同一模式：
+      //   上边框 ──╭───╮
+      //   侧边框 │ … │
+      //   下边框╰───╯
+      let _focused = false;
+      const component: Component & Focusable & { dispose?(): void } = {
+        get focused(): boolean {
+          return _focused;
+        },
+        set focused(v: boolean) {
+          _focused = v;
+        },
+        render: (width: number) => {
+          // 聚焦时边框更亮，否则静音
+          const borderColor = (s: string) => (_focused ? theme.fg("accent", s) : theme.fg("borderMuted", s));
+          const titleColor = (s: string) => (_focused ? theme.fg("dim", theme.bold(s)) : theme.fg("muted", s));
+          const bgColor = (s: string) => theme.bg("customMessageBg", s);
+          const innerWidth = Math.max(10, width - BOX_BORDER_OVERHEAD);
+          // 让导航器自身的视口匹配浮层的 92% maxHeight；否则宿主会在
+          // 分页器有机会把它们滚入视野之前截断页脚与底边框。
+          const terminalRows = tui.terminal?.rows ?? 24;
+          const overlayRows = Math.max(8, Math.floor(terminalRows * 0.92));
+          const contentRows = Math.max(6, overlayRows - 2); // 上下两条边框
+          const raw = model.withRenderFrame(() =>
+            renderNavigatorFrame(state, model, innerWidth, theme, contentRows, markdownTheme, renderCache),
+          );
+          const title = titleColor(" 工作流 ");
+          const topBorder =
+            borderColor("╭─") + title + borderColor("─".repeat(Math.max(0, innerWidth - 7))) + borderColor("╮");
+          const botBorder = borderColor(`╰${"─".repeat(Math.max(0, innerWidth + 2))}╯`);
+          const wrapAndBg = (line: string) => {
+            const padded = truncateToWidth(line, innerWidth, "", true);
+            const fullLine = borderColor(BOX_BORDER_LEFT) + padded + borderColor(BOX_BORDER_RIGHT);
+            // 填充尾部空白，保证背景色横贯整行宽度一致
+            const trailingPad = width - visibleWidth(fullLine);
+            return bgColor(fullLine + (trailingPad > 0 ? " ".repeat(trailingPad) : ""));
+          };
+          return [bgColor(topBorder), ...raw.map(wrapAndBg), bgColor(botBorder)];
+        },
+        handleInput: (data: string) => act(data),
+        invalidate: () => {},
+        dispose: () => cleanup(),
+      };
+      return component;
+    },
+    // 宽敞的浮层带视觉边距，让边框与终端边缘区分开。
+    // 通过 opts.anchor="right-center" 支持侧栏模式。
+    {
+      overlay: true,
+      overlayOptions: {
+        width: opts.anchor === "right-center" ? "60%" : "94%",
+        maxHeight: "92%",
+        anchor: opts.anchor ?? "center",
+        margin: 1,
+      },
+    },
+  );
+}

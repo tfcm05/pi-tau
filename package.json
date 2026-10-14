@@ -1,0 +1,48 @@
+{
+  "name": "pi-dynamic-workflows",
+  "version": "2.0.1",
+  "description": "Dynamic workflows for Pi — fan a task out across subagents with model routing, token accounting, resume, git-worktree isolation, and a /workflows TUI.",
+  "type": "module",
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test:unit": "node --experimental-transform-types --import ./tests/harness/ts-js-resolve.mjs --test \"tests/**/*.test.ts\"",
+    "docs:build": "tsup --config tsup.script.config.ts",
+    "docs:generate": "npm run docs:build && node node_modules/.cache/pi-dwf-scripts/generate-workflow-capabilities.js",
+    "docs:check": "npm run docs:build && node node_modules/.cache/pi-dwf-scripts/generate-workflow-capabilities.js --check"
+  },
+  "pi": {
+    "extensions": [
+      "./extensions/workflow.ts"
+    ],
+    "skills": [
+      "skills/workflow-authoring",
+      "skills/workflow-patterns"
+    ]
+  },
+  "files": [
+    "dist/",
+    "extensions/",
+    "skills/"
+  ],
+  "license": "MIT",
+  "author": "xizheTang",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tfcm05/pi-dynamic-workflows.git"
+  },
+  "homepage": "https://github.com/tfcm05/pi-dynamic-workflows#readme",
+  "devDependencies": {
+    "@earendil-works/pi-ai": "1.2.0",
+    "@earendil-works/pi-coding-agent": "1.2.0",
+    "@earendil-works/pi-tui": "1.2.0",
+    "@types/node": "^26.2.0",
+    "acorn": "^8.16.0",
+    "tsup": "^8.5.1",
+    "typebox": "latest",
+    "typescript": "latest"
+  },
+  "overrides": {
+    "esbuild": "^0.28.1"
+  }
+}
