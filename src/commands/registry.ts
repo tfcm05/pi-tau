@@ -68,9 +68,9 @@ export function commandOwner(pi: ExtensionAPI, name: string): CommandOwner | und
 /**
  * 认领命令名（仅在本扩展成功注册之后调用）。
  *
- * stale 判定：记录允许被接管当且仅当它来自其他版本，或同版本内
- * 已超过 {@link STALE_OWNER_WINDOW_MS} 未刷新（例如草稿 workflow 已删除但
- * 注册记录残留）。这防止“只增不减”的归属表被删后的幽灵记录霸占，也防止
+ * stale 判定：只有来自其他版本，或同版本超过 {@link STALE_OWNER_WINDOW_MS}
+ * 未刷新时，记录才允许被接管（例如草稿 workflow 已删、归属还留着）。
+ * 这防止“只增不减”的归属表被删后的幽灵记录霸占，也防止
  * 同版本并发副本（双实例）互抢同一名字——近期不同 owner 的认领会被拒绝。
  */
 export function claimCommand(pi: ExtensionAPI, name: string, owner: CommandOwner): boolean {

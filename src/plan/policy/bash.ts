@@ -104,7 +104,7 @@ function stripTransparentWrappers(command: string): string {
 
 /**
  * 只豁免安全的 stderr 流操作（不写任何文件）：丢弃到 /dev/null、合并到 &1、
- * 关闭（&-）——都是只读惯用法。真正的文件重定向（`>file`、`>>file`、
+ * 关闭（&-）——都是只读惯用法。实际的文件重定向（`>file`、`>>file`、
  * `2>file`）仍由 DESTRUCTIVE 拦截。
  */
 function stripStderrRedirections(part: string): string {
@@ -419,8 +419,8 @@ function unwrapToolPrefixes(command: string): string {
 }
 
 /**
- * 命令安全当且仅当：命令替换、列表分隔后的每一段、管道每一侧都安全
- * （不含破坏性模式、匹配只读模式）。`timeout N cmd` / `env cmd` 对 cmd 递归。
+ * 命令算安全，需要：命令替换、列表分隔后的每一段、管道每一侧都安全
+ * （不含破坏性模式，且命中只读模式）。`timeout N cmd` / `env cmd` 对 cmd 递归。
  */
 export function isSafeCommand(command: string): boolean {
   if (typeof command !== "string" || !command.trim()) return true;

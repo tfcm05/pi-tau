@@ -1,8 +1,8 @@
 # Helper reference index
 
-Use a helper only when it expresses the task's policy. Preserve candidate or work identity outside helper results that may omit failed agents.
+Use a helper only when it matches the task policy. Keep work IDs outside helper results — helpers may drop failed agents.
 
-Runtime agent retries repeat recoverable execution failures; helper attempts are new semantic calls. Bound both layers and ledger exhaustion.
+Runtime `agentRetries` redo transport failures; `retry()` / `gate()` are new semantic attempts. Bound both; ledger exhaustion.
 
 ## When to use which helper
 
@@ -10,7 +10,7 @@ Runtime agent retries repeat recoverable execution failures; helper attempts are
 | --- | --- | --- |
 | Truth-check a single result (real or not?) | `verify` | [quality helpers](quality-helpers.md) |
 | Score multiple candidates, pick the best | `judgePanel` | [quality helpers](quality-helpers.md) |
-| Retry one call on recoverable failure | `retry` | [retry helper](retry-helper.md) |
+| Retry one call until a business condition passes (semantic) | `retry` | [retry helper](retry-helper.md) |
 | Check whether all sub-tasks are covered | `completenessCheck` | [specialized helpers](specialized-helpers.md) |
 | Keep producing until no new items appear | `loopUntilDry` | [specialized helpers](specialized-helpers.md) |
 | Iterate with a validator that gives feedback | `gate` | [specialized helpers](specialized-helpers.md) |

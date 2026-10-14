@@ -4,8 +4,8 @@
  * 通过 Pi 内置的 `ctx.ui.select()`、`ctx.ui.confirm()` 与 `ctx.ui.notify()`
  * 让用户查看和管理 workflow 的模型档位。
  *
- * 模型选择取自宿主会话的共享模型注册表，因此用户能看到 Pi 可达的每个提供方，
- * 包括扩展注册的提供方（如 `ollama-cloud`）。
+ * 模型列表来自宿主会话的共享注册表，用户能看到 Pi 当前能用的每个提供方，
+ * 包括扩展注册的（如 `ollama-cloud`）。
  *
  * 每个档位只有一个模型规格字符串，可带 Pi CLI 风格思考后缀，
  * 如 `openai-codex/gpt-5.5:xhigh`。编辑时先选模型，再选可选思考级别。

@@ -13,7 +13,8 @@
 
 ## Checkpoints
 
-- With foreground run + UI available, `checkpoint` shows a dialog chosen by `kind`: `confirm` (title + question body), `input` (free text), `select` (picks one of `choices`); **background runs are headless** and return `default` (`true` when omitted) (non-blocking).
+- Foreground + UI: `checkpoint` shows a dialog by `kind` — `confirm`, `input`, or `select` (`choices`).
+- Background runs are headless: return `default` (`true` if omitted), non-blocking.
 - `timeoutMs` is handed to the dialog itself (Pi shows a countdown, then auto-closes); a cancelled or timed-out dialog is indistinguishable from a headless run and falls back to `default`. A missing primitive (no `ui.input`/`ui.select`) or an empty `choices` list also falls back — no third semantics.
 - A `checkpoint` consumes one agent slot and no tokens.
 

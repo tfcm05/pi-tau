@@ -2,7 +2,7 @@
 name: workflow-authoring
 description: Guidance for writing, editing, reviewing, and debugging JavaScript workflow scripts for pi-dynamic-workflows. Load when authoring or modifying workflow scripts; not needed for merely running an existing workflow.
 metadata:
-  version: "2.0.0"
+  version: "2.0.1"
 ---
 
 # Workflow authoring
@@ -17,7 +17,7 @@ Read only the parts the current task needs:
 - **Helpers:** read [quality helpers](references/quality-helpers.md) only for `verify` or `judgePanel`, the [retry helper](references/retry-helper.md) only for `retry`, and [specialized helpers](references/specialized-helpers.md) only for `completenessCheck`, `loopUntilDry`, `gate`, or `checkpoint`.
 - **Review:** use the [review checklist](references/review.md), plus only the matching [quality](references/quality-helpers.md) or [specialized](references/specialized-helpers.md) helper contracts.
 - **Debug:** use the [debugging map](references/debugging.md).
-- **Selectors:** read [registry ownership](references/registry-ownership.md) before using `model`, `tier`, phase models, or `agentType`; use environment-specific names only when the context supplies them. `agentType` definitions also support a `user_id` frontmatter (injected into every request body for DeepSeek-style user-level KV-cache/rate-limit isolation); see registry ownership for details.
+- **Selectors:** read [registry ownership](references/registry-ownership.md) before `model` / `tier` / phase models / `agentType`. Use environment-specific names only when the context supplies them. (`user_id` frontmatter and other agentType fields: same page.)
 - **Exact lookup or porting:** start from the generated [capability index](references/capabilities.md); follow its exhaustive-facts pointers only when constraints or a support boundary is involved. When migrating scripts across installs, use [versions](references/versions.md).
 - **Shared store:** parallel agents can exchange intermediate results directly with `store_put`/`store_get` instead of script-side collection; read [runtime](references/runtime.md) for semantics and concurrent-write limits.
 

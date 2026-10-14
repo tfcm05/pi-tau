@@ -1,12 +1,12 @@
 /**
- * 对因提供商用量限制而暂停的运行进行自动恢复。
+ * 提供商用量限制导致暂停后，自动 resume 这些运行。
  *
  * 命中提供商配额/用量限制时（见 errors.ts 的 PROVIDER_USAGE_LIMIT、
  * manager/ 的 executeRun() catch 块），工作流运行暂停而非失败。
  * 放任不管只会停在原地，直到有人运行 /workflows 点击恢复。本模块监听
  * 管理器的公开事件流，对符合自动恢复条件的运行，一旦配额很可能已恢复，
- * 就启动计时器调用 manager.resume()，若是仍撞墙则指数退避，并有硬性尝试
- * 上限，不会无限重试。
+ * 就启动计时器调用 manager.resume()；若再次撞上限则指数退避，并设硬性
+ * 尝试上限，不会无限重试。
  *
  * 特意保持独立：只使用 WorkflowManager 的公开接口（on/off、listAllRuns、
  * resume、getPersistence），与管理器/持久化内部解耦，拥有自己的计时器与
@@ -485,7 +485,7 @@ export class UsageLimitScheduler {
 
   private safeLoad(runId: string): PersistedRunState | undefined {
     try {
-      // 调度只需要路由标量与恢复计数：预览视图不水合历史。
+      // 调度只需要路由标量与恢复计数：预览视图不加载完整历史。
       const persistence = this.manager.getPersistence();
       return (persistence.loadPreview ? persistence.loadPreview(runId) : persistence.load(runId)) ?? undefined;
     } catch (err) {

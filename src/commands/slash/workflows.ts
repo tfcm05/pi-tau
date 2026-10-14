@@ -1,6 +1,6 @@
 /**
- * `/workflows` 斜杠命令：列出、检查和控制后台 workflow 运行。
- * 与扩展唯一的 WorkflowManager 共享，使后台运行可达。
+ * `/workflows` 斜杠命令：列出、查看和控制后台 workflow 运行。
+ * 与扩展里唯一的 WorkflowManager 共用，后台运行可在这里查看和操作。
  */
 
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
@@ -35,7 +35,7 @@ function planRefLabel(args: unknown): string {
 
 function summarizeRun(run: PersistedRunState): string {
   const icon = STATUS_ICON[run.status] ?? "?";
-  // 头部摘要：列表行不为计数水合历史。
+  // 头部摘要：列表行不为计数去还原完整历史。
   const summary = runSummary(run);
   const segment = fmtTokenSegment(tokenFigures(run.tokenUsage), fmtFull);
   const tokens = segment ? ` · ${segment}` : "";
@@ -54,9 +54,9 @@ function oneLineProgress(snapshot: WorkflowSnapshot): string {
 }
 
 /**
- * 订阅运行中运行的事件，把实时进度流式显示到状态栏，完成时打印最终快照。
- * 非阻塞：运行处于活动状态且被关注时返回 true，否则返回 false。
- * 监听器在完成时清理，不会泄漏。
+ * 订阅该次运行的事件，把实时进度打到状态栏，结束时打印最终快照。
+ * 非阻塞：仍在跑且已开始观察时返回 true，否则 false。
+ * 结束后摘掉监听器，避免泄漏。
  */
 function watchRun(manager: WorkflowManager, pi: ExtensionAPI, ctx: ExtensionCommandContext, id: string): boolean {
   const active = manager.getRun(id);
@@ -136,8 +136,7 @@ export function registerWorkflowCommands(
   manager: WorkflowManager | (() => WorkflowManager),
   opts: WorkflowCommandOptions = {},
 ): void {
-  // 优先使用 opts.getManager，否则接受第二个参数作为 getter（或值）。两种形式都支持，
-  // 以便嵌入方可传入实时访问器集合或裸管理器。
+  // 优先用 opts.getManager；否则第二个参数可以是 getter 或裸管理器，两种写法都认。
   const getManager = opts.getManager ?? (typeof manager === "function" ? manager : () => manager);
   const getCwd = () => opts.getCwd?.() ?? opts.cwd ?? process.cwd();
   const getStorage = () => opts.getStorage?.() ?? opts.storage;
@@ -150,7 +149,7 @@ export function registerWorkflowCommands(
 
   pi.registerCommand("workflows", {
     description:
-      "管理工作流运行。无参数打开导航器（交互式）| status/stop/pause/resume <id> | rm <id> | save <name> [runId]",
+      "管理工作流运行：无参数打开导航器；status/stop/pause/resume <id>｜rm <id>｜save <name> [runId]",
     async handler(args: string, ctx: ExtensionCommandContext) {
       const manager = getManager();
       const parts = args.trim().split(/\s+/).filter(Boolean);
@@ -178,7 +177,7 @@ export function registerWorkflowCommands(
           }
           const runs = manager.listRuns();
           if (!runs.length) {
-            await print("还没有 workflow 运行。可用后台 workflow 启动一个（background: true）。");
+            await print("还没有 workflow 运行。可用 /deep-research、/plan 批准后的分发，或 workflow 工具（background: true）启动。");
             return;
           }
           await print(["workflow 运行：", ...runs.map(summarizeRun), "", USAGE].join("\n"));

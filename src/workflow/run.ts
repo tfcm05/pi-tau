@@ -818,7 +818,7 @@ export async function runWorkflow<T = unknown>(
     // journal——立即停止燃烧已耗尽的预算，代价是暂停恢复时该兄弟的工作
     // 被丢弃并重新实时运行（从未被 journal，也不在缓存中）。
     //
-    // 识别按**名字**而不是对象身份：挂起错误跨 worker 边界会被重新水合成一个
+    // 识别按**名字**而不是对象身份：挂起错误跨 worker 边界会再构造出一个
     // 新对象，`error === shared.checkpointSuspension` 在 fork 布局下恒为假，
     // 于是挂起会被当成致命错误封印运行（正是本提交要修的东西）。
     const isCheckpointSuspension =
