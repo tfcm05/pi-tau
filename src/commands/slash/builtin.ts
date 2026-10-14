@@ -1,10 +1,9 @@
 /**
  * 内置 workflow 命令：`/deep-research`。
  *
- * 每个命令都通过 WorkflowManager 的后台路径启动其对应的 workflow——命令立即返回，
- * 进度显示在任务面板与 `/workflows` 中（任何受管运行均如普通运行一样可暂停/停止），
- * 报告在完成时经 installResultDelivery 回传到对话。若在处理器中内联运行，则会阻塞
- * 整个会话直至 workflow 结束。
+ * 经 WorkflowManager 后台启动：命令立刻返回；进度进任务面板和 `/workflows`
+ * （可暂停/停止）；完成后由 installResultDelivery 把报告送回对话。
+ * 若在 handler 里 await 整次运行，会卡住整个会话。
  */
 
 import type { ExtensionAPI, ExtensionCommandContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -21,7 +20,7 @@ function alreadyRegistered(pi: ExtensionAPI, name: string): boolean {
 }
 
 /**
- * 每个**可遮蔽**内置命令的位置参数契约，镜像该内置自己如何把原始参数串映射成入参。
+ * 可遮蔽内置命令的位置参数契约：与该内置把原始参数串映射成入参的规则一致。
  *
  * 已保存的同名 shadow 必须遵守同一契约：shadow 走 `parseCommandArgs`，它只认
  * `key=value`、其余全塞进 `_`。于是 `/deep-research 如何设计限流` 会让脚本一次都
@@ -170,13 +169,13 @@ export function registerBuiltinWorkflows(
 
   if (!alreadyRegistered(pi, "deep-research")) {
     pi.registerCommand("deep-research", {
-      description: "通过交叉核对的来源在网页上研究一个问题",
+      description: "带来源交叉核验的网络研究",
       async handler(args: string, ctx: ExtensionCommandContext) {
         if (runSavedShadowIfPresent("deep-research", args, ctx)) return;
         const question = args.trim();
         if (!question) return ctx.ui.notify("用法：/deep-research <问题>", "warning");
-        // 经共享内置注册表（workflow/patterns/builtin.ts）解析，确保本命令与 workflow 工具
-        // 的 `name` 输入对同一模式始终运行完全相同的生成脚本与执行上下文（工具/工具集）。
+        // 走共享内置注册表（workflow/patterns/builtin.ts），与 workflow 工具的 `name`
+        // 打到同一套生成脚本和工具集，避免两处漂移。
         const resolved = resolveBuiltinOrNotify("deep-research", getCwd(), { question }, ctx);
         if (!resolved) return;
         startBackground(

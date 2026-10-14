@@ -26,8 +26,8 @@ export interface TaskPanelOptions {
   storage?: WorkflowStorage;
   cwd?: string;
   /**
-   * 实时设置加载器。提供时，面板在每次渲染时（带短 TTL 缓存）重新读取它，
-   * 使 `/workflows-progress` 无需重启即生效。测试/最小宿主中省略 → 始终紧凑。
+   * 实时设置加载器。有则每次渲染（短 TTL 缓存）重读，
+   * `/workflows-progress` 改完不用重启。测试/最小宿主省略 → 始终紧凑。
    */
   loadSettings?: () => WorkflowSettings;
 }
@@ -46,7 +46,7 @@ export function renderPanel(manager: WorkflowManager, theme: Theme, width?: numb
   if (!active.length && !pending.length) return [];
   const rows = active.map((r) => {
     const live = manager.getRun(r.runId);
-    // 非 live 分支用头部摘要：列表行不为计数水合历史。
+    // 非 live：用头部摘要；列表行不为了计数去加载完整历史。
     const summary = runSummary(r);
     const agents = live?.snapshot.agents;
     const done = agents ? agents.filter((a) => a.status === "done").length : summary.done;
@@ -211,7 +211,7 @@ export function renderPanelDetailed(
   for (const r of active) {
     const live = manager.getRun(r.runId);
     const snap = live?.snapshot;
-    // 非 live 分支用头部摘要：详细面板也不为计数水合历史。
+    // 非 live：用头部摘要；详细面板也不为了计数去加载完整历史。
     const summary = runSummary(r);
     const agents = (snap?.agents ?? []) as WorkflowAgentSnapshot[];
     const done = snap ? agents.filter((a) => a.status === "done").length : summary.done;

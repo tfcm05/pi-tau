@@ -4,11 +4,10 @@ import packageJson from "../../package.json" with { type: "json" };
 import type { WorkflowManager } from "../manager/index.js";
 
 /**
- * Pi 在进程内会话替换（`/reload`、`/new`、resume、fork）期间可能从一个扩展代际
- * 传递给下一个的实时扩展状态。（进程退出 / `quit` 不传递——见扩展的
- * session_shutdown 处理。）这里刻意保持进程本地：运行快照和日志已经提供了持久的
- * 冷启动路径，而实时管理器拥有进行中的 promise、中止控制器、事件流以及
- * 后台结果投递监听器。
+ * 进程内会话替换（`/reload`、`/new`、resume、fork）时，可把实时扩展状态
+ * 交给下一代扩展。（进程退出 / `quit` 不交接——见 session_shutdown。）
+ * 状态只活在进程里：盘上快照/日志负责冷启动；实时管理器还握着进行中的
+ * promise、AbortController、事件流和结果投递监听器。
  *
  * 交接是单一进程级槽位，而非按 cwd 键控的映射。Pi 一次只运行一个
  * AgentSessionRuntime，下一个工厂只知道 process.cwd()（通常是启动目录），

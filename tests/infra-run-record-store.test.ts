@@ -117,7 +117,7 @@ test(
 );
 
 test(
-  "截断或篡改已提交的事件会导致加载失败关闭",
+  "截断或篡改已提交的事件会导致加载直接报错退出",
   withFixture((cwd) => {
     const rp = createRunPersistence(cwd);
     const runsDir = workflowProjectPaths(cwd).runsDir;
@@ -162,7 +162,7 @@ test(
 );
 
 test(
-  "新列表与管理器构造不打开 100 份事件日志；详情访问只水合一份",
+  "新列表与管理器构造不打开 100 份事件日志；详情访问只还原一份",
   withFixture(async (cwd) => {
     const rp = createRunPersistence(cwd);
     for (let i = 0; i < 100; i++) rp.save(state(`terminal-${i}`, [`result-${i}`]));
@@ -184,7 +184,7 @@ test(
     assert.equal(manager.listAllRuns().length, 100, "管理器构造/列表必须保留全部终态预览");
 
     assert.equal(listed[0]?.logs[0], `result-${listed[0]?.runId.split("-")[1]}`);
-    assert.ok(opens > 0, "详情访问必须水合被选中的事件日志");
+    assert.ok(opens > 0, "详情访问必须还原被选中的事件日志");
   }),
 );
 
@@ -207,17 +207,17 @@ test(
       rp.updateMetadata?.(runId, { pendingDelivery: { kind: "text", text: "hello", deliveryId: "d1" } }),
       true,
     );
-    assert.equal(opens.count, 0, "设置元数据不得水合事件日志");
+    assert.equal(opens.count, 0, "设置元数据不得还原事件日志");
     assert.equal(rp.load(runId)?.pendingDelivery?.deliveryId, "d1");
     opens.count = 0;
 
     assert.equal(rp.updateMetadata?.(runId, { pendingDelivery: undefined }, "wrong"), false);
-    assert.equal(opens.count, 0, "不匹配的清除不得水合事件日志");
+    assert.equal(opens.count, 0, "不匹配的清除不得还原事件日志");
     assert.equal(rp.load(runId)?.pendingDelivery?.deliveryId, "d1");
     opens.count = 0;
 
     assert.equal(rp.updateMetadata?.(runId, { pendingDelivery: undefined }, "d1"), true);
-    assert.equal(opens.count, 0, "清除元数据不得水合事件日志");
+    assert.equal(opens.count, 0, "清除元数据不得还原事件日志");
     assert.equal(rp.load(runId)?.pendingDelivery, undefined);
   }),
 );
@@ -279,7 +279,7 @@ test(
     }
     opens = 0;
     assert.equal(store.read(firstPath)?.script, state("cache-0").script);
-    assert.ok(opens > 0, "超出缓存容量后最旧的条目必须重新水合");
+    assert.ok(opens > 0, "超出缓存容量后最旧的条目必须重新还原");
   }),
 );
 
