@@ -1,6 +1,6 @@
 # `src/plan/policy/` — 规划模式权限判定
 
-规划模式的两道权限闸门的**纯判定函数**：不注册钩子、不持状态；真正的阻断
+规划模式的两道权限闸门的**纯判定函数**：不注册钩子、不持状态；实际阻断
 发生在 `../session/register.js` 的 `tool_call` 钩子里
 （`session.allowPermission` 为真时整体跳过）。
 
@@ -30,7 +30,7 @@ tool_call 钩子（session/register.ts；allowPermission 时整体跳过）
 改白名单时记得同步检查这些补丁，以及 `planNetworkFetchAllowed`。
 
 主机名若解析到私网，规划 bash **拦不住**（无 DNS）。需要带 DNS 的抓取用
-研究工作流的 `web_fetch` / `web_search`，或对本会话 `/plan permission on`。
+研究工作流的 `web_fetch` / `web_search`，或对本会话 `/plan unlock on`。
 
 ## 对外接口与依赖
 

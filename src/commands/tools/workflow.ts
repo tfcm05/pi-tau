@@ -137,7 +137,7 @@ export type WorkflowToolInput = Static<typeof workflowToolSchema>;
 export interface WorkflowToolOptions {
   cwd?: string;
   concurrency?: number;
-  /** 共享管理器，使后台运行可从 `/workflows` 命令访问。 */
+  /** 共享管理器；后台运行可在 `/workflows` 里查看和控制。 */
   manager?: WorkflowManager;
   /**
    * 实时管理器访问器。当扩展可能在 session_start 后替换管理器时（跨项目恢复），
@@ -454,7 +454,7 @@ export function backgroundStartedText(name: string, runId: string): string {
 }
 
 /**
- * 向模型说明：可用编辑后的脚本恢复已完成/运行中运行的迭代，而无须重跑整个
+ * 向模型说明：可用编辑后的脚本恢复已完成或进行中运行的迭代，而无须重跑整个
  * workflow 的单行提示。未改动的 agent() 调用从日志（缓存）重放，只有编辑/新增的
  * 才会重跑，无可引用的 runId 时省略。
  */

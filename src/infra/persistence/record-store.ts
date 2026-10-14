@@ -4,15 +4,15 @@
  * 磁盘布局（每个运行）：
  * - `<runId>.json`——索引头：路由/状态字段、紧凑的 agent 计数/用量摘要、
  *   已提交字节边界、序号、世代与 SHA-256 链尖。脚本、参数、日志、agent 行
- *   与结果不住索引头，只住事件日志。
+ *   与结果不进索引头，只写在事件日志里。
  * - `<runId>.json.events.jsonl`——追加式增量日志，每行一条带链的 JSON 条目。
  * - `<runId>.json.bak`——上一次成功头写入的镜像。
  *
  * 提交协议：截断已提交边界之外的字节 → 追加下一条链式条目并 flush →
  * 原子 rename 新头（rename 是提交点）。崩溃在 rename 之前时，读者忽略
  * 未提交的尾巴，下一个写者先截断再追加。头缺失/不可解析时回退 .bak；
- * 已提交日志被截断或哈希校验失败则**失败关闭**，绝不静默回放更旧的
- * 已付费前缀。未知格式版本同样失败关闭。
+ * 已提交日志被截断或哈希校验失败则**直接报错退出**，绝不静默回放更旧的
+ * 已付费前缀。未知格式版本同样直接报错退出。
  *
  * 读取旧格式（侧文件格式之前的全量 JSON 记录）：原样读出不迁移；
  * 下一次 save 把它改写为头+日志。列表时旧记录需完整解析一次以得出
@@ -39,7 +39,7 @@ interface RunSummary {
   usage: ReturnType<typeof aggregateAgentUsage>;
 }
 
-// 摘要按记录对象缓存：同一对象（预览视图或水合结果）重复取摘要零重算。
+// 摘要按记录对象缓存：同一对象（预览视图或还原后的完整记录）重复取摘要零重算。
 const summaries = new WeakMap<PersistedRunState, RunSummary>();
 
 export function runSummary(state: PersistedRunState): RunSummary {
@@ -131,7 +131,7 @@ interface Cached {
 }
 
 const FORMAT = "pi-workflow-run-v2";
-// 水合缓存上限：8 条记录或 16 MiB 序列化权重（记账上限，非精确堆测量）。
+// 完整记录缓存上限：8 条或 16 MiB 序列化权重（记账上限，非精确堆测量）。
 const MAX_CACHE_ENTRIES = 8;
 const MAX_CACHE_BYTES = 16 * 1024 * 1024;
 
@@ -343,7 +343,7 @@ export function createRunRecordStore(fs: PersistenceFsLayer) {
     return result;
   }
 
-  /** 读出完整记录；已提交日志损坏时失败关闭（抛错），绝不回放更旧前缀。 */
+  /** 读出完整记录；已提交日志损坏时直接报错退出（抛错），绝不回放更旧前缀。 */
   function read(path: string): PersistedRunState | null {
     const record = readRecord(fs, path);
     if (!record) return null;
@@ -351,7 +351,7 @@ export function createRunRecordStore(fs: PersistenceFsLayer) {
     return structuredClone(hydrate(path, record));
   }
 
-  /** 读路由元数据，不水合历史；非索引字段是惰性 getter。 */
+  /** 只读路由元数据，不加载完整历史；非索引字段用惰性 getter。 */
   function peek(path: string): PersistedRunState | null {
     const record = readRecord(fs, path);
     return record ? preview(path, record) : null;
@@ -363,7 +363,7 @@ export function createRunRecordStore(fs: PersistenceFsLayer) {
     const index = head?.index ?? Object.fromEntries(Object.entries(record).filter(([key]) => INDEX_KEYS.has(key)));
     const keys = head?.keys ?? Object.keys(record);
     const view = { ...index } as unknown as PersistedRunState;
-    // getter 只闭包小头与路径，绝不闭包水合后的状态。
+    // getter 只闭包小头与路径，绝不闭包还原后的完整状态。
     // 枚举/展开保留完整记录 API，既有消费方无感。
     for (const key of keys)
       if (!Object.hasOwn(index, key))
@@ -461,7 +461,7 @@ export function createRunRecordStore(fs: PersistenceFsLayer) {
     remember(path, next, copy as unknown as PersistedRunState, after);
   }
 
-  /** 合并投递/归属/恢复计数小字段，不水合运行历史。 */
+  /** 合并投递/归属/恢复计数小字段，不加载完整运行历史。 */
   function updateMetadata(
     path: string,
     patch: Partial<Pick<PersistedRunState, "sessionId" | "pendingDelivery" | "autoResumeAttempts">>,

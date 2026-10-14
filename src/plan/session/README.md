@@ -5,6 +5,8 @@
 | 文件 | 职责 |
 |---|---|
 | `register.ts` | `registerPlanMode(pi, options)`，由 `pi-extension.ts` 调用（注入 `getManager` / `getCwd` / `getStorage`） |
+| `slash.ts` | `/plan` 子命令目录、帮助卡、参数解析（`parsePlanSlashArgs`） |
+| `dispatch.ts` | 批准后的 materialize → saved → WorkflowManager（turn 与 `/plan approve` 共用） |
 | `turn.ts` | `runPlanTurn(event, ctx, deps)`：`agent_end` 的回合引擎（完成 / 交互 / refine / 分发），会话状态经取值器存取 |
 | `persist.ts` | 会话快照与恢复（见下） |
 | `context.ts` | 当次请求的规划卡：`shapePlanContext`，不写回会话文件 |
@@ -20,7 +22,7 @@ agent_end ──▶ turn.ts runPlanTurn 判定顺序：
    2. [PLAN ASK] / [PLAN CHOOSE] ──▶ ../ui.js 弹窗收集，答案注入下一轮
    3. 有 Tasks ──▶ 澄清闸门 ──▶ sync 到 `.pi/plans` ──▶ 有 UI 则按 planId@rev 批准（无 UI 默认 stay）──▶ materialize → saved → startInBackground
    4. 无任务且上一条是 workflow-result ──▶ 注入 refine 提示（级联下一轮）
-   会话保持存活，直到 [PLAN COMPLETE] 或 /plan off
+   会话保持存活，直到 [PLAN COMPLETE] 或 /plan exit
         │
         ▼ 每轮
    persist.ts 快照 { active, task, cascade, round, allowPermission, clarified, planId/rev/path?, savedName?, activeRunId?, lastFailedRunId? }
@@ -28,9 +30,9 @@ agent_end ──▶ turn.ts runPlanTurn 判定顺序：
 
 ## register.ts 的事件面
 
-- `registerCommand("plan")`：`/plan <任务>` 进入、`/plan off` 退出、`/plan permission [on|off]` 放开**当前会话**的 shell 与写入限制（resume/reload 后不会保持放开态）。
+- `registerCommand("plan")`：无参数 / `help` 打出子命令卡；`<任务>` 进入；`status` / `list` / `show` / `approve` / `unlock`（别名 `permission`）/ `exit`（别名 `off`）。解析见 `slash.ts`。
 - `tool_call`：非 `allowPermission` 时按 `policy/bash` / `policy/write` 阻断。钩子**只约束规划主会话**；分发出去的子代理不在此策略下。
-- `agent_end`：薄接线，只把注册器状态与宿主回调接给 `turn.ts` 的 `runPlanTurn`。判定顺序：`[PLAN COMPLETE]` → `[PLAN ASK]`/`[PLAN CHOOSE]` → 有任务则解析；选择框取消留在规划模式；`activeRunId` 的运行记录还在则不再次分发；否则后台分发。无任务且上一条是 `workflow-result` 则清掉 `activeRunId` 并注入 refine 提示。会话保持存活，直到 `[PLAN COMPLETE]` 或 `/plan off`。
+- `agent_end`：薄接线，只把注册器状态与宿主回调接给 `turn.ts` 的 `runPlanTurn`。判定顺序：`[PLAN COMPLETE]` → `[PLAN ASK]`/`[PLAN CHOOSE]` → 有任务则解析；选择框取消留在规划模式；`activeRunId` 的运行记录还在则不再次分发；否则后台分发。无任务且上一条是 `workflow-result` 则清掉 `activeRunId` 并注入 refine 提示。会话保持存活，直到 `[PLAN COMPLETE]` 或 `/plan exit`。
   - 依赖以**显式取值器**（`get session()` 等）传入，而非转发 options 对象：新增依赖时编译器在此报错，而 `options.getX?.()` 少一处 `?.` 仍能编译通过。
 - `context`：`session` 为空时拿掉已落盘的规划卡（含旧的 `plan-mode-confirm`，不再注入）；还在规划时只留最近一条 `plan-mode-start`，并在列表末尾附上当次的 `plan-mode-state`。退出不写 `plan-mode-end`。
 

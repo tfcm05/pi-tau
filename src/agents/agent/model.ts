@@ -64,7 +64,7 @@ export function resolveAgentModelSpec(
   if (options.model) return options.model;
   if (options.tier) {
     // 请求了档位但未配置 → 静默回落到主模型。
-    // 交由调用方（一次性）暴露该情况，使空操作可被察觉。
+    // 交给调用方（只告警一次），免得静默回落没人知道。
     const config = loadConfig();
     if (!config) onTierWithoutConfig?.(options.tier);
     return (config ? resolveTierModel(options.tier, config) : undefined) ?? mainModel;
@@ -83,8 +83,7 @@ export function resolveAgentModelSpec(
 /**
  * 每个进程至多一次：代理请求档位而无 model-tiers.json 时，档位
  * 静默回落到会话模型。此函数一次性暴露该情况（附用户配置后会
- * 得到的映射），使空操作可被察觉。仅作诊断——绝不因此打断一次
- * 运行。
+ * 得到的映射）。只做诊断告警——绝不因此打断一次运行。
  *
  * 留在 agents 桶而非 tier.ts：它需要 SDK 的 `ModelRegistry` 入参，
  * 而 tier.ts 刻意与 SDK 解耦（只认 `RankableModel`）。

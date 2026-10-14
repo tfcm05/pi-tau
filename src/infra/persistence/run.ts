@@ -4,7 +4,7 @@
  * 磁盘协议见 ./record-store.ts：每个运行一个版本化索引头（`<runId>.json`）
  * 加一条追加式增量日志（`<runId>.json.events.jsonl`）；`save()` 只追加变化的
  * 单元格并原子提交新头，`list()`/`loadPreview()` 只读头不碰日志，`load()`
- * 按需水合。journal 重放缓存独立住在自己的侧文件（见 ./journal.ts）。
+ * 按需还原完整记录。journal 重放缓存单独放在侧文件（见 ./journal.ts）。
  */
 
 import { createHash, randomUUID } from "node:crypto";
@@ -218,13 +218,13 @@ export type PendingDeliveryMarker =
 export interface RunPersistence {
   /** 不可变、可直接阅读的结果产物，供对话投递链接。 */
   exportResult?(runId: string, result: unknown): string;
-  /** 只读路由元数据，不水合历史；详情字段是惰性 getter。 */
+  /** 只读路由元数据，不加载完整历史；详情字段用惰性 getter。 */
   loadPreview?(runId: string): PersistedRunState | null;
   /** 在调用方的运行租约下，用一条日志增量结算孤儿 agent。 */
   recoverInterrupted?(runId: string): boolean;
   /** 保存当前运行状态。 */
   save(state: PersistedRunState): void;
-  /** 合并投递/归属小字段，不水合运行历史。 */
+  /** 合并投递/归属小字段，不加载完整运行历史。 */
   updateMetadata?(
     runId: string,
     patch: Partial<Pick<PersistedRunState, "sessionId" | "pendingDelivery" | "autoResumeAttempts">>,
@@ -548,7 +548,7 @@ export function createRunPersistence(
           continue;
         }
         // 只解析索引头并包成预览视图：列表绝不打开事件日志，
-        // 详情字段由惰性 getter 按需水合（见 record-store.ts）。
+        // 详情字段由惰性 getter 按需还原（见 record-store.ts）。
         const state = records.preview(path, JSON.parse(_readFileSync(path, "utf-8")));
         fileStateCache.set(path, { mtimeMs: stat.mtimeMs, size: stat.size, ino: stat.ino, state });
         if (!byRunId.has(state.runId)) byRunId.set(state.runId, state);

@@ -11,7 +11,7 @@
 
 ```text
 session/                会话与命令
-  register.ts           /plan、/plan show、工具钩子 → turn
+  register.ts           /plan 子命令（slash.ts）+ 工具钩子 → turn
   turn.ts               澄清 → 同步产物 → 批准 planId@rev → materialize → startInBackground
   context.ts / persist.ts
 
@@ -31,7 +31,7 @@ ui.ts                   交互弹窗
   ▼
 聊天输出 Tasks/Agents/Script  ──sync──▶  .pi/plans/<id>.md  (rev++)
   │
-  ▼ 用户批准「批准分发 id@rev」
+  ▼ 用户批准「批准分发 id@rev」或 `/plan approve [id@rev]`
 materialize() ──▶ saved plan--<id>  +  args.planRef
   │
   ▼
@@ -44,7 +44,7 @@ WorkflowManager.startInBackground(script, args, { tokenBudget, maxAgents })
 ## 信任边界
 
 - 两道闸门（bash / write）**只罩规划主会话**；分发出去的子代理按工作流自己的工具集跑。
-- `/plan permission` 不跨 resume/reload 保持。
+- `/plan unlock`（别名 `permission`）不跨 resume/reload 保持。
 - 无 UI 默认不分发；`PI_PLAN_HEADLESS_AUTO_DISPATCH=1` 才按当前 rev 自动批准。
 - 有 UI 时必须点中当前 `planId@rev`，不会静默 `DISPATCH_NOW`。
 

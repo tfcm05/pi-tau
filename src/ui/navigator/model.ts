@@ -19,9 +19,9 @@ import type {
 } from "./types.js";
 
 /**
- * 把（损坏的）持久化运行中可能为非字符串的值强制转为字符串，确保它
- * 永远不会以非字符串形态到达下游 truncateToWidth()/visibleWidth()，
- * 让整个 /workflows 浮层因 text.slice() 崩溃。
+ * 把持久化运行里可能不是字符串的值收成字符串，避免下游
+ * truncateToWidth()/visibleWidth() 拿到非字符串后 text.slice() 崩掉，
+ * 拖垮整个 /workflows 浮层。
  * 应用在喂给渲染器的每个 Model 读取边界：阶段标题、agent 标签/阶段、运行名。
  */
 export function asText(v: unknown): string {
@@ -95,7 +95,7 @@ export class NavigatorModel {
     return this.frameRuns;
   }
 
-  // 重新水合的持久化快照只保留**一条**（当前选中）：浏览许多详情不会经
+  // 重新加载的持久化快照只保留**一条**（当前选中）：浏览许多详情不会经
   // 列表缓存键间接留住所有历史。以解析出的记录对象为标识：
   // 新的盘上解析产出新对象，失效因此是自动的。
   private rehydratedSnapshot?: { record: PersistedRunState; value: { snapshot: WorkflowSnapshot; status: string } };
@@ -122,7 +122,7 @@ export class NavigatorModel {
   runs(): RunRow[] {
     return this.persistedRuns().map((p) => {
       const live = this.manager.getRun(p.runId);
-      // 非 live 分支用头部摘要：列表行不为计数水合历史。live 分支仍做
+      // 非 live：用头部摘要；列表行不为了计数去加载完整历史。live 分支仍做
       // 数组防护——结构损坏的持久化运行不能拖垮整个 /workflows 列表。
       const summary = runSummary(p);
       const rawAgents = live?.snapshot.agents ?? [];
