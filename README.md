@@ -12,7 +12,7 @@
 
 主会话只允许写规划产物（agentType、saved 脚本、`.pi/plans`）；源码改动由分发后的子代理完成。多轮级联仍留在规划模式内，直到 `[PLAN COMPLETE]`。
 
-进入只走 `/plan <任务>`；`/plan show [id]` 查看产物；`/plan off` 退出；`/plan permission` 仅放开**当前会话**的 bash/写入限制。正文里出现 plan 不会进入。`/deep-research` 与 `workflow` 工具是另外的入口。
+进入用 `/plan <任务>`；直接敲 `/plan` 看子命令（`status` / `list` / `show` / `approve` / `unlock` / `exit`）。`unlock` 仅放开**当前会话**的 bash/写入限制。正文里出现 plan 不会进入。`/deep-research` 与 `workflow` 工具是另外的入口。
 
 ## 工作原理
 
@@ -157,7 +157,7 @@ flowchart LR
 - **`deep-research`**——`{ question, angles?, minSupport? }`：用交叉核验的网络来源研究一个问题。研究 agent 会带上两个真正能联网的工具——`web_search`（Bing 检索，`count` 默认 6、最多 10 条）和 `web_fetch`（抓取 URL、剥掉 HTML 返回正文，默认截断到 6000 字符）。它们尽力把请求做好，同时也守住边界：只允许公网 `http`/`https`（私网、环回、链路本地一概拒绝），重定向最多跟 5 跳且每跳复查，响应体最多 2MB，单次请求超时 15 秒。
 - **`plan`**——「主会话规划、工作流执行」的执行层：`{ tasks: [...], context? }` 把已规划好的任务并行扇出，返回逐任务 ledger。
 
-`/plan <任务>` 是同一概念的交互入口：它为一个任务进入规划模式（参照官方 plan-mode 示例改造，适配分发）——会话可自由读取和搜索代码库，但写入被限制为规划产物（agentType 定义和 saved 工作流脚本）；shell 默认只读白名单（`curl`/`wget` 仅允许公网 `http`/`https` 字面目标）。每轮先输出一份 `Design:` 文档——规划者写明整体方案、带理由的关键决策和约束——随后是 `Tasks:` / `Agents:` / `Script:` 计划；所有分段都被自动提取，设计文档作为共享上下文传给每个被分发的 agent。在敲定计划之前，规划者还能与你交互：`[PLAN CHOOSE]` 请求会弹出选择面板，供你在候选方案（含推荐）间选择；`[PLAN ASK]` 请求会弹出输入框用于澄清——你的回答会被回传（`plan-mode-answer`），规划继续。有 UI 时 pi 会询问是否分发；**无 UI 默认留在规划模式**，只有设置 `PI_PLAN_HEADLESS_AUTO_DISPATCH=1` 才自动分发。分发后规划模式保持激活：回传的结果驱动下一轮，直到 `[PLAN COMPLETE]` 或 `/plan off`。`/plan permission` 放开**当前会话**的 bash/写入限制（resume 后会清掉，不会跨会话静默保持）。菜单还能开启**自动级联**。
+`/plan <任务>` 是同一概念的交互入口：它为一个任务进入规划模式（参照官方 plan-mode 示例改造，适配分发）——会话可自由读取和搜索代码库，但写入被限制为规划产物（agentType 定义和 saved 工作流脚本）；shell 默认只读白名单（`curl`/`wget` 仅允许公网 `http`/`https` 字面目标）。每轮先输出一份 `Design:` 文档——规划者写明整体方案、带理由的关键决策和约束——随后是 `Tasks:` / `Agents:` / `Script:` 计划；所有分段都被自动提取，设计文档作为共享上下文传给每个被分发的 agent。在敲定计划之前，规划者还能与你交互：`[PLAN CHOOSE]` 请求会弹出选择面板，供你在候选方案（含推荐）间选择；`[PLAN ASK]` 请求会弹出输入框用于澄清——你的回答会被回传（`plan-mode-answer`），规划继续。有 UI 时 pi 会询问是否分发；**无 UI 默认留在规划模式**，只有设置 `PI_PLAN_HEADLESS_AUTO_DISPATCH=1` 才自动分发。分发后规划模式保持激活：回传的结果驱动下一轮，直到 `[PLAN COMPLETE]` 或 `/plan exit`。`/plan unlock`（别名 `permission`）放开**当前会话**的 bash/写入限制（resume 后会清掉，不会跨会话静默保持）。菜单还能开启**自动级联**；也可 `/plan approve [id@rev]` 从斜杠批准。
 
 规划态持久化：进入/退出、权限与轮次变更时向 transcript 追加 `plan-session` 快照（`task`、`cascade`、`round`、`allowPermission`）。`session_start` 从最新 `active: true` 快照恢复，但会**清掉** `allowPermission`。无快照或 `active: false` 则规划模式关闭。
 
@@ -175,9 +175,14 @@ Pi 可以直接用 `workflow_control` 工具管理后台运行，而不必让你
 | `/workflows status <id>` | 观察一次运行，完成时打印其结果 |
 | `/workflows pause\|resume\|stop\|rm <id>` | 控制一次运行 |
 | `/workflows save <name>` | 把最新脚本保存为可复用命令 |
-| `/plan <任务>` | 受限规划，多轮分发（级联直到 `[PLAN COMPLETE]`/`/plan off`） |
-| `/plan off` | 退出规划模式且不分发 |
-| `/plan permission [on\|off]` | 放开（或恢复）**当前会话**的 bash/写入限制；无参则切换。resume 后不保持放开态 |
+| `/plan` / `/plan help` | 子命令帮助卡 |
+| `/plan <任务>` | 进入规划（复杂任务先澄清；级联直到 `[PLAN COMPLETE]` / `/plan exit`） |
+| `/plan status` | 当前会话与绑定产物 |
+| `/plan list` | 列出 `.pi/plans` |
+| `/plan show [id]` | 查看产物摘要（默认当前绑定） |
+| `/plan approve [id@rev]` | 按修订批准并启动 WorkflowManager |
+| `/plan unlock [on\|off]` | 放开（或恢复）**当前会话**的 bash/写入限制；无参则切换。别名 `permission`；resume 后不保持放开态 |
+| `/plan exit` | 退出规划模式。别名 `off` |
 | `/workflows-progress compact\|detailed\|status\|max <N>` | 实时面板的详细程度（detailed 模式下每阶段最多显示的 agent 数） |
 | `/workflows-models` | 查看模型档位与思考层级的映射 |
 

@@ -1,0 +1,151 @@
+/**
+ * `/plan` 子命令目录：名称、别名、帮助文案、参数解析。
+ * register.ts 只做接线；帮助与路由都从这里出，避免用法字符串散落。
+ */
+
+export type PlanSubcommandName =
+  | "help"
+  | "status"
+  | "list"
+  | "show"
+  | "approve"
+  | "unlock"
+  | "exit";
+
+export interface PlanSubcommandSpec {
+  /** 规范名（帮助里展示的那个）。 */
+  name: PlanSubcommandName;
+  /** 其它可接受拼写。 */
+  aliases: readonly string[];
+  /** 一行说明（中文）。 */
+  summary: string;
+  /** 参数占位，空串表示无参数。 */
+  usage: string;
+}
+
+/** 子命令唯一真源：顺序即帮助顺序。 */
+export const PLAN_SUBCOMMANDS: readonly PlanSubcommandSpec[] = [
+  { name: "help", aliases: ["?", "用法"], summary: "显示本页", usage: "" },
+  { name: "status", aliases: ["st"], summary: "当前会话与绑定产物", usage: "" },
+  { name: "list", aliases: ["ls"], summary: "列出 .pi/plans", usage: "" },
+  { name: "show", aliases: [], summary: "查看产物摘要（默认当前绑定）", usage: "[id]" },
+  {
+    name: "approve",
+    aliases: [],
+    summary: "按 planId@rev 批准并启动 WorkflowManager",
+    usage: "[id@rev]",
+  },
+  {
+    name: "unlock",
+    aliases: ["permission"],
+    summary: "本会话放开 / 恢复工具限制",
+    usage: "[on|off]",
+  },
+  { name: "exit", aliases: ["off", "quit"], summary: "退出规划模式", usage: "" },
+] as const;
+
+/** 斜杠命令 description（注册给宿主的短文案）。 */
+export const PLAN_COMMAND_DESCRIPTION =
+  "规划分发：/plan <任务> 进入；无参数看子命令；status / list / show / approve / unlock / exit";
+
+export type PlanSlashIntent =
+  | { kind: "help" }
+  | { kind: "status" }
+  | { kind: "list" }
+  | { kind: "show"; id?: string }
+  | { kind: "approve"; ref?: string }
+  | { kind: "unlock"; mode: "on" | "off" | "toggle" }
+  | { kind: "exit" }
+  | { kind: "start"; task: string };
+
+const RESERVED = (() => {
+  const map = new Map<string, PlanSubcommandName>();
+  for (const spec of PLAN_SUBCOMMANDS) {
+    map.set(spec.name, spec.name);
+    for (const alias of spec.aliases) map.set(alias.toLowerCase(), spec.name);
+  }
+  return map;
+})();
+
+/** 是否保留字（进入规划时不可当作任务首词被误判为子命令以外的……已是子命令）。 */
+export function isPlanSubcommandToken(token: string): boolean {
+  return RESERVED.has(token.trim().toLowerCase());
+}
+
+/**
+ * 解析 `/plan` 参数。
+ * - 空 / help → 帮助
+ * - 首词命中子命令 → 对应意图
+ * - 否则整串当作任务进入规划
+ */
+export function parsePlanSlashArgs(args: string): PlanSlashIntent {
+  const raw = args.trim();
+  if (!raw) return { kind: "help" };
+
+  const parts = raw.split(/\s+/);
+  const head = (parts[0] ?? "").toLowerCase();
+  const rest = parts.slice(1);
+  const name = RESERVED.get(head);
+
+  if (!name) return { kind: "start", task: raw };
+
+  switch (name) {
+    case "help":
+      return { kind: "help" };
+    case "status":
+      return { kind: "status" };
+    case "list":
+      return { kind: "list" };
+    case "show":
+      return { kind: "show", id: rest[0] };
+    case "approve":
+      return { kind: "approve", ref: rest[0] };
+    case "unlock": {
+      const arg = (rest[0] ?? "").toLowerCase();
+      if (arg === "on") return { kind: "unlock", mode: "on" };
+      if (arg === "off") return { kind: "unlock", mode: "off" };
+      return { kind: "unlock", mode: "toggle" };
+    }
+    case "exit":
+      return { kind: "exit" };
+  }
+}
+
+/** 多行帮助卡：与 /workflows 一样短标题 + 对齐用法列。 */
+export function formatPlanHelp(): string {
+  const rows = [
+    { usage: "/plan <任务>", summary: "进入规划（复杂任务会先澄清）" },
+    ...PLAN_SUBCOMMANDS.filter((s) => s.name !== "help").map((s) => ({
+      usage: formatSubUsage(s),
+      summary: s.summary,
+    })),
+  ];
+  const width = Math.max(...rows.map((r) => r.usage.length));
+  const body = rows.map((r) => `  ${r.usage.padEnd(width)}  ${r.summary}`).join("\n");
+
+  const aliases = [
+    "unlock ← permission",
+    "exit ← off / quit",
+    "list ← ls",
+    "status ← st",
+  ].join(" · ");
+
+  return [
+    "规划分发 — 编写产物，按 planId@rev 批准后交给 WorkflowManager",
+    "",
+    "用法",
+    body,
+    "",
+    `无参数或 /plan help 显示本页。别名：${aliases}`,
+    "运行控制见 /workflows；子代理不受 plan 工具钩子约束。",
+  ].join("\n");
+}
+
+function formatSubUsage(spec: PlanSubcommandSpec): string {
+  return spec.usage ? `/plan ${spec.name} ${spec.usage}` : `/plan ${spec.name}`;
+}
+
+/** 一行速查（notify 用，或嵌在错误提示里）。 */
+export function formatPlanUsageLine(): string {
+  return "用法：/plan <任务> | status | list | show [id] | approve [id@rev] | unlock [on|off] | exit · 无参数看帮助";
+}
