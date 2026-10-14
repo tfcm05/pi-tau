@@ -81,3 +81,19 @@ export function unconsumedWorkflowResult(entries: readonly unknown[]): boolean {
   }
   return true;
 }
+
+/**
+ * resume / reload / session_start 时清掉 allowPermission。
+ * 放开态只活在当前交互会话里，不跨会话静默保持；需要时再 /plan permission on。
+ */
+export function clearPermissionOnResume(state: PlanSessionState): {
+  state: PlanSessionState;
+  clearedPermission: boolean;
+} {
+  if (!state.allowPermission) return { state, clearedPermission: false };
+  return {
+    state: { ...state, allowPermission: false },
+    clearedPermission: true,
+  };
+}
+

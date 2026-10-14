@@ -54,7 +54,8 @@ export function planStateText(session: PlanSessionState): string {
     "[CURRENT MODE — /plan plan-dispatch]",
     perm,
     "Default writes: .pi/agents/*.md, ~/.pi/agent/agents/*.md, saved scripts (*.json), .pi/plans/*.md. Source changes by sub-agents.",
-    "Exit: [PLAN COMPLETE] or /plan off. Lift limits: /plan permission.",
+    "Plan tool hooks apply only to this planning session — dispatched sub-agents are not under plan bash/write policy.",
+    "Exit: [PLAN COMPLETE] or /plan off. Lift limits (this session only): /plan permission.",
   ].join("\n");
 }
 

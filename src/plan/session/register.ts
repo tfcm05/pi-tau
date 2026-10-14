@@ -10,6 +10,7 @@ import { isPlanningArtefactPath, isWriteTool } from "../policy/write.js";
 import { planningPrompt, planRefinePrompt } from "../parse/prompts.js";
 import {
   PLAN_SESSION_ENTRY,
+  clearPermissionOnResume,
   restorePlanSessionFromBranch,
   toPlanSessionSnapshot,
   unconsumedWorkflowResult,
@@ -88,7 +89,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
     applyPlanUi(ctx);
     ctx.ui.notify(
       next
-        ? "规划模式权限已放开：只读 shell 白名单与写入路径都不再拦截。"
+        ? "规划模式权限已放开（仅当前会话）：只读 shell 白名单与写入路径都不再拦截。resume/reload 后会自动恢复限制。"
         : "规划模式权限已恢复：shell 只读白名单 + 写入仅规划产物。",
       next ? "warning" : "info",
     );
@@ -167,15 +168,25 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
     }
     const restored = restorePlanSessionFromBranch(entries);
     if (!restored) return;
-    session = restored;
+    const { state, clearedPermission } = clearPermissionOnResume(restored);
+    session = state;
+    if (clearedPermission) persistSession();
     applyPlanUi(ctx);
-    ctx.ui.notify(`已恢复规划模式：${restored.task.length > 48 ? restored.task.slice(0, 48) + "…" : restored.task}`, "info");
+    const taskLabel = state.task.length > 48 ? state.task.slice(0, 48) + "…" : state.task;
+    if (clearedPermission) {
+      ctx.ui.notify(
+        `已恢复规划模式：${taskLabel}。/plan permission 不会跨会话保持——限制已重新开启，需要时再执行 /plan permission on。`,
+        "warning",
+      );
+    } else {
+      ctx.ui.notify(`已恢复规划模式：${taskLabel}`, "info");
+    }
     await reattachActiveRun(ctx, entries);
   }
 
 
   pi.registerCommand("plan", {
-    description: "规划分发：/plan <任务> 进入；/plan off 退出；/plan permission [on|off] 放开 shell 与写入限制",
+    description: "规划分发：/plan <任务> 进入；/plan off 退出；/plan permission [on|off] 放开当前会话的 shell/写入限制（不跨会话保持）",
     async handler(args: string, ctx: ExtensionCommandContext) {
       const raw = args.trim();
       const [head, ...rest] = raw.split(/\s+/);
@@ -213,6 +224,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
   }));
 
   // 将写入限制为规划产物，将 shell 限制为只读命令（/plan permission 时两者都跳过）。
+  // 这些钩子只约束规划主会话；分发出去的子代理不受 plan 策略约束（见 plan/README）。
   pi.on("tool_call", async (event) => {
     if (!session) return;
     if (session.allowPermission) return;

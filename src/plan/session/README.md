@@ -18,7 +18,7 @@
 agent_end ──▶ turn.ts runPlanTurn 判定顺序：
    1. [PLAN COMPLETE] ──▶ 退出规划模式
    2. [PLAN ASK] / [PLAN CHOOSE] ──▶ ../ui.js 弹窗收集，答案注入下一轮
-   3. 有 Tasks ──▶ parse/ 解析 ──▶ 若 activeRunId 仍有运行记录则拦住，否则 startInBackground
+   3. 有 Tasks ──▶ parse/ 解析 ──▶ 有 UI 则询问；无 UI 默认留在规划模式（设 `PI_PLAN_HEADLESS_AUTO_DISPATCH=1` 才自动分发）──▶ 若 activeRunId 仍有运行记录则拦住，否则 startInBackground
    4. 无任务且上一条是 workflow-result ──▶ 注入 refine 提示（级联下一轮）
    会话保持存活，直到 [PLAN COMPLETE] 或 /plan off
         │
@@ -28,15 +28,15 @@ agent_end ──▶ turn.ts runPlanTurn 判定顺序：
 
 ## register.ts 的事件面
 
-- `registerCommand("plan")`：`/plan <任务>` 进入、`/plan off` 退出、`/plan permission [on|off]` 放开 shell 与写入限制。
-- `tool_call`：非 `allowPermission` 时按 `policy/bash` / `policy/write` 阻断，block reason 里提示「输出 Tasks/Agents/Script 分发，或 `[PLAN COMPLETE]` 收尾」。
+- `registerCommand("plan")`：`/plan <任务>` 进入、`/plan off` 退出、`/plan permission [on|off]` 放开**当前会话**的 shell 与写入限制（resume/reload 后不会保持放开态）。
+- `tool_call`：非 `allowPermission` 时按 `policy/bash` / `policy/write` 阻断。钩子**只约束规划主会话**；分发出去的子代理不在此策略下。
 - `agent_end`：薄接线，只把注册器状态与宿主回调接给 `turn.ts` 的 `runPlanTurn`。判定顺序：`[PLAN COMPLETE]` → `[PLAN ASK]`/`[PLAN CHOOSE]` → 有任务则解析；选择框取消留在规划模式；`activeRunId` 的运行记录还在则不再次分发；否则后台分发。无任务且上一条是 `workflow-result` 则清掉 `activeRunId` 并注入 refine 提示。会话保持存活，直到 `[PLAN COMPLETE]` 或 `/plan off`。
   - 依赖以**显式取值器**（`get session()` 等）传入，而非转发 options 对象：新增依赖时编译器在此报错，而 `options.getX?.()` 少一处 `?.` 仍能编译通过。
 - `context`：`session` 为空时拿掉已落盘的规划卡（含旧的 `plan-mode-confirm`，不再注入）；还在规划时只留最近一条 `plan-mode-start`，并在列表末尾附上当次的 `plan-mode-state`。退出不写 `plan-mode-end`。
 
 ## persist.ts
 
-`custom` entry（`PLAN_SESSION_ENTRY = "plan-session"`）存 `{ active, task, cascade, round, allowPermission, activeRunId? }`；`restorePlanSessionFromBranch` 从当前分支倒序取最新快照，`active:false` 或空 `task` 视为无会话。`session_start` 重建内存态：`getBranch()` 失败会通知而不是静默留空；`activeRunId` 若仍是 `paused` 则 `resume()`，若结果已在会话里且还没人接上则补一次 refine。已存在于 transcript 的状态不再 append。
+`custom` entry（`PLAN_SESSION_ENTRY = "plan-session"`）存 `{ active, task, cascade, round, allowPermission, activeRunId? }`；`restorePlanSessionFromBranch` 从当前分支倒序取最新快照，`active:false` 或空 `task` 视为无会话。`session_start` 重建内存态时会经 `clearPermissionOnResume` **清掉** `allowPermission`（放开态不跨会话静默保持），并通知用户。`getBranch()` 失败会通知而不是静默留空；`activeRunId` 若仍是 `paused` 则 `resume()`，若结果已在会话里且还没人接上则补一次 refine。
 
 ## 对外接口与依赖
 

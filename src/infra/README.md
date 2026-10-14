@@ -10,6 +10,7 @@ journal / 已保存工作流 / 设置）、模型解析与路由。不 import �
 | [`runtime/`](./runtime/README.md) | 配置常量、错误类型、快照/用量/历史/检查点形状、共享存储、日志、文本净化 | 无（直达文件） |
 | [`persistence/`](./persistence/README.md) | 路径布局、原子写原语、运行记录 + journal 侧文件 + 租约、已保存工作流、三档设置 | 无（直达文件） |
 | [`models/`](./models/README.md) | pi `ModelRegistry` 适配、模型规格解析、档位、阶段路由、preSpawn 策略 | 无（直达文件） |
+| [`net/`](./net/) | 公网 URL / 私网地址判定（`public-url.ts`）；供研究 web 工具与规划 bash 共用 | 无（直达文件） |
 
 ## 内部方向
 

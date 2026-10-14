@@ -2,7 +2,12 @@
  * 规划模式汇总入口。
  */
 
-export { isSafeCommand, isBashLikeTool } from "./policy/bash.js";
+export {
+  isSafeCommand,
+  isBashLikeTool,
+  planNetworkFetchAllowed,
+  extractCurlWgetUrls,
+} from "./policy/bash.js";
 export { isPlanningArtefactPath, isWriteTool } from "./policy/write.js";
 export {
   extractDispatchPlan,

@@ -38,3 +38,11 @@ index.ts                对外汇总导出（有跨模块消费者）
 - 两道权限闸门各自独立：`policy/bash.ts`（只读 shell 白名单）与 `policy/write.ts`（只允许写规划产物），都由 `session/register.ts` 的工具钩子执行；`/plan permission` 放开的是这两处，别在钩子里再加判断。
 - `parse` → `ui` 只是**类型**依赖（`PlanInteraction`），所以解析层不会把 UI 拖进来。
 - 进入规划只走 `/plan <任务>`，挂在 `session/register.ts`。正文里出现 plan 不会进入，也没有意图确认轮。不要再注册第二套入口。
+
+## 信任边界（务必读）
+
+- **两道闸门只罩规划主会话**：`tool_call` 钩子里的 bash 白名单与写入路径限制，不会下发到分发出去的子代理。子代理按工作流自己的工具集跑——这是设计如此（源码改动本就该在分发阶段发生），不是疏漏。
+- **`/plan permission`**：只放开**当前**规划会话的闸门；`session_start` / resume / reload 后会清回限制，需再执行一次 `/plan permission on`。
+- **无 UI**：默认**不**自动分发。只有设置环境变量 `PI_PLAN_HEADLESS_AUTO_DISPATCH=1`（或 `true`/`yes`/`on`）时，无头环境才会按「立即分发」处理。
+- **curl/wget**：仍在只读白名单内，但目标必须是公网 `http`/`https` 字面量；`file://`、localhost、私网字面 IP 会被拒。不做 DNS——主机名解析到私网拦不住；要带 DNS 校验请用研究工作流的 web 工具。
+
