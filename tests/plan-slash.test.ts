@@ -7,6 +7,7 @@ import {
   PLAN_SUBCOMMANDS,
   formatPlanHelp,
   formatPlanUsageLine,
+  getPlanArgumentCompletions,
   isPlanSubcommandToken,
   parsePlanSlashArgs,
 } from "../src/plan/session/slash.js";
@@ -68,3 +69,76 @@ test("reserved token helper matches aliases", () => {
   assert.equal(isPlanSubcommandToken("OFF"), true);
   assert.equal(isPlanSubcommandToken("审计"), false);
 });
+
+test("argument completions: empty prefix lists all canonical subcommands", () => {
+  const items = getPlanArgumentCompletions("");
+  assert.ok(items);
+  assert.deepEqual(
+    items.map((i) => i.value),
+    PLAN_SUBCOMMANDS.map((s) => s.name),
+  );
+  for (const spec of PLAN_SUBCOMMANDS) {
+    const row = items.find((i) => i.value === spec.name);
+    assert.ok(row, spec.name);
+    assert.equal(row.label, spec.name);
+    assert.equal(row.description, spec.summary);
+  }
+});
+
+test("argument completions: first-token prefix filters canonical names", () => {
+  const items = getPlanArgumentCompletions("un");
+  assert.ok(items);
+  assert.deepEqual(
+    items.map((i) => i.value),
+    ["unlock"],
+  );
+});
+
+test("argument completions: exact unlock without space stays level 1", () => {
+  const items = getPlanArgumentCompletions("unlock");
+  assert.ok(items);
+  assert.deepEqual(
+    items.map((i) => i.value),
+    ["unlock"],
+  );
+});
+
+test("argument completions: unlock + space or second-token prefix → on/off", () => {
+  const spaced = getPlanArgumentCompletions("unlock ");
+  assert.ok(spaced);
+  assert.deepEqual(
+    spaced.map((i) => i.value),
+    ["unlock on", "unlock off"],
+  );
+  assert.equal(spaced[0]?.description, "放开限制");
+  assert.equal(spaced[1]?.description, "恢复限制");
+
+  const partial = getPlanArgumentCompletions("unlock o");
+  assert.ok(partial);
+  assert.deepEqual(
+    partial.map((i) => i.value),
+    ["unlock on", "unlock off"],
+  );
+
+  const onOnly = getPlanArgumentCompletions("unlock on");
+  assert.ok(onOnly);
+  assert.deepEqual(
+    onOnly.map((i) => i.value),
+    ["unlock on"],
+  );
+});
+
+test("argument completions: permission alias preserves head token in values", () => {
+  const items = getPlanArgumentCompletions("permission ");
+  assert.ok(items);
+  assert.deepEqual(
+    items.map((i) => i.value),
+    ["permission on", "permission off"],
+  );
+});
+
+test("argument completions: free-form task prefix yields no suggestions", () => {
+  assert.equal(getPlanArgumentCompletions("审计"), null);
+  assert.equal(getPlanArgumentCompletions("show-all"), null);
+});
+
