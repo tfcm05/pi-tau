@@ -11,8 +11,8 @@
  * 提交协议：截断已提交边界之外的字节 → 追加下一条链式条目并 flush →
  * 原子 rename 新头（rename 是提交点）。崩溃在 rename 之前时，读者忽略
  * 未提交的尾巴，下一个写者先截断再追加。头缺失/不可解析时回退 .bak；
- * 已提交日志被截断或哈希校验失败则**失败关闭**，绝不静默回放更旧的
- * 已付费前缀。未知格式版本同样失败关闭。
+ * 已提交日志被截断或哈希校验失败则**直接报错退出**，绝不静默回放更旧的
+ * 已付费前缀。未知格式版本同样直接报错退出。
  *
  * 读取旧格式（侧文件格式之前的全量 JSON 记录）：原样读出不迁移；
  * 下一次 save 把它改写为头+日志。列表时旧记录需完整解析一次以得出
@@ -343,7 +343,7 @@ export function createRunRecordStore(fs: PersistenceFsLayer) {
     return result;
   }
 
-  /** 读出完整记录；已提交日志损坏时失败关闭（抛错），绝不回放更旧前缀。 */
+  /** 读出完整记录；已提交日志损坏时直接报错退出（抛错），绝不回放更旧前缀。 */
   function read(path: string): PersistedRunState | null {
     const record = readRecord(fs, path);
     if (!record) return null;
@@ -363,7 +363,7 @@ export function createRunRecordStore(fs: PersistenceFsLayer) {
     const index = head?.index ?? Object.fromEntries(Object.entries(record).filter(([key]) => INDEX_KEYS.has(key)));
     const keys = head?.keys ?? Object.keys(record);
     const view = { ...index } as unknown as PersistedRunState;
-    // getter 只闭包小头与路径，绝不闭包水合后的状态。
+    // getter 只闭包小头与路径，绝不闭包还原后的完整状态。
     // 枚举/展开保留完整记录 API，既有消费方无感。
     for (const key of keys)
       if (!Object.hasOwn(index, key))
