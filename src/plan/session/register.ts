@@ -27,7 +27,8 @@ import { shapePlanContext } from "./context.js";
 import { startPlanDispatch } from "./dispatch.js";
 import { runPlanTurn } from "./turn.js";
 import {
-  PLAN_COMMAND_DESCRIPTION,
+  PLAN_COMMAND_ARGUMENT_HINT,
+  planSlashListDescription,
   formatPlanHelp,
   formatPlanUsageLine,
   getPlanArgumentCompletions,
@@ -298,66 +299,74 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
     );
   }
 
-  pi.registerCommand("plan", {
-    description: PLAN_COMMAND_DESCRIPTION,
-    getArgumentCompletions: getPlanArgumentCompletions,
-    async handler(args: string, ctx: ExtensionCommandContext) {
-      const intent = parsePlanSlashArgs(args);
+  // argumentHint：pi-tui SlashCommand / 内置命令官方字段；扩展 RegisteredCommand 类型未声明，
+  // loader 仍会 ...options 存下。interactive-mode 转补全时暂不拷贝，故 description 已含提示。
+  // argumentHint：pi-tui SlashCommand / 内置命令官方字段；扩展 RegisteredCommand 类型未声明，
+  // loader 仍会 ...options 存下。interactive-mode 转补全时暂不拷贝，故 description 已含提示。
+  pi.registerCommand(
+    "plan",
+    {
+      description: planSlashListDescription(),
+      argumentHint: PLAN_COMMAND_ARGUMENT_HINT,
+      getArgumentCompletions: getPlanArgumentCompletions,
+      async handler(args: string, ctx: ExtensionCommandContext) {
+        const intent = parsePlanSlashArgs(args);
 
-      switch (intent.kind) {
-        case "help":
-          await printPlan(formatPlanHelp());
-          return;
-        case "exit":
-          if (!session) return ctx.ui.notify("当前不在规划模式。", "info");
-          exitPlan(ctx, "已退出规划模式。");
-          return;
-        case "unlock": {
-          if (!session) return ctx.ui.notify("当前不在规划模式。", "warning");
-          const next =
-            intent.mode === "on" ? true : intent.mode === "off" ? false : !session.allowPermission;
-          setPermission(ctx, next);
-          return;
-        }
-        case "status":
-          if (!session) {
-            await printPlan("当前不在规划模式。\n\n" + formatPlanHelp());
+        switch (intent.kind) {
+          case "help":
+            await printPlan(formatPlanHelp());
+            return;
+          case "exit":
+            if (!session) return ctx.ui.notify("当前不在规划模式。", "info");
+            exitPlan(ctx, "已退出规划模式。");
+            return;
+          case "unlock": {
+            if (!session) return ctx.ui.notify("当前不在规划模式。", "warning");
+            const next =
+              intent.mode === "on" ? true : intent.mode === "off" ? false : !session.allowPermission;
+            setPermission(ctx, next);
             return;
           }
-          await printPlan(formatSessionStatus(session));
-          return;
-        case "list":
-          await printPlan(formatPlanList(getCwd()));
-          return;
-        case "show": {
-          const id = intent.id || session?.planId;
-          if (!id) {
+          case "status":
+            if (!session) {
+              await printPlan("当前不在规划模式。\n\n" + formatPlanUsageLine());
+              return;
+            }
+            await printPlan(formatSessionStatus(session));
+            return;
+          case "list":
             await printPlan(formatPlanList(getCwd()));
             return;
+          case "show": {
+            const id = intent.id || session?.planId;
+            if (!id) {
+              await printPlan(formatPlanList(getCwd()));
+              return;
+            }
+            const doc = loadPlanArtefact(getCwd(), id);
+            if (!doc) return ctx.ui.notify(`找不到计划 ${id}`, "warning");
+            await printPlan(formatApproveSummary(doc) + "\n\n" + formatPlanUsageLine());
+            return;
           }
-          const doc = loadPlanArtefact(getCwd(), id);
-          if (!doc) return ctx.ui.notify(`找不到计划 ${id}`, "warning");
-          await printPlan(formatApproveSummary(doc) + "\n\n" + formatPlanUsageLine());
-          return;
+          case "approve":
+            await approveFromSlash(ctx, intent.ref);
+            return;
+          case "start":
+            enterPlan(intent.task);
+            applyPlanUi(ctx);
+            pi.sendMessage(
+              {
+                customType: "plan-mode-start",
+                content: planningPrompt(intent.task, { clarifyFirst: needsClarification(intent.task) }),
+                display: false,
+              },
+              { triggerTurn: true },
+            );
+            return;
         }
-        case "approve":
-          await approveFromSlash(ctx, intent.ref);
-          return;
-        case "start":
-          enterPlan(intent.task);
-          applyPlanUi(ctx);
-          pi.sendMessage(
-            {
-              customType: "plan-mode-start",
-              content: planningPrompt(intent.task, { clarifyFirst: needsClarification(intent.task) }),
-              display: false,
-            },
-            { triggerTurn: true },
-          );
-          return;
-      }
-    },
-  });
+      },
+    } as Parameters<ExtensionAPI["registerCommand"]>[1] & { argumentHint?: string },
+  );
 
   // 会话切换/恢复时从 custom entry（或旧 transcript）重建规划模式，避免内存态丢失。
   pi.on("session_start", (_event, ctx: ExtensionContext) => {

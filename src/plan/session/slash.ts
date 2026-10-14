@@ -44,9 +44,27 @@ export const PLAN_SUBCOMMANDS: readonly PlanSubcommandSpec[] = [
   { name: "exit", aliases: ["off", "quit"], summary: "退出规划模式", usage: "" },
 ] as const;
 
-/** 斜杠命令 description（注册给宿主的短文案）。 */
-export const PLAN_COMMAND_DESCRIPTION =
-  "规划分发：/plan <任务> 进入；无参数看子命令；status / list / show / approve / unlock / exit";
+/**
+ * 输入时斜杠列表旁的参数提示（pi-tui SlashCommand.argumentHint）。
+ * 约定与官方 prompt-template 一致：`<>` 必填、`[]` 可选。
+ */
+export const PLAN_COMMAND_ARGUMENT_HINT =
+  "[<任务>|status|list|show|approve|unlock [on|off]|exit]";
+
+/**
+ * 斜杠列表短说明（不含参数；参数走 argumentHint）。
+ *
+ * 官方扩展路径里 `registerCommand` 会把多余字段存进命令对象，但 interactive-mode
+ * 转成 SlashCommand 时**不拷贝** argumentHint（只拷 description + getArgumentCompletions）。
+ * 注册时用 `planSlashListDescription()` 把 hint 拼进 description，输入 `/` 时才能看见；
+ * 宿主以后透传 argumentHint 时改回只传短 description 即可。
+ */
+export const PLAN_COMMAND_DESCRIPTION = "规划分发";
+
+/** 当前宿主下斜杠列表实际展示的 description（短说明 + 参数提示）。 */
+export function planSlashListDescription(): string {
+  return `${PLAN_COMMAND_DESCRIPTION} ${PLAN_COMMAND_ARGUMENT_HINT}`;
+}
 
 export type PlanSlashIntent =
   | { kind: "help" }
@@ -145,9 +163,9 @@ function formatSubUsage(spec: PlanSubcommandSpec): string {
   return spec.usage ? `/plan ${spec.name} ${spec.usage}` : `/plan ${spec.name}`;
 }
 
-/** 一行速查（notify 用，或嵌在错误提示里）。 */
+/** 一行速查（notify 用，或嵌在错误提示里）；比帮助卡短，避免与输入时 description 重复。 */
 export function formatPlanUsageLine(): string {
-  return "用法：/plan <任务> | status | list | show [id] | approve [id@rev] | unlock [on|off] | exit · 无参数看帮助";
+  return `用法：/plan ${PLAN_COMMAND_ARGUMENT_HINT} · 无参数看帮助`;
 }
 
 /** 与宿主 AutocompleteItem 对齐；本文件不依赖 pi-tui。 */
