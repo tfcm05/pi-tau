@@ -1,5 +1,6 @@
 /**
  * 规划模式汇总入口。
+ * plan = 编写/批准前端；真正执行走 WorkflowManager（经 materialize → saved）。
  */
 
 export {
@@ -22,3 +23,16 @@ export { buildDispatchArgs, parseScriptLine } from "./parse/dispatch.js";
 export { registerPlanMode, type PlanModeOptions } from "./session/register.js";
 export type { PlanInteraction } from "./ui.js";
 export { PLAN_REJECT_OPTION, showPlanInteraction } from "./ui.js";
+export type {
+  PlanArtefact,
+  PlanDispatchPackage,
+  PlanRef,
+  PlanTodo,
+} from "./artefact/index.js";
+export {
+  materializePlan,
+  syncArtefactFromDispatchPlan,
+  loadPlanArtefact,
+  formatPlanRefId,
+  needsClarification,
+} from "./artefact/index.js";

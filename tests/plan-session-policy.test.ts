@@ -23,6 +23,7 @@ test("clearPermissionOnResume clears allowPermission and reports it", () => {
     cascade: false,
     round: 1,
     allowPermission: true,
+    clarified: true,
   };
   const cleared = clearPermissionOnResume(open);
   assert.equal(cleared.clearedPermission, true);
@@ -36,6 +37,7 @@ test("restored snapshot with allowPermission true is cleared by helper", () => {
     cascade: true,
     round: 2,
     allowPermission: true,
+    clarified: true,
     activeRunId: "run-9",
   });
   const restored = restorePlanSessionFromBranch([
@@ -66,13 +68,19 @@ test("classifyDispatchChoice still maps labels", () => {
   assert.equal(classifyDispatchChoice(undefined), "stay");
 });
 
-test("planStateText mentions sub-agent trust gap and session-only permission", () => {
+test("planStateText mentions handoff and session-only permission", () => {
   const text = planStateText({
     task: "t",
     cascade: false,
     round: 0,
     allowPermission: false,
+    clarified: true,
   });
-  assert.match(text, /sub-agents are not under plan/i);
+  assert.match(text, /materialize saved/i);
   assert.match(text, /this session only/i);
+  assert.match(text, /authoring \+ approve/i);
+});
+
+test("classifyDispatchChoice recognizes approve planId@rev", () => {
+  assert.equal(classifyDispatchChoice("批准分发 demo@3"), "dispatch");
 });

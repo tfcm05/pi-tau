@@ -8,6 +8,8 @@ import type { WorkflowStorage } from "../../infra/persistence/saved.js";
 import { isBashLikeTool, isSafeCommand } from "../policy/bash.js";
 import { isPlanningArtefactPath, isWriteTool } from "../policy/write.js";
 import { planningPrompt, planRefinePrompt } from "../parse/prompts.js";
+import { needsClarification } from "../artefact/complexity.js";
+import { formatApproveSummary, loadPlanArtefact, listPlanArtefacts } from "../artefact/index.js";
 import {
   PLAN_SESSION_ENTRY,
   clearPermissionOnResume,
@@ -73,11 +75,19 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
   }
 
   function enterPlan(task: string, initial?: Partial<Omit<PlanSession, "task">>): void {
+    const clarifyFirst = needsClarification(task);
     session = {
       task,
       cascade: initial?.cascade ?? false,
       round: initial?.round ?? 0,
       allowPermission: initial?.allowPermission ?? false,
+      // 简单任务视为已澄清；复杂任务等 [PLAN ASK]/CHOOSE 回答后再 true
+      clarified: initial?.clarified ?? !clarifyFirst,
+      ...(initial?.planId ? { planId: initial.planId } : {}),
+      ...(initial?.planPath ? { planPath: initial.planPath } : {}),
+      ...(initial?.planRev != null ? { planRev: initial.planRev } : {}),
+      ...(initial?.savedName ? { savedName: initial.savedName } : {}),
+      ...(initial?.lastFailedRunId ? { lastFailedRunId: initial.lastFailedRunId } : {}),
     };
     persistSession();
   }
@@ -186,7 +196,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
 
 
   pi.registerCommand("plan", {
-    description: "规划分发：/plan <任务> 进入；/plan off 退出；/plan permission [on|off] 放开当前会话的 shell/写入限制（不跨会话保持）",
+    description: "规划分发：/plan <任务> 进入；/plan show [id] 查看产物；/plan off；/plan permission [on|off]（仅当前会话）",
     async handler(args: string, ctx: ExtensionCommandContext) {
       const raw = args.trim();
       const [head, ...rest] = raw.split(/\s+/);
@@ -203,11 +213,25 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
         setPermission(ctx, next);
         return;
       }
-      if (!raw) return ctx.ui.notify("用法：/plan <任务> · /plan off · /plan permission [on|off]", "warning");
+      if (sub === "show") {
+        const id = rest[0] || session?.planId;
+        if (!id) {
+          const listed = listPlanArtefacts(getCwd());
+          if (!listed.length) return ctx.ui.notify("还没有 .pi/plans 产物。", "info");
+          return ctx.ui.notify(
+            listed.map((p) => `${p.planId}@${p.rev}  ${p.path}  ${p.task.slice(0, 40)}`).join("\n"),
+            "info",
+          );
+        }
+        const doc = loadPlanArtefact(getCwd(), id);
+        if (!doc) return ctx.ui.notify(`找不到计划 ${id}`, "warning");
+        return ctx.ui.notify(formatApproveSummary(doc), "info");
+      }
+      if (!raw) return ctx.ui.notify("用法：/plan <任务> · /plan show [id] · /plan off · /plan permission [on|off]", "warning");
       enterPlan(raw);
       ctx.ui.setStatus("plan-mode", ctx.ui.theme.fg("warning", "⏸ plan"));
       pi.sendMessage(
-        { customType: "plan-mode-start", content: planningPrompt(raw), display: false },
+        { customType: "plan-mode-start", content: planningPrompt(raw, { clarifyFirst: needsClarification(raw) }), display: false },
         { triggerTurn: true },
       );
     },

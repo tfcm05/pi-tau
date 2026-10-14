@@ -8,9 +8,11 @@
 /plan 审计 src/routes/ 下所有路由，找出缺失鉴权检查的路由
 ```
 
-规划模式把编排权集中在主会话：它只允许写入规划产物（agentType 定义、saved 工作流脚本）；探索侦察以 saved 工作流形式运行。每次分发都留在规划模式内，因此主会话能够规划多轮级联——例如 探索 → 实现 → 验证——由每轮回传的结果驱动，直到显式输出 `[PLAN COMPLETE]`。
+`/plan` 是工作流的**编写与批准前端**，不是另一套运行时。复杂任务会先澄清（`[PLAN ASK]` / `[PLAN CHOOSE]`）；随后把设计、待办、文件引用和分发草稿落到 `.pi/plans/<planId>.md`。你按 **planId@rev** 批准后，扩展把该产物 **materialize** 成 saved 工作流 `plan--<planId>`（可带 tokenBudget / maxAgents / phases），再交给同一个 `WorkflowManager` 启动——和 `/workflows`、后台 `workflow` 工具走同一条链。运行记录里能看到 `plan id@rev`；失败可用「重跑上一轮」或 `/workflows resume`（journal 重放）。
 
-进入规划模式只走 `/plan <任务>`。正文里出现 plan / plans 不会进入，也没有意图确认轮。`/deep-research` 和 `workflow` 工具是另外的入口；工具描述里的「优先在规划模式里调用」只是给模型的提示，执行路径不会因此拒绝。`/plan off` 退出规划模式且不分发；`/plan permission` 放开 bash 白名单与 write/edit 路径限制。
+主会话只允许写规划产物（agentType、saved 脚本、`.pi/plans`）；源码改动由分发后的子代理完成。多轮级联仍留在规划模式内，直到 `[PLAN COMPLETE]`。
+
+进入只走 `/plan <任务>`；`/plan show [id]` 查看产物；`/plan off` 退出；`/plan permission` 仅放开**当前会话**的 bash/写入限制。正文里出现 plan 不会进入。`/deep-research` 与 `workflow` 工具是另外的入口。
 
 ## 工作原理
 
@@ -60,7 +62,7 @@ return await agent(
 
 ## 架构分层
 
-主干依赖单向无环：`commands → manager → workflow → agents → infra`。`ui` 与 `plan` 是旁路：`ui` 只被入口层引用，`plan` 依赖 `manager` 与 `workflow/patterns`，底层模块不依赖 `plan`。`manager` 不 import `agents`；`new WorkflowAgent` 只在 `workflow/run.ts`。
+主干依赖单向无环：`commands → manager → workflow → agents → infra`。`ui` 与 `plan` 是旁路：`ui` 只被入口层引用，`plan` 依赖 `manager` 与 `workflow/patterns`（经 artefact materialize 写出 saved 再启动），底层模块不依赖 `plan`；计划与运行用 `args.planRef` 反链。`manager` 不 import `agents`；`new WorkflowAgent` 只在 `workflow/run.ts`。
 
 ```mermaid
 flowchart TD

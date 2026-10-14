@@ -18,12 +18,12 @@
 agent_end ──▶ turn.ts runPlanTurn 判定顺序：
    1. [PLAN COMPLETE] ──▶ 退出规划模式
    2. [PLAN ASK] / [PLAN CHOOSE] ──▶ ../ui.js 弹窗收集，答案注入下一轮
-   3. 有 Tasks ──▶ parse/ 解析 ──▶ 有 UI 则询问；无 UI 默认留在规划模式（设 `PI_PLAN_HEADLESS_AUTO_DISPATCH=1` 才自动分发）──▶ 若 activeRunId 仍有运行记录则拦住，否则 startInBackground
+   3. 有 Tasks ──▶ 澄清闸门 ──▶ sync 到 `.pi/plans` ──▶ 有 UI 则按 planId@rev 批准（无 UI 默认 stay）──▶ materialize → saved → startInBackground
    4. 无任务且上一条是 workflow-result ──▶ 注入 refine 提示（级联下一轮）
    会话保持存活，直到 [PLAN COMPLETE] 或 /plan off
         │
         ▼ 每轮
-   persist.ts 快照 { active, task, cascade, round, allowPermission, activeRunId? }
+   persist.ts 快照 { active, task, cascade, round, allowPermission, clarified, planId/rev/path?, savedName?, activeRunId?, lastFailedRunId? }
 ```
 
 ## register.ts 的事件面

@@ -12,6 +12,16 @@ export interface PlanSessionState {
   allowPermission: boolean;
   /** 已分发、尚未收到 workflow-result 的 run。缺省表示没有在途分发。 */
   activeRunId?: string;
+  /** 当前产物身份；与磁盘 `.pi/plans` 对齐。 */
+  planId?: string;
+  planPath?: string;
+  planRev?: number;
+  /** 最近一次 materialize 写入的 saved 名（plan--<id>）。 */
+  savedName?: string;
+  /** 复杂任务是否已过澄清闸门（或任务本身不需要澄清）。 */
+  clarified: boolean;
+  /** 上一轮失败/中止的 run，供「重跑上一轮」走 resume/journal。 */
+  lastFailedRunId?: string;
 }
 
 /** 写入 session 文件的快照。active:false 表示已退出。 */
@@ -22,20 +32,46 @@ export interface PlanSessionSnapshot {
   round?: number;
   allowPermission?: boolean;
   activeRunId?: string;
+  planId?: string;
+  planPath?: string;
+  planRev?: number;
+  savedName?: string;
+  clarified?: boolean;
+  lastFailedRunId?: string;
+}
+
+function optString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function optRev(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(1, Math.floor(value))
+    : undefined;
 }
 
 function snapshotToState(data: PlanSessionSnapshot): PlanSessionState | null {
   if (!data.active) return null;
   const task = typeof data.task === "string" ? data.task.trim() : "";
   if (!task) return null;
-  const activeRunId =
-    typeof data.activeRunId === "string" && data.activeRunId.trim() ? data.activeRunId.trim() : undefined;
+  const activeRunId = optString(data.activeRunId);
+  const planId = optString(data.planId);
+  const planPath = optString(data.planPath);
+  const planRev = optRev(data.planRev);
+  const savedName = optString(data.savedName);
+  const lastFailedRunId = optString(data.lastFailedRunId);
   return {
     task,
     cascade: Boolean(data.cascade),
     round: typeof data.round === "number" && Number.isFinite(data.round) ? Math.max(0, Math.floor(data.round)) : 0,
     allowPermission: Boolean(data.allowPermission),
+    clarified: Boolean(data.clarified),
     ...(activeRunId ? { activeRunId } : {}),
+    ...(planId ? { planId } : {}),
+    ...(planPath ? { planPath } : {}),
+    ...(planRev != null ? { planRev } : {}),
+    ...(savedName ? { savedName } : {}),
+    ...(lastFailedRunId ? { lastFailedRunId } : {}),
   };
 }
 
@@ -59,7 +95,13 @@ export function toPlanSessionSnapshot(session: PlanSessionState | null): PlanSes
     cascade: session.cascade,
     round: session.round,
     allowPermission: session.allowPermission,
+    clarified: session.clarified,
     ...(session.activeRunId ? { activeRunId: session.activeRunId } : {}),
+    ...(session.planId ? { planId: session.planId } : {}),
+    ...(session.planPath ? { planPath: session.planPath } : {}),
+    ...(session.planRev != null ? { planRev: session.planRev } : {}),
+    ...(session.savedName ? { savedName: session.savedName } : {}),
+    ...(session.lastFailedRunId ? { lastFailedRunId: session.lastFailedRunId } : {}),
   };
 }
 
@@ -96,4 +138,3 @@ export function clearPermissionOnResume(state: PlanSessionState): {
     clearedPermission: true,
   };
 }
-
