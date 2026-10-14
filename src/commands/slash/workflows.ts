@@ -54,9 +54,9 @@ function oneLineProgress(snapshot: WorkflowSnapshot): string {
 }
 
 /**
- * 订阅运行中运行的事件，把实时进度流式显示到状态栏，完成时打印最终快照。
- * 非阻塞：运行处于活动状态且被关注时返回 true，否则返回 false。
- * 监听器在完成时清理，不会泄漏。
+ * 订阅该次运行的事件，把实时进度打到状态栏，结束时打印最终快照。
+ * 非阻塞：仍在跑且已开始观察时返回 true，否则 false。
+ * 结束后摘掉监听器，避免泄漏。
  */
 function watchRun(manager: WorkflowManager, pi: ExtensionAPI, ctx: ExtensionCommandContext, id: string): boolean {
   const active = manager.getRun(id);

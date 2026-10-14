@@ -243,7 +243,7 @@ function allowedActions(status: RunStatus): string[] {
 }
 
 function summarizeRun(run: PersistedRunState, live?: WorkflowSnapshot | null): WorkflowControlRunDetails {
-  // 非 live 分支用头部摘要：status/list 不为计数水合历史。
+  // 非 live：用头部摘要；status/list 不为了计数去加载完整历史。
   const summary = runSummary(run);
   const agents = live?.agents ?? [];
   const counts = live

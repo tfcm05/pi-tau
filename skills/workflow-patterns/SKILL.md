@@ -25,7 +25,7 @@ In-script `await workflow(savedNameOrScript, childArgs)` does not use this table
 | `deep-research` | Research a question by cross-validating web sources | `{ question: string, angles?: number, minSupport?: number }` — `angles` default 4, `minSupport` default 2 |
 | `plan` | Dispatch tasks the main session already planned | `{ tasks: [{ description, label?, constraints?, agentType? }], context?: string }` |
 
-`/plan <task>` is the interactive planner for that dispatch (restricted writes, `Design:` / `Tasks:` / `Agents:` / `Script:` rounds, cascade until `[PLAN COMPLETE]` or `/plan exit`). Bare `/plan` prints the subcommand card (`status` / `list` / `show` / `approve` / `unlock` / `exit`). The `Script:` line is dispatched as written. Cascade rules, `plan-session` snapshots, and web-tool bounds live in the repository README.
+`/plan <task>`: interactive planner (restricted writes; `Design:` / `Tasks:` / `Agents:` / `Script:`; cascade until `[PLAN COMPLETE]` or `/plan exit`). Bare `/plan` prints the subcommand card. `Script:` runs as written. Cascade, `plan-session`, and web-tool bounds: repository README.
 
 `name: "plan"` is the same dispatch layer without the interactive loop.
 

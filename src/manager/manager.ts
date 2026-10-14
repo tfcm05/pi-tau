@@ -209,7 +209,7 @@ export class WorkflowManager extends EventEmitter {
         if (this.registry.has(state.runId)) continue;
         if (state.sessionId === sessionId) continue;
         if (prev == null || state.sessionId !== prev) continue;
-        // 元数据增量：归属改写不需要水合整条运行历史。
+        // 元数据增量：归属改写不需要加载整条运行历史。
         if (this.persistence.updateMetadata) {
           if (this.persistence.updateMetadata(state.runId, { sessionId })) adopted++;
         } else {
@@ -232,7 +232,7 @@ export class WorkflowManager extends EventEmitter {
     try {
       for (const p of this.listAllRuns()) {
         if (this.registry.has(p.runId)) continue;
-        // 幽灵判定只看摘要里的活跃计数，不为启动校正水合整条历史。
+        // 幽灵判定只看摘要里的活跃计数，不为启动校正去加载整条历史。
         const staleRunning = p.status === "running";
         const pausedWithGhostAgents = p.status === "paused" && runSummary(p).active > 0;
         if (!staleRunning && !pausedWithGhostAgents) continue;
@@ -951,7 +951,7 @@ export class WorkflowManager extends EventEmitter {
     const lease = this.persistence.acquireRunLease(runId);
     if (!lease) return;
     try {
-      // 预览视图足够读到当前计数：计数合并不需要水合历史。
+      // 预览视图足够读到当前计数：计数合并不需要加载完整历史。
       const current = this.persistence.loadPreview ? this.persistence.loadPreview(runId) : this.persistence.load(runId);
       if (!current) return;
       if ((current.autoResumeAttempts ?? 0) !== attempts) {

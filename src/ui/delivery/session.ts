@@ -229,7 +229,7 @@ export function installResultDelivery(
       (status: WorkflowLifecycleEvent["status"]) =>
       ({ runId }: { runId: string }) => {
         const run = manager.getRun(runId);
-        // 生命周期事件只需要名字与归属会话：预览视图不水合历史。
+        // 生命周期事件只需要名字与归属会话：预览视图不加载完整历史。
         const persistence = manager.getPersistence();
         const persisted = run
           ? undefined
