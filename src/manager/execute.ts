@@ -21,7 +21,7 @@ import {
 } from "../infra/runtime/errors.js";
 import { type PersistedJournalEntry, INTERRUPTED_AGENT_CAUSE } from "../infra/persistence/run.js";
 import type { WorkflowEvent, WorkflowEventName } from "../workflow/events.js";
-import { JOURNAL_RECORD_VERSION } from "../infra/persistence/journal.js";
+import { JOURNAL_RECORD_VERSION, journalAppendFailureMessage } from "../infra/persistence/journal.js";
 import { runWorkflow, type WorkflowRunResult } from "../workflow/index.js";
 import { clampSnapshotText, IN_MEMORY_TERMINAL_STATUSES } from "./persist.js";
 
@@ -56,9 +56,9 @@ export interface RunExecutionHost {
   schedulePersist(managed: ManagedRun): void;
   /**
    * 尽力把一条 journal 记录追加到运行的侧文件（见 infra/persistence/journal.ts）。
-   * 绝不抛错：侧文件只是崩溃恢复的副本，写不上仅影响下次恢复能重放多少。
+   * 返回是否写入成功；失败不抛错。execute 在失败时记日志并标记 journalFragile。
    */
-  appendJournalEntry(runId: string, entry: PersistedJournalEntry): void;
+  appendJournalEntry(runId: string, entry: PersistedJournalEntry): boolean;
   releaseRunLease(managed: ManagedRun): void;
   /** 标记为可驱逐；必须在 persistRun()/releaseRunLease() 之后。 */
   recordTerminalRun(runId: string): void;
@@ -201,7 +201,12 @@ export async function executeManagedRun(
           managed.journal.push(recorded);
           // 顺序要紧：侧文件先把这一行落地，主文件的下一次 save 才带上同一条目。
           // 崩溃于两者之间时新条目至少存于侧文件（旧行为是最多丢一整段进度）。
-          host.appendJournalEntry(managed.runId, recorded);
+          if (!host.appendJournalEntry(managed.runId, recorded) && !managed.journalFragile) {
+            managed.journalFragile = true;
+            const message = journalAppendFailureMessage(managed.runId);
+            managed.snapshot.logs.push(message);
+            host.emitLive(managed, "log", { runId: managed.runId, message });
+          }
           host.schedulePersist(managed);
         },
         onLog: (message) => {

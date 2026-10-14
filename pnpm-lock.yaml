@@ -27,10 +27,10 @@ importers:
         specifier: ^8.5.1
         version: 8.5.1(jiti@2.7.0)(typescript@7.0.2)(yaml@2.9.0)
       typebox:
-        specifier: latest
+        specifier: 1.3.37
         version: 1.3.37
       typescript:
-        specifier: latest
+        specifier: 7.0.2
         version: 7.0.2
 
 packages:
