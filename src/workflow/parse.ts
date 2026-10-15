@@ -70,7 +70,7 @@ export const DETERMINISM_PRELUDE = [
   "    /* already sealed */",
   "  }",
   "  try {",
-  // 防御：即使拿到闭包外的 RealDate，now 也已钉死。
+  // 即使拿到闭包外的 RealDate，now 也已钉死。
   '    Object.defineProperty(RealDate, "now", { value: () => fail("Date.now()"), writable: false, configurable: false });',
   "  } catch (_)",
   "  {",
