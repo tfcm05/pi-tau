@@ -107,7 +107,7 @@ createCodingTools 的 read/bash/…、options.tools、systemTools、structured_o
 - `subprocess`：`/bin/bash -c` 起独立进程组；env 走 `buildOrchestratorChildEnv` 白名单；`HOME`/`TMPDIR` 指向一次性空目录；cwd 先 realpath，必须落在密封读写根内且不是敏感路径；执行期重新校验密封（漂移则不跑）。超时 / 中止 / 输出超 32MiB 杀整组；没给 timeout 默认 600 秒（调用方给的值不受此约束，超过 `setTimeout` 上限会被钳住）。命令 `exit` 后给 stdio 250ms 排空，再清扫**同进程组**并销毁管道。
 - `container`：`docker create --rm --name dw-tool-<uuid> --label dw-tool-sandbox=<id> --network none --pull=never --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 1g --memory-swap 1g --cpus 2 --ipc none --read-only --tmpfs /tmp --user uid:gid --entrypoint bash <image> -c <cmd>`，创建完成后 `docker start -a <name>`。`--entrypoint bash` 让带 ENTRYPOINT 的镜像也直接执行命令；启动前的 `bash -c true` 探测用同一组关键旗标。
   - 挂载：用 `--mount type=bind`（源不存在时 docker 报错，不会像 `-v` 那样由 rootful daemon 以 root 建目录；装配期先校验根存在且是目录）；写根 rw、读根 ro；写根下已存在的 `.git` / `.husky` / `.githooks`（含嵌套，深度 ≤ 6，不进 `node_modules`）叠只读。
-  - 叠加扫描：每次 exec 异步重扫（不缓存）；遇到读不了的目录、目录数 > 20000 或耗时 > 5s、嵌套 `.git` 是 symlink → 抛错（fail-closed，需收窄根）；深度 > 6 的目录不扫，只在每个根首次出现时 `console.warn`。
+  - 叠加扫描：每次 exec 异步重扫（不缓存）；遇到读不了的目录、目录数 > 20000 或耗时 > 5s、嵌套 `.git` 是 symlink → 抛错（fail-closed，需收窄根）；深度 > 6 的目录不扫，每个根只在第一次遇到时用 `console.warn` 告警。
   - 停止与清理：`docker create` 先等它结束（避免「CLI 被杀、daemon 随后才建出容器」留下 `Created` 孤儿）；超时 / 中止 / 输出超限按名 `docker kill`，exec 返回前再对该容器名做收尾（`docker container inspect` → `rm -f`，短退避重试，上限 10s，仍存在则放弃重试、不抛）。
   - env：容器 env 只有显式 `-e`；docker CLI 进程自己拿 `PATH` 加 `DOCKER_HOST` / `DOCKER_CONFIG` / `DOCKER_CONTEXT` / `DOCKER_TLS_VERIFY` / `DOCKER_CERT_PATH` / `XDG_RUNTIME_DIR` / `HOME`（`dockerClientEnv`），这些不进容器。
   - 根路径校验，以下任一即抛错：含 `:` `,` 引号 / 换行；非绝对；精确等于 `/` `/home` `/var` `/opt` `/srv` 或 tmpdir；位于 `/etc` `/usr` `/proc` `/sys` `/run` `/var/lib` 等系统目录之下；位于 `$HOME` 下 `.ssh` `.aws` `.config` `.gnupg` 等凭据/配置目录之下；会暴露 `HOME`；根本身是 symlink。
@@ -117,7 +117,7 @@ createCodingTools 的 read/bash/…、options.tools、systemTools、structured_o
 **诚实上限：**
 - `subprocess` 没有 OS 级文件系统 / 网络隔离，同 UID 命令可读 cwd 之外的路径、发起网络；它只是受限 env 的子进程，**不是**隔离边界。
 - 清扫只覆盖同进程组：`setsid` / `setsid -f` / 双 fork 脱离的后台进程会存活（有测试固定这一点）；exit 后超过 grace 才产生的后台输出会丢。
-- `container` 的写根是 rw 挂载，容器内写入**落在宿主磁盘上**；只读叠加只覆盖已存在、深度 ≤ 6 的 `.git`/`.husky`/`.githooks`（深度 > 6 只 warn 不保护），更深的嵌套、`node_modules/.husky`、容器内新建的 `.git`（如 `git init` 写出 `.git/config`）不在其内；`package.json` scripts、`Makefile`、`.vscode`、`.envrc`、CI 配置仍可写；根内 `.env` 在容器里可见。`.git` 叠只读后，容器内 `git commit` 等写操作会失败。
+- `container` 的写根是 rw 挂载，容器内写入**落在宿主磁盘上**；只读叠加只覆盖已存在、深度 ≤ 6 的 `.git`/`.husky`/`.githooks`（深度 > 6 只告警、不保护），更深的嵌套、`node_modules/.husky`、容器内新建的 `.git`（如 `git init` 写出 `.git/config`）不在其内；`package.json` scripts、`Makefile`、`.vscode`、`.envrc`、CI 配置仍可写；根内 `.env` 在容器里可见。`.git` 叠只读后，容器内 `git commit` 等写操作会失败。
 - 容器根校验是**有限名单**（精确 + 前缀 + `$HOME` 下的凭据目录），不在名单里的敏感目录（`/mnt` 下的盘、`~/Documents` 等）不会被拦；根来自已密封的 TaskPolicy，这是纵深防御，不是对敏感目录的完整拦截。写根内宿主预先建的硬链接（指向根外同盘文件）在容器里可读、可写穿。`DOCKER_HOST` 指向远端 daemon 时，挂载路径按远端主机解析。
 - 容器网络一律是 `none`；TaskPolicy 里写了 `public-http` / `allowlist` 也放不开（没有代理实现），实际比策略更严。不限磁盘写入量（`/tmp` tmpfs 256m 除外）。
 - 容器路径在 docker 26.1.5（rootful dockerd、vfs、cgroup v2、`--iptables=false`）上跑过 `tests/provable-dispatch-p3-live-docker.test.ts`；rootless docker / podman / Docker Desktop / 远端 daemon 没验证。网络只验证了「容器内没有外部网卡」，没有在有外网的宿主上做对照。

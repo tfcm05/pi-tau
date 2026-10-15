@@ -8,7 +8,7 @@
  *   镜像缺失 fail-closed）。带 `--network none --cap-drop ALL --read-only --security-opt no-new-privileges
  *   --pids-limit/--memory/--cpus --ipc none --user <host uid:gid>` 与 `--name`（按名 kill）；仓库根只读挂入。
  *   已在 docker 26.1.5（rootful、vfs）上实测（tests/provable-dispatch-p2.1-live-docker.test.ts），其它运行时未验证。
- *   create 先 await 完成；终止时按名 kill，再用 `dockerEnsureGone`（inspect → `rm -f`，短退避，上限 10s）确认容器消失。
+ *   create 先 await 完成；终止时按名 kill，再用 `dockerEnsureGone`（inspect → `rm -f`，短退避，上限 10s）尽量等到容器消失；超过上限仍在则放弃重试、不抛错，此时可能残留容器。
  *   镜像由 `DW_ORCHESTRATOR_DOCKER_IMAGE` 指定，默认 `node:20-bookworm-slim`（须本地已有）。
  *
  * SharedArrayBuffer 不能跨 `child_process` / 容器边界共享——这是架构硬上限；

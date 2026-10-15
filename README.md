@@ -304,15 +304,15 @@ function parseOrFlag(text, requiredKeys) {
 | 工具 | `subprocess` | `container` |
 | --- | --- | --- |
 | `bash` | 受限 env 的子进程。env 用白名单（不带宿主密钥），`HOME`/`TMPDIR` 指向一次性空目录，cwd 必须落在密封的读写根内。超时、中止或输出超限时杀整个进程组；没给 timeout 时默认 600 秒上限 | `docker create` + `docker start -a`：`--network none --pull=never --cap-drop ALL --read-only --entrypoint bash`，另带 pids / memory / cpus 上限；用 `--mount type=bind` 只挂密封根（写根 rw、读根 ro；根必须已存在），写根下的 `.git` / `.husky` / `.githooks`（含嵌套）叠只读 |
-| `read` / `write` / `edit` | 宿主进程内按 realpath 限根，`O_NOFOLLOW` 打开；写 / 编辑拒 `nlink>1`，且拒写入根以下任意深度的 `.git` / `.husky` / `.githooks` 路径段；非常规文件（FIFO 等）拒 | 同 `subprocess`（这三个工具不进容器） |
+| `read` / `write` / `edit` | 宿主进程内按 realpath 限根，`O_NOFOLLOW` 打开；写 / 编辑拒 `nlink>1`；写 / 编辑 / mkdir 还会拒绝路径里含 `.git` / `.husky` / `.githooks` 目录的目标（根以下任意深度）；非常规文件（FIFO 等）拒 | 同 `subprocess`（这三个工具不进容器） |
 
 **P3 诚实上限：**
 - `subprocess` **没有**操作系统级的文件系统 / 网络隔离，同 UID 的命令仍能读 cwd 之外的路径、发起网络；只靠 Path A/B 词法判定加 cwd / env / `HOME` 约束。命令退出后只会清扫**同一进程组**，`setsid` / 双 fork 脱离出去的后台进程会继续活着；退出 250ms 之后才产生的后台输出会丢。
 - `container` 的写入与只读叠加：
   - 写根以 rw 挂进去，容器内的写入**会落在宿主磁盘上**；`package.json` scripts、`Makefile`、`.envrc`、CI 配置等仍可写，根内 `.env` 在容器里也看得见；宿主预先建的、指向根外文件的硬链接在容器里可写穿。
-  - `.git` 等只读叠加只覆盖写根下**已存在**、深度不超过 6 的目录；更深的嵌套（只在每个根首次出现时 warn）、`node_modules/.husky` 或容器内新建的 `.git` 不在保护内。
+  - `.git` 等只读叠加只覆盖写根下**已存在**、深度不超过 6 的目录；更深的嵌套（每个根只在第一次遇到时告警）、`node_modules/.husky` 或容器内新建的 `.git` 不在保护内。
   - 叠加扫描每次 exec 重做、不缓存；读不了的目录、目录数超 20000 或耗时超 5 秒、嵌套 `.git` 是 symlink 都会 fail-closed 抛错（超大写根需收窄）。
-  - 容器的清理：`docker create` 先等结束，停止后按名 `docker kill`，返回前再 inspect → `rm -f` 重试至多 10 秒；超过上限仍在则放弃重试，不抛错。
+  - 容器的清理：先等 `docker create` 执行完（避免 CLI 被杀后 daemon 才建出容器，留下 `Created` 状态的孤儿）；超时、中止或输出超限时按名 `docker kill`，返回前再 inspect → `rm -f` 重试，最多 10 秒；超时仍没删掉就放弃重试、不抛错，此时可能残留容器。
 - `container` 的根路径校验是**有限名单**（精确 / 前缀 / `$HOME` 下的凭据目录 / symlink 根），名单外的敏感目录不会被拦。
 - `container` 的网络一律是 `none`；TaskPolicy 里写了 `public-http` / `allowlist` 也放不开（没有代理实现），实际比策略更严。
 - `container` 的实测范围：真实 docker 26.1.5（rootful、vfs）上实测过，其中网络只验证了容器内没有外部网卡，没有在有外网的宿主上做对照；rootless / podman / Docker Desktop / 远端 daemon 没验证。

@@ -14,12 +14,13 @@
  *   docker 报错，而不是由 rootful daemon 以 root 建出目录；装配期先校验根已存在且是目录），
  *   rw 根下（含嵌套，深度≤6）的 `.git` / `.husky` / `.githooks` 叠只读。
  *   缺 docker / 缺本地镜像 / 镜像跑不了 `bash -c true` / 根路径不合格 → fail-closed，不降级。
- *   停止与收尾：`docker create` 先 await 到结束（所以不会有「CLI 被杀、daemon 随后才建出容器」的 `Created` 孤儿），
+ *   停止与收尾：`docker create` 先 await 到结束（避免出现「CLI 被杀、daemon 随后才建出容器」的 `Created` 孤儿），
  *   再 `start -a`；超时/中止/输出超限按 `--name` `docker kill`，exec 返回前再对该名字做收尾扫荡
- *   （`docker container inspect` → `rm -f`，短退避重试，上限 10s；超过上限仍存在则放弃重试、不抛）。
+ *   （`docker container inspect` → `rm -f`，短退避重试，上限 10s；超过上限仍存在则放弃重试、不抛，此时可能残留容器）。
  * - read/write/edit：宿主进程内 realpath 根约束 + O_NOFOLLOW|O_NONBLOCK 打开 + 常规文件检查
- *   （挡 symlink 逃逸、FIFO 挂起）；写/编辑额外拒 `nlink>1`（硬链接写穿），并拒写入根以下任意深度的
- *   `.git` / `.husky` / `.githooks` 路径段（含 `.git/modules/**`；宿主之后会执行/读取这些钩子与配置）。
+ *   （挡 symlink 逃逸、FIFO 挂起）；写/编辑额外拒 `nlink>1`（硬链接写穿）；
+ *   写/编辑/mkdir 还拒绝路径里含 `.git` / `.husky` / `.githooks` 目录的目标，根以下任意深度都算
+ *   （含 `.git/modules/**`；宿主之后会执行/读取这些钩子与配置）。读不受此限。
  *   **不在子进程里执行**——这是约束，不是进程隔离。
  *
  * 已知上限（以下均未证明）：
