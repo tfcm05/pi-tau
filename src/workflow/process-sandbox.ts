@@ -5,13 +5,16 @@
  * - `subprocess`：`child_process.fork(script-subprocess)`，剥敏感环境；
  *   子进程内再开 Worker + 本地 SAB。跨进程 sync 走 IPC（非共享 SAB）。
  * - `container`：docker run + NDJSON stdio（需 docker CLI；`--pull=never`，
- *   镜像缺失 fail-closed）。镜像由 `DW_ORCHESTRATOR_DOCKER_IMAGE` 指定，默认
+ *   镜像缺失 fail-closed）。带 `--network none --cap-drop ALL --read-only --no-new-privileges
+ *   --pids-limit/--memory/--cpus --ipc none --user <host uid:gid>` 与 `--name`（按名 kill）；仓库根只读挂入。
+ *   已在 docker 26.1.5（rootful、vfs）上实测（tests/provable-dispatch-p2.1-live-docker.test.ts）；其它运行时未验证。镜像由 `DW_ORCHESTRATOR_DOCKER_IMAGE` 指定，默认
  *   `node:20-bookworm-slim`（须本地已有）。
  *
  * SharedArrayBuffer 不能跨 `child_process` / 容器边界共享——这是架构硬上限；
  * 脚本侧 `budget.spent()` 同步语义由「子进程内 SAB + 宿主 sync-result」保持。
  */
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -39,6 +42,8 @@ export type ContainerLaunchSpec = {
   args: string[];
   image: string;
   entryInContainer: string;
+  /** `--name`：宿主按名 `docker kill` / `rm -f`（杀 docker CLI 不会杀容器）。 */
+  name: string;
 };
 
 const HONEST_LIMITS = [
@@ -91,6 +96,83 @@ export function dockerClientEnv(parent: NodeJS.ProcessEnv = process.env): NodeJS
     if (parent[key] !== undefined) out[key] = parent[key];
   }
   return out;
+}
+
+/** `docker kill <name>` 然后 `docker rm -f <name>`；各自有上限，错误吞掉（尽力而为，但不无限等）。 */
+export async function dockerKillAndRm(
+  spawnFn: (command: string, args: string[], options: Record<string, unknown>) => ChildProcess,
+  name: string,
+  perStepMs = 8000,
+): Promise<void> {
+  const run = (args: string[]) =>
+    new Promise<void>((done) => {
+      let child: ChildProcess;
+      try {
+        child = spawnFn("docker", args, { stdio: "ignore", env: dockerClientEnv() });
+      } catch {
+        done();
+        return;
+      }
+      const timer = setTimeout(done, perStepMs);
+      const end = () => {
+        clearTimeout(timer);
+        done();
+      };
+      if (typeof child?.once === "function") {
+        child.once("error", end);
+        child.once("close", end);
+      } else {
+        end();
+      }
+    });
+  await run(["kill", name]);
+  await run(["rm", "-f", name]);
+  // `--rm` 的后台删除可能仍「Removal In Progress」；轮询到容器不存在（有上限），调用方返回时才真干净。
+  const deadline = Date.now() + perStepMs;
+  while (Date.now() < deadline) {
+    const code = await new Promise<number | null>((done) => {
+      let child: ChildProcess;
+      try {
+        child = spawnFn("docker", ["container", "inspect", name], { stdio: "ignore", env: dockerClientEnv() });
+      } catch {
+        done(1);
+        return;
+      }
+      if (typeof child?.once !== "function") {
+        done(1);
+        return;
+      }
+      const timer = setTimeout(() => done(null), 3000);
+      child.once("error", () => {
+        clearTimeout(timer);
+        done(1);
+      });
+      child.once("close", (c) => {
+        clearTimeout(timer);
+        done(c);
+      });
+    });
+    if (code !== 0) return; // 1=不存在；null=探测超时，不再等
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+export async function dockerImageExistsLocally(image: string, timeoutMs = 5000): Promise<boolean> {
+  return await new Promise((resolveProbe) => {
+    const child = spawn("docker", ["image", "inspect", image], { stdio: "ignore", env: dockerClientEnv() });
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      resolveProbe(false);
+    }, timeoutMs);
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolveProbe(false);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolveProbe(code === 0);
+    });
+  });
 }
 
 export function resolveOrchestratorSandboxMode(
@@ -260,28 +342,54 @@ export function buildContainerLaunchSpec(options: {
   hostCwd: string;
   repoRoot: string;
   nodePathInContainer?: string;
+  name?: string;
 }): ContainerLaunchSpec {
   const image = options.image ?? process.env.DW_ORCHESTRATOR_DOCKER_IMAGE ?? "node:20-bookworm-slim";
   const nodeBin = options.nodePathInContainer ?? "node";
   const entryInContainer = options.hostEntry;
+  const name = options.name ?? `dw-orch-${randomUUID()}`;
+  const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
+  const gid = typeof process.getgid === "function" ? process.getgid() : undefined;
   const args = [
     "run",
     "--rm",
     "-i",
+    "--name",
+    name,
     "--network",
     "none",
     "--pull=never",
+    "--cap-drop",
+    "ALL",
+    "--security-opt",
+    "no-new-privileges",
+    "--pids-limit",
+    "512",
+    "--memory",
+    "2g",
+    "--memory-swap",
+    "2g",
+    "--cpus",
+    "2",
+    "--ipc",
+    "none",
+    "--read-only",
+    "--tmpfs",
+    "/tmp:rw,nosuid,size=256m",
+    ...(uid !== undefined && gid !== undefined ? ["--user", `${uid}:${gid}`] : []),
     "-v",
     `${options.repoRoot}:${options.repoRoot}:ro`,
     "-w",
     options.hostCwd,
+    "-e",
+    "HOME=/tmp",
     "-e",
     "DW_SANDBOX_TRANSPORT=stdio",
     image,
     nodeBin,
     entryInContainer,
   ];
-  return { command: "docker", args, image, entryInContainer };
+  return { command: "docker", args, image, entryInContainer, name };
 }
 
 export function resolveRepoRootFromModule(metaUrl: string = import.meta.url): string {
@@ -338,6 +446,16 @@ export async function assertOrchestratorSandboxMode(
   if (!existsSync(entry) && !existsSync(entryTs)) {
     throw new WorkflowError(
       `provable dispatch P2.1: container mode entry missing (${entry}). Refusing silent downgrade.`,
+      WorkflowErrorCode.SCRIPT_VALIDATION_ERROR,
+      { recoverable: false },
+    );
+  }
+
+  // 镜像必须本地已有（--pull=never）；缺了在这里给清楚的错，而不是等 docker run 失败。
+  const image = env.DW_ORCHESTRATOR_DOCKER_IMAGE ?? "node:20-bookworm-slim";
+  if (!(await dockerImageExistsLocally(image))) {
+    throw new WorkflowError(
+      `provable dispatch P2.1: container image "${image}" not present locally (docker run uses --pull=never). Refusing silent pull/downgrade.`,
       WorkflowErrorCode.SCRIPT_VALIDATION_ERROR,
       { recoverable: false },
     );

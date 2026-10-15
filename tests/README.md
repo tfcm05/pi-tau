@@ -28,3 +28,5 @@ npm run test:unit   # node --experimental-transform-types --import ./tests/harne
 | `manager-registry.test.ts` | `src/manager/registry.ts` | `isCurrent()` 只认同对象（被 `resume()` 取代的旧执行立即失效）；`markTerminal()` 按 FIFO 驱逐超限终端条目、且绝不驱逐排队后又恢复成 `running` 的条目；执行 promise 表按对象键控、条目删除后仍可取回（`pause`/`resume` 等结算依赖） |
 | `workflow-quality.test.ts` | `src/workflow/quality.ts` | 六个内置质量 helper 的语义：verify 默认 2 位评审、容量申请与实际扇出同源、无有效投票时弃权为 false；judgePanel 稀疏候选不占槽、平分按输入下标稳定打破、judges 缺省 3；loopUntilDry 跨轮去重、连续空轮停止、**预算/限额耗尽时返回部分结果而其他错误照原样上抛**；retry / gate 的早退与 attempt 计数（thunk 拿 0 基下标、事件上报 1 基）、gate 把 feedback 喂给下一次；`throwIfAborted` 在各入口生效 |
 | `infra-settings.test.ts` | `src/infra/persistence/settings.ts` | 三级合并顺序（全局 → 仓内本地 → 外部项目覆盖，后者胜出）；仓内文件缺失/损坏/形状不对均归零且不影响其余层级；未知键与越界值经 `normalizeSettings` 丢弃；高层的 `null` 能取消低层预算；**仓内文件永不成为保存目的地**（`scope=project` 与 `saveWorkflowSettingsForCwd` 都绕开它） |
+
+`*-live-docker.test.ts` 用真 docker 跑容器路径（工具沙箱 / 编排沙箱）；没有 docker 或本地镜像（`DW_LIVE_DOCKER_IMAGE`，缺省 `node:20-bookworm-slim`，不会 pull）时对应用例自动 skip。每个文件给镜像打本进程专属别名，并行跑也不会互相看到对方的容器。

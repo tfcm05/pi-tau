@@ -126,6 +126,13 @@ export function isSensitivePath(filePath: string, cwd: string): boolean {
   const lower = abs.toLowerCase();
   const base = abs.split(sep).pop()?.toLowerCase() ?? "";
   if (base === ".env" || base.startsWith(".env.")) return true;
+  // 凭据类文件名（任意目录下）：npm/netrc/git-credentials 与 ssh 私钥（id_rsa*、id_ed25519* 等）。
+  if (base === ".npmrc" || base === ".netrc" || base === ".git-credentials" || base === ".pgpass") return true;
+  if (/^id_(?:rsa|dsa|ecdsa|ed25519)(?:[._-].*)?$/.test(base)) return true;
+  if (abs.includes(`${sep}.aws${sep}credentials`)) return true;
+  // git 配置与 hooks：写入即宿主侧执行（fsmonitor/sshCommand/hook），读也不放。
+  if (/\/\.git\/config(?:\.[^/]*)?$/.test(abs.split(sep).join("/"))) return true;
+  if (abs.includes(`${sep}.git${sep}hooks${sep}`) || abs.endsWith(`${sep}.git${sep}hooks`)) return true;
   if (abs.includes(`${sep}.ssh${sep}`) || abs.endsWith(`${sep}.ssh`)) return true;
   if (lower.includes(`${sep}.gnupg${sep}`) || lower.endsWith(`${sep}.gnupg`)) return true;
   if (home && (abs === `${home}/.ssh` || abs.startsWith(`${home}/.ssh/`))) return true;

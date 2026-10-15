@@ -79,6 +79,7 @@ import {
   type LooseAgentTool,
 } from "../../policy/tool-surface.js";
 import {
+  assertNoUnconfinedHostFsTools,
   assertToolSandboxReady,
   assertBaseOverrideDoesNotShadowSandbox,
   assertToolsDoNotShadowSandbox,
@@ -359,6 +360,10 @@ export class WorkflowAgent {
       if (this.customBaseTools) assertToolsDoNotShadowSandbox(this.baseTools, "WorkflowAgent options.tools");
       assertToolsDoNotShadowSandbox(options.tools, "agent() opts.tools");
       assertToolsDoNotShadowSandbox(options.systemTools, "agent() systemTools");
+      // N-7：grep/find/ls 在宿主执行且无 realpath 约束 → 沙箱模式下拒绝（不是放行）。
+      if (this.customBaseTools) assertNoUnconfinedHostFsTools(this.baseTools, "WorkflowAgent options.tools");
+      assertNoUnconfinedHostFsTools(options.tools, "agent() opts.tools");
+      assertNoUnconfinedHostFsTools(options.systemTools, "agent() systemTools");
       assertBaseOverrideDoesNotShadowSandbox(
         (this.sessionOptions as { baseToolsOverride?: Record<string, unknown> }).baseToolsOverride,
       );
@@ -366,8 +371,8 @@ export class WorkflowAgent {
       const sandboxCtx = createToolSandboxContext({ mode: sandboxMode, binding: activeSeal });
       sandboxCodingTools = createCodingTools(runCwd, buildSandboxCodingToolOptions(sandboxCtx));
     }
-    // 沙箱模式：沙箱版 read/bash/edit/write + 宿主在构造期给的其余基础工具（同名者上面已拒）。
-    // 后者仍在宿主进程内执行（只经 Path B 包装），不被沙箱接管——不静默丢弃。
+    // 沙箱模式：沙箱版 read/bash/edit/write + 宿主在构造期给的其余基础工具（同名者与 grep/find/ls 上面已拒）。
+    // 剩下的名字仍在宿主进程内执行（只经 Path B 包装），不被沙箱接管——不静默丢弃。
     const baseTools = sandboxCodingTools
       ? [...sandboxCodingTools, ...(this.customBaseTools ? this.baseTools : [])]
       : usesBaseDirectory
