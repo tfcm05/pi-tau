@@ -39,7 +39,7 @@ runWorkflow：组装 runtimeImplementations（agent/parallel/…/checkpoint/budg
   │  WORKFLOW_CAPABILITY_CONTRACT.assembleRuntimeBindings 校验实现齐备；
   │  RPC 白名单 = 契约 rpcDispatchNames（transport 声明派生，不手抄）
   ▼
-沙箱（默认 Worker；`subprocess`/`container` 见上节）：DETERMINISM_PRELUDE + async IIFE 投入 vm context
+沙箱（默认 Worker；`subprocess`/`container` 见下节）：DETERMINISM_PRELUDE + async IIFE 投入 vm context
   │  Object.create(null) 全局 + 1000ms 同步超时；无 fs/env/require/网络
   │  Date.now / Math.random / new Date() 被 prelude 改为抛错（重放确定性）
   ▼
@@ -63,13 +63,13 @@ resume：缺省 prefix，首个未命中（firstMiss）后全部实时。replay-
 
 | 请求 | 行为 |
 | --- | --- |
-| `worker`（默认） | 宿主 Worker + 宿主 SAB；既有路径 |
+| `worker`（默认） | 宿主 Worker + 宿主 SAB；沿用原来的路径 |
 | `subprocess` | env 剥离探针通过后 `fork(script-subprocess)`；子进程内 Worker + **本地** SAB；跨进程 `sync-result`；失败不降回 worker |
-| `container` | 需 docker CLI；`docker run --network none --pull=never` + stdout NDJSON / stderr 日志；缺 docker 或入口 → fail-closed，不降回 worker |
+| `container` | 需 docker CLI；`docker run --network none --pull=never` + stdout NDJSON / stderr 日志；缺 docker / 缺镜像 / 缺入口 → fail-closed，不降回 worker |
 
 **启动顺序：** hello→ready 返回句柄 → 宿主挂业务 `onMessage` → 再发 `init`（避免早期 RPC 被 handshake 丢弃）。
 
-**诚实上限：** SharedArrayBuffer **不能**跨进程/容器；`agent()` 仍在宿主执行（不是完整工具沙箱）；subprocess 同 UID、共享宿主网络；`--pull=never` 只作用于本次 `docker run`，**不**声称任意进程隔离 / 任意工具沙箱 / 已禁一切 pull。容器把整仓只读挂进去——隔离的是 env/网络，不是「仓内无密」。
+**诚实上限：** SharedArrayBuffer **不能**跨进程/容器；`agent()` 仍在宿主执行（不是完整工具沙箱）；subprocess 同 UID，并和宿主共用网络命名空间；`--pull=never` 只作用于本次 `docker run`，**不**声称任意进程隔离 / 任意工具沙箱 / 已禁一切 pull。容器把整仓只读挂进去——隔离的是 env/网络，不是「仓内无密」。
 
 ## 对外接口与依赖
 
