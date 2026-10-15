@@ -36,15 +36,15 @@ Path B（P1.5，已落地）：ALS 密封时包装 WorkflowAgent → session 的
 - 写目标：`>` / `tee` / `cp|mv` 末参 / `dd of=`
 - 未解析间接：命令里出现 `$var` / ANSI-C `$''` / `$(…)` / 反引号 → 在 worktree-only / readonly-probe 下 **deny**
 - shell `-c` 包装（P1.1）：短名与绝对路径的 `bash|sh|zsh|dash`（含 `env`、`-lc` / `-cl`、`--noprofile` / `--norc` 等非取值 flag）→ 整段 `-c` 进不良模式；`-c` 串内含 `$` 等 → deny
-- shell `-c` 包装（P1.2）：取值 flag `-o`/`-O`/`+o`/`+O`/`--rcfile`/`--init-file`；`ash`/`ksh`/`busybox`；相对 `./bash`/`../bin/sh`；空白分隔的 `command|builtin|exec`（含 `command -p`）前缀
+- shell `-c` 包装（P1.2）：取值 flag `-o`/`-O`/`+o`/`+O`/`--rcfile`/`--init-file`；`ash`/`ksh`/`busybox`；相对 `./bash`/`../bin/sh`；空格分隔的 `command|builtin|exec`（含 `command -p`）前缀
 
 因此路径闸不能理解成「任意 bash 间接 / 任意 `-c` / 任意 argv / 任意解释器都已证明」。已知仍可能 **ALLOW** 的缝（accepted defer）：
 
 | 形态 | 说明 |
 | --- | --- |
 | shell **别名** | 例如把危险命令起别名后再 `-c`；静态闸看不到别名展开 |
-| 名表外解释器 | 如 `mksh` / `yash`（未列入 `bash|sh|zsh|dash|ash|ksh`） |
-| 无空白粘连形 | 常见空白分隔的 `command bash -c` 已命中；`commandbash` 这类粘连仍属静态闸上限 |
+| 名单外的解释器 | 如 `mksh` / `yash`（未列入 `bash|sh|zsh|dash|ash|ksh`） |
+| 无空格粘连 | 常见空格分隔的 `command bash -c` 已命中；`commandbash` 这类粘连仍属静态闸上限 |
 | 纯 glob / 编码替身未落进已抽 token | 例如复杂 printf 编码，视具体串而定 |
 
 HMAC 与 Studio 红条：**本地同权**防手滑/无钥篡改，**不是**跨信任边界证明。权威拒绝 = sidecar 且校验 `ok`；主 logs 前缀只算 `policy.denied.claim`（log-only），不点亮已校验红条。
@@ -91,8 +91,7 @@ createCodingTools 的 read/bash/…、options.tools、systemTools、structured_o
 无匹配扩展 / 无 `tool_call` → `WorkflowError` fail-closed。
 
 **已覆盖：** 受管 `agent()` 路径上「gate 文件可被宿主 loader 加载且注册 handler」。  
-**未覆盖（勿理解为已证明）：** 完整真 LLM `agent()` 回合 / 全会话 E2E；loader 探针 ≠ 磁盘
-gate 源码供应链完整性；工厂 mock 仍作快检，**不等于**「子会话已加载」。
+**未覆盖（勿理解为已证明）：** 带真 LLM 的完整 `agent()` 回合 / 全会话 E2E；loader 探针过关 ≠ 磁盘上的 gate 源码完整可信（供应链另论）；工厂 mock 仍作快检，**不等于**「子会话已加载」。
 
 ## 依赖
 
