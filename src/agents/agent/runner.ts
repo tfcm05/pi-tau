@@ -70,6 +70,7 @@ import {
   FilteredSkillsLoader,
   subagentExcludedTools,
 } from "./tools.js";
+import { maybeWrapToolsForActiveSeal } from "../../policy/path-b.js";
 
 /** 进程级子代理 id 计数器：跨并发工作流运行保持唯一。 */
 let workflowAgentSeq = 0;
@@ -323,7 +324,7 @@ export class WorkflowAgent {
     const baseTools = usesBaseDirectory ? this.baseTools : createCodingTools(runCwd);
     // 在追加 structured_output 之前应用 agentType 工具策略，
     // 这样限制性允许列表永远不会剥掉 schema 工具。
-    const customTools: ToolDefinition[] = applyToolPolicy(
+    let customTools: ToolDefinition[] = applyToolPolicy(
       [...baseTools, ...(options.tools ?? [])],
       options.toolNames,
       options.disallowedToolNames,
@@ -349,6 +350,9 @@ export class WorkflowAgent {
       }
       customTools.push(createStructuredOutputTool({ schema: options.schema, capture }) as unknown as ToolDefinition);
     }
+
+    // Path B：有密封 ALS 时包装 execute（补 tool_call 旁路）；无 capsule 不改表。
+    customTools = maybeWrapToolsForActiveSeal(customTools);
 
     // 按次运行的 modelRegistry 优先于构造函数的共享注册表，
     // 再回落到惰性构建的磁盘注册表。用于档位诊断、模型解析
