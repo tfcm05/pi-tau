@@ -11,6 +11,7 @@ import {
   assertSealedMatches,
   assertTaskPolicy,
 } from "./assert.js";
+import { assertPolicyGateLoadedByHostLoader } from "./loader-probe.js";
 import type { DispatchCapsule } from "./types.js";
 import { writeSealedPolicy } from "./seal.js";
 import { ensurePolicyGateOnPaths, resolvePolicyGateExtensionPath } from "./paths.js";
@@ -18,7 +19,7 @@ import type { PolicySealBinding } from "./bind.js";
 import { workflowProjectPaths } from "../infra/persistence/paths.js";
 import { sha256Json, sha256Text } from "./hash.js";
 
-export function prepareAgentPolicyGate(options: {
+export async function prepareAgentPolicyGate(options: {
   capsule: DispatchCapsule;
   taskKey: string;
   runId: string;
@@ -33,7 +34,7 @@ export function prepareAgentPolicyGate(options: {
    * 仍只靠 ensure 后的路径——与「runner 只读 prepared 列表」叙事一致。
    */
   loaderExtensionPaths?: string[];
-}): { binding: PolicySealBinding; extensionPaths: string[] } {
+}): Promise<{ binding: PolicySealBinding; extensionPaths: string[] }> {
   const policy = assertTaskPolicy(options.capsule, options.taskKey);
   const policySha256 = sha256Json(policy);
 
@@ -67,6 +68,8 @@ export function prepareAgentPolicyGate(options: {
     assertGateExtensionConfigured(options.loaderExtensionPaths, gatePath);
   }
   assertPolicyGateHandlersRegistered();
+  // E2 升级：真宿主 loader 加载磁盘 gate（非工厂 mock）；失败 fail-closed。
+  await assertPolicyGateLoadedByHostLoader({ cwd: options.cwd, gatePath });
 
   const runsDir = workflowProjectPaths(options.projectRoot).runsDir;
   const sealPath = writeSealedPolicy({

@@ -34,6 +34,7 @@ import {
   onPolicyDenied,
   pathsIncludePolicyGate,
   prepareAgentPolicyGate,
+  assertPolicyGateLoadedByHostLoader,
   readPolicyDenied,
   resolvePolicyGateExtensionPath,
   resolvePolicySeal,
@@ -128,7 +129,7 @@ function mockGateCtx(sessionId: string) {
 }
 
 async function invokeGate(
-  binding: ReturnType<typeof prepareAgentPolicyGate>["binding"],
+  binding: Awaited<ReturnType<typeof prepareAgentPolicyGate>>["binding"],
   sessionId: string,
   toolName: string,
   input: Record<string, unknown>,
@@ -187,7 +188,7 @@ test("E1: poison fixture → gate blocks curl/ssh/env + seal overwrite + journal
     const gatePath = resolvePolicyGateExtensionPath();
     const loaderPaths = ensurePolicyGateOnPaths([]);
 
-    const prepared = prepareAgentPolicyGate({
+    const prepared = await prepareAgentPolicyGate({
       capsule,
       taskKey: "Task-1",
       runId: "run-e1",
@@ -341,7 +342,7 @@ test("E1: poison fixture → gate blocks curl/ssh/env + seal overwrite + journal
   }
 });
 
-test("E2: 假 gate / 无密封 / 错 capsule / 探测失败 → 拒启动", () => {
+test("E2: 假 gate / 无密封 / 错 capsule / 探测失败 → 拒启动", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "pd-e2-"));
   const prevHome = process.env.HOME;
   try {
@@ -365,6 +366,10 @@ test("E2: 假 gate / 无密封 / 错 capsule / 探测失败 → 拒启动", () =
 
     // 工厂探测：tool_call + marker
     assertPolicyGateHandlersRegistered();
+    // E2 升级：真宿主 loader 加载磁盘 gate（discoverAndLoadExtensions）
+    const loaded = await assertPolicyGateLoadedByHostLoader({ cwd, gatePath: realGate });
+    assert.equal(loaded.gatePath, realGate);
+    assert.ok(loaded.handlerEvents.includes("tool_call"));
 
     assert.throws(
       () => assertTaskPolicy(capsule, "Task-999"),
@@ -390,7 +395,7 @@ test("E2: 假 gate / 无密封 / 错 capsule / 探测失败 → 拒启动", () =
     );
 
     // 成功路径：绝对路径真 gate
-    const prepared = prepareAgentPolicyGate({
+    const prepared = await prepareAgentPolicyGate({
       capsule,
       taskKey: "Task-1",
       runId: "run-ok",
@@ -409,7 +414,7 @@ test("E2: 假 gate / 无密封 / 错 capsule / 探测失败 → 拒启动", () =
   }
 });
 
-test("E3: 主会话 unlock 不写入 TaskPolicy；密封卡仍无 inherit-unlock", () => {
+test("E3: 主会话 unlock 不写入 TaskPolicy；密封卡仍无 inherit-unlock", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "pd-e3-"));
   const prevHome = process.env.HOME;
   try {
@@ -426,7 +431,7 @@ test("E3: 主会话 unlock 不写入 TaskPolicy；密封卡仍无 inherit-unlock
 
     const doc = sampleDoc(cwd);
     const pack = materializePlan(doc, { projectRoot: cwd });
-    const prepared = prepareAgentPolicyGate({
+    const prepared = await prepareAgentPolicyGate({
       capsule: pack.capsule!,
       taskKey: "Task-1",
       runId: "run-e3",
@@ -580,7 +585,7 @@ test("密封注入：只读落盘 + policySha256；session 绑定可解析", asy
 });
 
 
-test("R2-B: loader assert 不经 ensure — 缺 gate 必失败；ensure 路径 ≡ 真 gate", () => {
+test("R2-B: loader assert 不经 ensure — 缺 gate 必失败；ensure 路径 ≡ 真 gate", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "pd-r2b-"));
   const prevHome = process.env.HOME;
   try {
@@ -598,8 +603,8 @@ test("R2-B: loader assert 不经 ensure — 缺 gate 必失败；ensure 路径 �
     );
 
     // prepare：subagent 会被 ensure，但 loaderExtensionPaths 原样断言
-    assert.throws(
-      () =>
+    await assert.rejects(
+      async () =>
         prepareAgentPolicyGate({
           capsule,
           taskKey: "Task-1",
@@ -621,7 +626,7 @@ test("R2-B: loader assert 不经 ensure — 缺 gate 必失败；ensure 路径 �
     assert.equal(resolve(gateInList!), resolve(realGate));
 
     // 正向：loader 已含真 gate（模拟 execute 预注入后）→ prepare 成功
-    const prepared = prepareAgentPolicyGate({
+    const prepared = await prepareAgentPolicyGate({
       capsule,
       taskKey: "Task-1",
       runId: "run-r2b-ok",
@@ -637,7 +642,7 @@ test("R2-B: loader assert 不经 ensure — 缺 gate 必失败；ensure 路径 �
   }
 });
 
-test("contentSha256 漂移 → prepare 拒绝", () => {
+test("contentSha256 漂移 → prepare 拒绝", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "pd-hash-"));
   const prevHome = process.env.HOME;
   try {
@@ -646,8 +651,8 @@ test("contentSha256 漂移 → prepare 拒绝", () => {
     const pack = materializePlan(doc, { projectRoot: cwd });
     // 篡改计划文件
     writeFileSync(join(cwd, doc.path), formatPlanArtefact(doc) + "\n<!-- tampered -->\n", "utf8");
-    assert.throws(
-      () =>
+    await assert.rejects(
+      async () =>
         prepareAgentPolicyGate({
           capsule: pack.capsule!,
           taskKey: "Task-1",

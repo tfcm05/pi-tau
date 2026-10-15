@@ -44,6 +44,17 @@ export {
 export type { ScriptWorkerData } from "./script-worker.js";
 export { runWorkflow } from "./run.js";
 export { SCRIPT_WORKER_RESOURCE_LIMITS, buildScriptWorkerOptions } from "./sandbox-limits.js";
+export {
+  resolveOrchestratorSandboxMode,
+  probeSandboxCapabilities,
+  probeDockerAvailable,
+  runSubprocessIsolationProbe,
+  buildOrchestratorSandboxPlan,
+  assertOrchestratorSandboxMode,
+  type OrchestratorSandboxMode,
+  type OrchestratorSandboxPlan,
+  type SandboxCapabilities,
+} from "./process-sandbox.js";
 
 export {
   deliverRunSignal,
