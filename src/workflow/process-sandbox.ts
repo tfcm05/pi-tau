@@ -8,7 +8,7 @@
  *   镜像缺失 fail-closed）。带 `--network none --cap-drop ALL --read-only --security-opt no-new-privileges
  *   --pids-limit/--memory/--cpus --ipc none --user <host uid:gid> --entrypoint node`（覆盖镜像 ENTRYPOINT）
  *   与 `--name`（按名 kill）；仓库根只读挂入。
- *   已在 docker 26.1.5（rootful、vfs）上实测（tests/provable-dispatch-p2.1-live-docker.test.ts），其它运行时未验证。
+ *   验证环境：docker 26.1.5（rootful、vfs），见 tests/provable-dispatch-p2.1-live-docker.test.ts；其它运行时未验证。
  *   create 先 await 完成；终止时按名 kill，再用 `dockerEnsureGone`（inspect → `rm -f`，短退避，上限 10s）尽量等到容器消失；超过上限仍在或 daemon 连不上则放弃重试、不抛错，但对该容器名 `console.warn` 一次，此时可能残留容器。
  *   镜像由 `DW_ORCHESTRATOR_DOCKER_IMAGE` 指定，默认 `node:20-bookworm-slim`（须本地已有）。
  *

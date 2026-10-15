@@ -8,10 +8,10 @@
  *   还要求注册表里该名字对应的定义本身带包装标记，否则从覆盖集合剔除。
  * - `baseToolsOverride`：**不进覆盖集合**。pi SDK 1.2.0 的 `createAgentSession` 不转发该字段
  *   （内置 bash 照旧 active、未包装）；按名字信任它会骗过守卫。`sealBaseToolsOverride` 只对会转发
- *   该字段的宿主工厂有意义（包装 + 钉名）；这类宿主上同名工具若不在已包装 customTools 里，
- *   仍会被守卫拒绝（fail-closed，宁可误拒）。
+ *   该字段的宿主工厂有意义（包装 + 固定名字）；这类宿主上同名工具若不在已包装 customTools 里，
+ *   仍会被守卫拒绝（fail-closed）。
  *
- * 已知上限（以下均未证明）：
+ * 限制：
  * - 注册表复核在会话缺 `getToolDefinition` 或该名字未注册时被跳过（`console.warn` + 报告
  *   `registryUnconfirmed`），此时退回「仅按已包装 customTools 名字信任」。
  * - 守卫挂在 `session.agent.beforeToolCall`；`ctx.executeTool` 嵌套调用走 session 私有
@@ -41,7 +41,7 @@ export interface SealedBaseOverride {
 }
 
 /**
- * 包装 baseToolsOverride：判定名钉成 record key（防 key=bash 而 tool.name=noop 的错位）。
+ * 包装 baseToolsOverride：判定名固定成 record key（防 key=bash 而 tool.name=noop 的错位）。
  * 空/缺省 → undefined（调用方不写该键）。
  */
 export function sealBaseToolsOverride(
