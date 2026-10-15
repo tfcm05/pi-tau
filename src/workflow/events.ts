@@ -129,6 +129,15 @@ export interface WorkflowEventPayload {
    * 第一次提交用量之后才有值。
    */
   tokenUsage: RunScoped & { usage?: RunTokenUsage };
+  /** P0：子代理策略硬闸拒绝（可追溯到 capsuleId + taskKey + cardId）。 */
+  policyDenied: RunScoped & {
+    capsuleId: string;
+    taskKey: string;
+    cardId: string;
+    reason: string;
+    toolName: string;
+    at: string;
+  };
 }
 
 /** 事件名联合。 */
@@ -156,6 +165,7 @@ export const WORKFLOW_EVENT_NAMES = [
   "agentModel",
   "agentEnd",
   "agentHistory",
+  "policyDenied",
 ] as const satisfies readonly WorkflowEventName[];
 
 /** 运行终结之后不会再有事发生的事件。 */
@@ -181,7 +191,7 @@ export const PANEL_RENDER_EVENTS: readonly WorkflowEventName[] = WORKFLOW_EVENT_
 );
 
 /** `/workflows` 状态行关心的高频进度事件（不含终结与代理明细）。 */
-export const PROGRESS_EVENTS = ["agentStart", "agentEnd", "phase", "log", "tokenUsage"] as const satisfies
+export const PROGRESS_EVENTS = ["agentStart", "agentEnd", "phase", "log", "tokenUsage", "policyDenied"] as const satisfies
   readonly WorkflowEventName[];
 
 /** 让 `/workflows` 收尾的状态事件。 */

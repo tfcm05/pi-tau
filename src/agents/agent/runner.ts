@@ -70,6 +70,24 @@ import {
   FilteredSkillsLoader,
   subagentExcludedTools,
 } from "./tools.js";
+import { getActivePolicySeal } from "../../policy/bind.js";
+import { maybeWrapToolsForActiveSeal } from "../../policy/path-b.js";
+import {
+  coveredToolNames,
+  installSealedToolSurfaceGuard,
+  sealBaseToolsOverride,
+  type LooseAgentTool,
+} from "../../policy/tool-surface.js";
+import {
+  assertNoUnconfinedHostFsTools,
+  assertToolSandboxReady,
+  assertBaseOverrideDoesNotShadowSandbox,
+  assertToolsDoNotShadowSandbox,
+  buildSandboxCodingToolOptions,
+  createToolSandboxContext,
+  resolveToolSandboxMode,
+  type ToolSandboxMode,
+} from "../../policy/tool-sandbox.js";
 
 /** 进程级子代理 id 计数器：跨并发工作流运行保持唯一。 */
 let workflowAgentSeq = 0;
@@ -83,6 +101,10 @@ interface ThreadSession {
 export class WorkflowAgent {
   private readonly cwd: string;
   private readonly baseTools: ToolDefinition[];
+  /** 构造时由集成方显式给了 tools（工具沙箱无法替换这类基础工具）。 */
+  private readonly customBaseTools: boolean;
+  /** P3 工具沙箱（仅宿主选项/环境变量，脚本不可改）。 */
+  private readonly toolSandbox?: ToolSandboxMode;
   /** 额外的子代理工具名拒绝列表，与始终开启的默认项合并。 */
   private readonly excludeTools: string[];
   private readonly sessionOptions: Partial<CreateAgentSessionOptions>;
@@ -137,6 +159,8 @@ export class WorkflowAgent {
   constructor(options: WorkflowAgentOptions = {}) {
     this.cwd = options.cwd ?? process.cwd();
     this.baseTools = options.tools ?? createCodingTools(this.cwd);
+    this.customBaseTools = options.tools !== undefined;
+    this.toolSandbox = options.toolSandbox;
     this.excludeTools = options.excludeTools ?? [];
     this.sessionOptions = options.session ?? {};
     this.persistAgentSessions = options.persistAgentSessions ?? false;
@@ -320,10 +344,43 @@ export class WorkflowAgent {
       // 显式选中的既有目录可能比构造函数的原目录活得更久。其工具
       // 不得依赖那个旧路径仍然存在。
     }
-    const baseTools = usesBaseDirectory ? this.baseTools : createCodingTools(runCwd);
+    // P3：有密封 ALS 时钉住绑定（registerTool/MCP 守卫与 baseToolsOverride 包装用）。
+    const activeSeal = getActivePolicySeal();
+    // 工具沙箱：宿主选项优先于 DW_TOOL_SANDBOX；脚本不可传入（只能更严、不能关）。
+    const sandboxMode = resolveToolSandboxMode(this.toolSandbox);
+    let sandboxCodingTools: ToolDefinition[] | undefined;
+    if (sandboxMode !== "off") {
+      if (!activeSeal) {
+        throw new WorkflowError(
+          `provable dispatch P3: tool sandbox "${sandboxMode}" requires a sealed TaskPolicy (managed agent() only); refusing to run unsandboxed. Unset DW_TOOL_SANDBOX / toolSandbox for unmanaged runs.`,
+          WorkflowErrorCode.SCRIPT_VALIDATION_ERROR,
+          { recoverable: false, agentLabel: options.label },
+        );
+      }
+      if (this.customBaseTools) assertToolsDoNotShadowSandbox(this.baseTools, "WorkflowAgent options.tools");
+      assertToolsDoNotShadowSandbox(options.tools, "agent() opts.tools");
+      assertToolsDoNotShadowSandbox(options.systemTools, "agent() systemTools");
+      // N-7：grep/find/ls 在宿主执行且无 realpath 约束 → 沙箱模式下拒绝（不是放行）。
+      if (this.customBaseTools) assertNoUnconfinedHostFsTools(this.baseTools, "WorkflowAgent options.tools");
+      assertNoUnconfinedHostFsTools(options.tools, "agent() opts.tools");
+      assertNoUnconfinedHostFsTools(options.systemTools, "agent() systemTools");
+      assertBaseOverrideDoesNotShadowSandbox(
+        (this.sessionOptions as { baseToolsOverride?: Record<string, unknown> }).baseToolsOverride,
+      );
+      await assertToolSandboxReady(sandboxMode);
+      const sandboxCtx = createToolSandboxContext({ mode: sandboxMode, binding: activeSeal });
+      sandboxCodingTools = createCodingTools(runCwd, buildSandboxCodingToolOptions(sandboxCtx));
+    }
+    // 沙箱模式：沙箱版 read/bash/edit/write + 宿主在构造期给的其余基础工具（同名者与 grep/find/ls 上面已拒）。
+    // 剩下的名字仍在宿主进程内执行（只经 Path B 包装），不被沙箱接管——不静默丢弃。
+    const baseTools = sandboxCodingTools
+      ? [...sandboxCodingTools, ...(this.customBaseTools ? this.baseTools : [])]
+      : usesBaseDirectory
+        ? this.baseTools
+        : createCodingTools(runCwd);
     // 在追加 structured_output 之前应用 agentType 工具策略，
     // 这样限制性允许列表永远不会剥掉 schema 工具。
-    const customTools: ToolDefinition[] = applyToolPolicy(
+    let customTools: ToolDefinition[] = applyToolPolicy(
       [...baseTools, ...(options.tools ?? [])],
       options.toolNames,
       options.disallowedToolNames,
@@ -349,6 +406,17 @@ export class WorkflowAgent {
       }
       customTools.push(createStructuredOutputTool({ schema: options.schema, capture }) as unknown as ToolDefinition);
     }
+
+    // Path B：有密封 ALS 时包装 execute（补 tool_call 旁路）；无 capsule 不改表。
+    customTools = maybeWrapToolsForActiveSeal(customTools);
+
+    // P3：baseToolsOverride（宿主工厂可能消费）密封下必须包装，且钉在 sessionOptions 展开之后。
+    const sealedBaseOverride = activeSeal
+      ? sealBaseToolsOverride(
+          (this.sessionOptions as { baseToolsOverride?: Record<string, LooseAgentTool> }).baseToolsOverride,
+          activeSeal,
+        )
+      : undefined;
 
     // 按次运行的 modelRegistry 优先于构造函数的共享注册表，
     // 再回落到惰性构建的磁盘注册表。用于档位诊断、模型解析
@@ -492,7 +560,6 @@ export class WorkflowAgent {
         // 回落到第一个可用模型（如 openai-codex），该模型可能没有
         // 有效鉴权，导致静默的空响应。
         settingsManager: SettingsManager.create(runCwd, agentDir),
-        customTools,
         // 无宿主扩展的共享按次运行加载器——见 ./resource-loader.js。
         // 注入的 resourceLoader（测试/集成方）优先并完全跳过共享构建，
         // 下方 ...this.sessionOptions 展开会无害地重放同一注入值。
@@ -528,10 +595,41 @@ export class WorkflowAgent {
         // 之后以确保始终生效，并合并调用方设在 sessionOptions 上的
         // 拒绝列表，而非丢弃。
         excludeTools: subagentExcludedTools(this.excludeTools, this.sessionOptions.excludeTools),
+        // Path B 包装表必须钉在 sessionOptions 展开之后：集成方若在
+        // options.session.customTools 注入非空表，不得盖掉 ALS 密封下的 wrap。
+        customTools,
+        ...(sealedBaseOverride ? { baseToolsOverride: sealedBaseOverride.tools } : {}),
       }));
     } catch (error) {
       if (options.thread) this.restoreThreadLeaf(sessionManager, threadLeaf);
       throw error;
+    }
+    if (activeSeal) {
+      // P3：agent 循环最前的守卫——registerTool / MCP / 未包装内置不在已包装面内就 block。
+      let report;
+      const covered = coveredToolNames(customTools);
+      try {
+        report = installSealedToolSurfaceGuard(session, { binding: activeSeal, covered });
+      } catch (error) {
+        try {
+          session.dispose?.();
+        } catch {
+          // 释放尽力而为
+        }
+        if (options.thread) this.restoreThreadLeaf(sessionManager, threadLeaf);
+        throw error;
+      }
+      const untrustedOverride = (sealedBaseOverride?.names ?? []).filter((n) => !covered.has(n));
+      if (untrustedOverride.length) {
+        console.warn(
+          `[workflow] 密封运行：baseToolsOverride 项 ${untrustedOverride.join(", ")} 不在已包装 customTools 内，不计入工具面（pi SDK 1.2.0 不转发该字段；调用将被拒绝）`,
+        );
+      }
+      if (report.deactivated.length) {
+        console.warn(
+          `[workflow] 密封运行：已停用未包装的工具 ${report.deactivated.join(", ")}（registerTool/MCP/基础内置不在 TaskPolicy 工具面内，调用将被拒绝）`,
+        );
+      }
     }
     const usageBeforeTurn = options.thread ? session.getSessionStats() : undefined;
     // 本回合的转录本从下方 message_end 事件收集，而不是用

@@ -12,7 +12,7 @@
 
 主会话只允许写规划产物（agentType、saved 脚本、`.pi/plans`）；源码改动由分发后的子代理完成。多轮级联仍留在规划模式内，直到 `[PLAN COMPLETE]`。
 
-进入用 `/plan <任务>`；直接敲 `/plan` 看子命令（`status` / `list` / `show` / `approve` / `unlock` / `exit`）。`unlock` 仅放开**当前会话**的 bash/写入限制。正文里出现 plan 不会进入。`/deep-research` 与 `workflow` 工具是另外的入口。
+进入用 `/plan <任务>`；直接敲 `/plan` 看子命令（`status` / `list` / `show` / `approve` / `unlock` / `exit`）。`unlock` 仅放开**规划主会话**的 bash/写入限制（不传给分发子代理）。正文里出现 plan 不会进入。`/deep-research` 与 `workflow` 工具是另外的入口。
 
 ## 工作原理
 
@@ -62,7 +62,7 @@ return await agent(
 
 ## 架构分层
 
-主干依赖单向无环：`commands → manager → workflow → agents → infra`。`ui` 与 `plan` 是旁路：`ui` 只被入口层引用，`plan` 依赖 `manager` 与 `workflow/patterns`（经 artefact materialize 写出 saved 再启动），底层模块不依赖 `plan`；计划与运行用 `args.planRef` 反链。`manager` 不 import `agents`；`new WorkflowAgent` 只在 `workflow/run.ts`。
+主干依赖单向无环：`commands → manager → workflow → agents → infra`。`ui` 与 `plan` 是旁路：`ui` 只被入口层引用，`plan` 依赖 `manager` 与 `workflow/patterns`（经 artefact materialize 写出 saved 再启动），底层模块不依赖 `plan`；计划与运行用 `args.planRef` 反链。`policy/`（可证明分发）由 `workflow`/`plan` 在分发与 `agent()` 路径上调用，不反向依赖 UI。`manager` 不 import `agents`；`new WorkflowAgent` 只在 `workflow/run.ts`。
 
 ```mermaid
 flowchart TD
@@ -126,6 +126,7 @@ flowchart LR
 | retry | runtime-global | `retry(thunk: (attempt: number) => unknown \| Promise<unknown>, options?: { attempts?: number; until?: (result: unknown) => boolean }) => Promise<unknown>` | `attempts`: number (optional, default 3)<br>`until`: (result: unknown) => boolean (optional, default accepts the first result when omitted) |
 | gate | runtime-global | `gate(thunk: (feedback: string \| undefined, attempt: number) => unknown \| Promise<unknown>, validator: (value: unknown) => { ok: boolean; feedback?: string } \| Promise<{ ok: boolean; feedback?: string }>, options?: { attempts?: number }) => Promise<{ ok: boolean; value: unknown; attempts: number }>` | `attempts`: number (optional, default 3) |
 | checkpoint | runtime-global | `checkpoint(prompt, options?) \| checkpoint({ kind, checkpointId, payload }) => Promise<unknown>` | `default`: unknown (optional, default true when there is no UI and the option is omitted)<br>`headless`: "default" \| "abort" (optional, default "default")<br>`kind`: "confirm" \| "input" \| "select" (optional, default "confirm")<br>`choices`: string[] (optional)<br>`timeoutMs`: number (optional) |
+| waitForSignal | runtime-global | `waitForSignal(name: string, options?: { timeoutMs?: number }) => Promise<{ name: string; payload?: unknown; at: string }>` | — |
 | log | runtime-global | `log(message) => void` | — |
 | phase | runtime-global | `phase(title, options?) => void` | `budget`: number (optional) |
 | args | runtime-global | `args: unknown` | — |
@@ -157,23 +158,24 @@ flowchart LR
 - **`deep-research`**——`{ question, angles?, minSupport? }`：用交叉核验的网络来源研究一个问题。研究 agent 会带上两个真正能联网的工具——`web_search`（Bing 检索，`count` 默认 6、最多 10 条）和 `web_fetch`（抓取 URL、剥掉 HTML 返回正文，默认截断到 6000 字符）。它们尽力把请求做好，同时也守住边界：只允许公网 `http`/`https`（私网、环回、链路本地一概拒绝），重定向最多跟 5 跳且每跳复查，响应体最多 2MB，单次请求超时 15 秒。
 - **`plan`**——「主会话规划、工作流执行」的执行层：`{ tasks: [...], context? }` 把已规划好的任务并行扇出，返回逐任务 ledger。
 
-`/plan <任务>` 是同一概念的交互入口：它为一个任务进入规划模式（参照官方 plan-mode 示例改造，适配分发）——会话可自由读取和搜索代码库，但写入被限制为规划产物（agentType 定义和 saved 工作流脚本）；shell 默认只读白名单（`curl`/`wget` 仅允许公网 `http`/`https` 字面目标）。每轮先输出一份 `Design:` 文档——规划者写明整体方案、带理由的关键决策和约束——随后是 `Tasks:` / `Agents:` / `Script:` 计划；所有分段都被自动提取，设计文档作为共享上下文传给每个被分发的 agent。在敲定计划之前，规划者还能与你交互：`[PLAN CHOOSE]` 请求会弹出选择面板，供你在候选方案（含推荐）间选择；`[PLAN ASK]` 请求会弹出输入框用于澄清——你的回答会被回传（`plan-mode-answer`），规划继续。有 UI 时 pi 会询问是否分发；**无 UI 默认留在规划模式**，只有设置 `PI_PLAN_HEADLESS_AUTO_DISPATCH=1` 才自动分发。分发后规划模式保持激活：回传的结果驱动下一轮，直到 `[PLAN COMPLETE]` 或 `/plan exit`。`/plan unlock`（别名 `permission`）放开**当前会话**的 bash/写入限制（resume 后会清掉，不会跨会话静默保持）。菜单还能开启**自动级联**；也可 `/plan approve [id@rev]` 从斜杠批准。
+`/plan <任务>` 是同一概念的交互入口：它为一个任务进入规划模式（参照官方 plan-mode 示例改造，适配分发）——会话可自由读取和搜索代码库，但写入被限制为规划产物（agentType 定义和 saved 工作流脚本）；shell 默认只读白名单（`curl`/`wget` 仅允许公网 `http`/`https` 字面目标）。每轮先输出一份 `Design:` 文档——规划者写明整体方案、带理由的关键决策和约束——随后是 `Tasks:` / `Agents:` / `Script:` 计划；所有分段都被自动提取，设计文档作为共享上下文传给每个被分发的 agent。在敲定计划之前，规划者还能与你交互：`[PLAN CHOOSE]` 请求会弹出选择面板，供你在候选方案（含推荐）间选择；`[PLAN ASK]` 请求会弹出输入框用于澄清——你的回答会被回传（`plan-mode-answer`），规划继续。有 UI 时 pi 会询问是否分发；**无 UI 默认留在规划模式**，只有设置 `PI_PLAN_HEADLESS_AUTO_DISPATCH=1` 才自动分发。分发后规划模式保持激活：回传的结果驱动下一轮，直到 `[PLAN COMPLETE]` 或 `/plan exit`。`/plan unlock`（别名 `permission`）放开**规划主会话**的 bash/写入限制（resume 后会清掉，不会跨会话静默保持；**不**传给分发子代理的 TaskPolicy）。菜单还能开启**自动级联**；也可 `/plan approve [id@rev]` 从斜杠批准。
 
 规划态持久化：进入/退出、权限与轮次变更时向 transcript 追加 `plan-session` 快照（`task`、`cascade`、`round`、`allowPermission`）。`session_start` 从最新 `active: true` 快照恢复，但会**清掉** `allowPermission`。无快照或 `active: false` 则规划模式关闭。
 
-**信任边界：** plan 的 tool 钩子只约束规划主会话；分发出去的子代理按工作流工具集运行，不受 plan bash/write 策略约束——源码改动本就发生在分发阶段。
+**信任边界：** plan 的 tool 钩子只约束规划主会话；分发出去的子代理另走 **Provable Dispatch**（`DispatchCapsule` + 密封 `TaskPolicy` + fail-closed gate），不受 `/plan unlock` 影响——源码改动本就发生在分发阶段。详见下文「可证明分发」与 [`src/policy/README.md`](./src/policy/README.md)。
 
 saved 工作流在与内置工作流同名时总是胜出——无论是斜杠命令路径还是自然语言路径——因此保存你自己的 `deep-research` 会在所有地方遮蔽内置版本。
 
 ## 命令与运行控制
 
-Pi 可以直接用 `workflow_control` 工具管理后台运行，而不必让你敲命令。它支持 `list`、`status`、`pause`、`resume` 和 `stop`；针对具体运行的操作使用工作流启动时返回的规范 run ID。状态输出包含运行状态、当前阶段、agent 数量、活动标签和累计 token 数。
+Pi 可以直接用 `workflow_control` 工具管理后台运行，而不必让你敲命令。它支持 `list`、`status`、`pause`、`resume`、`stop` 和 `signal`；针对具体运行的操作使用工作流启动时返回的规范 run ID。`signal` 只投递本进程 `waitForSignal`（运行须为 running/paused；未知 id 不建 bus）。状态输出包含运行状态、当前阶段、agent 数量、活动标签和累计 token 数。
 
 | 命令 | 用途 |
 | --- | --- |
 | `/workflows` | 打开运行导航器 |
 | `/workflows status <id>` | 观察一次运行，完成时打印其结果 |
 | `/workflows pause\|resume\|stop\|rm <id>` | 控制一次运行 |
+| `/workflows signal <id> <name> [json]` | 向运行中/暂停的 run 投递 DW 进程内信号（唤醒 `waitForSignal`；**不是** Pi `waitForEvent`） |
 | `/workflows save <name>` | 把最新脚本保存为可复用命令 |
 | `/plan` / `/plan help` | 子命令帮助卡 |
 | `/plan <任务>` | 进入规划（复杂任务先澄清；级联直到 `[PLAN COMPLETE]` / `/plan exit`） |
@@ -181,12 +183,12 @@ Pi 可以直接用 `workflow_control` 工具管理后台运行，而不必让你
 | `/plan list` | 列出 `.pi/plans` |
 | `/plan show [id]` | 查看产物摘要（默认当前绑定） |
 | `/plan approve [id@rev]` | 按修订批准：写成 saved 并启动运行 |
-| `/plan unlock [on\|off]` | 放开（或恢复）**当前会话**的 bash/写入限制；无参则切换。别名 `permission`；resume 后不保持放开态 |
+| `/plan unlock [on\|off]` | 放开（或恢复）**规划主会话**的 bash/写入限制；无参则切换。别名 `permission`；resume 后不保持；**不**传给子代理 |
 | `/plan exit` | 退出规划模式。别名 `off` |
 | `/workflows-progress compact\|detailed\|status\|max <N>` | 实时面板的详细程度（detailed 模式下每阶段最多显示的 agent 数） |
 | `/workflows-models` | 查看模型档位与思考层级的映射 |
 
-导航器按键：`↑/↓` 选择 · `PgUp/PgDn` 翻页 · `Home/End` 跳转 · `/` 过滤（运行按名称/ID/状态，已保存工作流按名称/描述）· `enter/→` 打开 · `esc/←` 返回。过滤即时更新可见列表，`enter` 提交草稿；过滤编辑中 `esc` 取消草稿但保留已提交的查询，浏览中 `esc` 先清过滤、再按一次才返回/关闭。运行上 `p` 暂停、`x` 停止（均再按确认）、`r` 重启、`s` 保存，查看阶段/agent/详情时仍绑定该运行。已保存工作流上 `r` 重命名、`x` 删除（再按确认）；重命名 `enter` 提交、`esc` 取消；名称不能含空白、控制字符或路径分隔符。`q` 退出。
+导航器按键：`↑/↓` 选择 · `PgUp/PgDn` 翻页 · `Home/End` 跳转 · `/` 过滤（运行按名称/ID/状态，已保存工作流按名称/描述）· `enter/→` 打开 · `esc/←` 返回。过滤即时更新可见列表，`enter` 提交草稿；过滤编辑中 `esc` 取消草稿但保留已提交的查询，浏览中 `esc` 先清过滤、再按一次才返回/关闭。运行上 `p` 暂停、`x` 停止（均再按确认）、`r` 重启、`s` 保存，查看阶段/agent/详情时仍绑定该运行。运行详情还可：`T` 打开 Studio 时间轴；`f` 做 DW Fork-from-journal（`resumeFromRunId` + `prefix`，**不是** Pi `ctx.fork`；先确认，脚本哈希漂移再 confirm）。已保存工作流上 `r` 重命名、`x` 删除（再按确认）；重命名 `enter` 提交、`esc` 取消；名称不能含空白、控制字符或路径分隔符。`q` 退出。
 
 agent 详情默认使用紧凑摘要：已完成的 agent 显示最终结果，活跃 agent 显示提示词和最近两条历史事件。按 `enter` 打开完整的语法高亮翻页器；翻页器内用 `j/k` 或 `↑/↓` 逐行、`PgUp/PgDn` 翻页、`g/G` 跳到首尾、`t` 切换实时尾随模式。
 
@@ -202,6 +204,7 @@ agent 详情默认使用紧凑摘要：已完成的 agent 显示最终结果，�
 | `loopUntilDry` / `completenessCheck` | 反复发现，直到不再出现新发现 |
 | `workflow(name, args)` | 内联运行一个 saved 工作流 |
 | `checkpoint(prompt, opts)` | 添加一个带日志的人工审批闸门 |
+| `waitForSignal(name, opts?)` | 本进程内等待同名信号（`/workflows signal` / `workflow_control`）；**不是** Pi `waitForEvent`，进程退出即丢 |
 | `budget` | 查看已花的真实 token 与剩余额度 |
 
 | agent 选项 | 说明 |
@@ -277,9 +280,61 @@ function parseOrFlag(text, requiredKeys) {
 
 已结束的运行（完成、失败或中止）会完整保留在磁盘上，每个项目保留最近 300 条为上限——更早的被先淘汰，运行中或暂停的运行绝不动。默认只在内存里保留最近 20 条终态，方便马上再打开；更早的已完成运行仍会出现在 `/workflows` 和 `workflow_control list` 中，只是从磁盘读回而非内存。库集成方可以调这两个上限——`WorkflowManager` 上的 `maxTerminalRunsInMemory` 与 persistence/run.ts 层的 `maxTerminalRunsOnDisk`。
 
+## 可证明分发（Provable Dispatch）
+
+批准 `/plan` 分发时，扩展签发一份 **DispatchCapsule**（钉住计划内容哈希、脚本 `scriptRev`/sha256、逐任务 **TaskPolicy**）。每个 `agent()` 启动前写密封策略、断言 policy-gate 已挂上；缺 gate / 哈希漂移 → **fail-closed**，不启动子代理。
+
+- **观测：** 策略拒绝进 sidecar（`<runId>.policy.jsonl`），可带本地 HMAC；Studio 时间轴红条只认 **校验通过的 sidecar**。主 logs 里的 `policy.denied` 前缀只是 claim（log-only），不升格为已校验拒绝。HMAC 防本机无钥篡改，**不是**跨权证明。
+- **脚本漂移：** resume / 导航器 Fork 时若脚本相对批准哈希变化 → UI `confirm`，无 UI 则失败。
+- **信号：** 脚本里 `waitForSignal(name)`；用 `/workflows signal` 或 `workflow_control` 的 `signal` 投递。DW **进程内**总线，不是 Pi `waitForEvent`，也不是跨机器 durable sleep。
+- **Fork-from-journal：** 导航器 `f` = DW `resumeFromRunId` + `prefix` 重放，明确不是会话/`ctx.fork`。
+
+**路径闸限制（字面量 / token 级）：** 静态抽取命令里的路径与模式，**不是** bash AST，拦不住任意间接引用。在 `worktree-only` / `readonly-probe` 下，命令串里未解析的 `$var` / `$''` / `$(…)` / 反引号会 deny。
+
+**已覆盖要点（P1.1/P1.2）：** shell `-c` 包装——短名与绝对/相对路径的 `bash|sh|zsh|dash|ash|ksh`（含 `env`/`busybox`、`command|builtin|exec` 空格前缀、`-lc`、`--noprofile`、取值 flag `-o`/`-O`/`+o`/`+O`/`--rcfile`/`--init-file`；串内 `$` → deny）。
+
+**仍可能漏网：** shell **别名**、名单外的解释器（如 `mksh`/`yash`）、命令粘在一起中间没空格的写法（常见空格分隔的 `command bash -c` 已命中）。
+
+**Path B（P1.5）：** ALS 密封下，WorkflowAgent 组装并交给 session 的 `customTools` 表会包装 `execute`，与 Path A `tool_call` 共用同一 `evaluateSealedToolCall`。覆盖面 = 该表内工具；`registerTool` / 宿主 MCP / 表外内置工具由下面的 P3/P4 守卫另行拦截；宿主侧包装前泄漏的原引用不在覆盖范围内。
+
+**Path B 旁路守卫（P3/P4）：** 密封下，包装时把密封绑定固定进闭包（离开 ALS 或没有 ctx 也不会掉回「无绑定放行」）；会话创建后、首次 prompt 前，在 agent 循环的 `beforeToolCall` 上装一道守卫：**不在已包装 customTools 里的工具名一律拒绝**，并发 `policy.denied`，同时尽量把它从已启用列表里摘掉。嵌套 `ctx.executeTool` 走 session 的 `_beforeToolCall`，与顶层共用同一面判定；注册表里未覆盖工具的 `execute` 再包一层表面拒绝。因此 `registerTool`、宿主 MCP、未覆盖内置工具在顶层与嵌套路径上都会被拒。守卫装不上（会话没有 `agent`；或正式 AgentSession 缺 `_beforeToolCall` / `_toolRegistry`）→ 抛错，不启动。`baseToolsOverride` 在 pi SDK 1.2.0 上**不起作用**（SDK 不转发该字段），所以它的键**不**计入已覆盖集合。限制：宿主代码直接持有的原始工具引用不在约束内；扩展热重载若重建注册表会冲掉注册表密封层（`_beforeToolCall` 钩子仍在）；守卫只判「是否在已包装面内」，内容判定仍由 Path A/B 负责。
+
+**工具沙箱（P3，opt-in）：** `DW_TOOL_SANDBOX=subprocess|container`，或 `WorkflowAgentOptions.toolSandbox`（只有宿主能设，工作流脚本改不了）。默认 `off`。只对带密封的受管 `agent()` 生效；开了却没有密封、模式写错、缺 docker / 缺本地镜像、容器根路径不合格、或注入的工具与 `read`/`bash`/`write`/`edit` 同名 → 抛错，**不**悄悄回到宿主直跑。
+
+| 工具 | `subprocess` | `container` |
+| --- | --- | --- |
+| `bash` | **轻量**子进程（不是隔离边界）：env 白名单、空 `HOME`/`TMPDIR`、cwd 落在密封读写根内；超时/中止/输出超限杀进程组；默认 600s 上限 | `docker create` + `docker start -a`：`--network none --pull=never --cap-drop ALL --read-only --entrypoint bash`，另带 pids / memory / cpus 上限；用 `--mount type=bind` 只挂密封根（写根 rw、读根 ro；根必须已存在），写根顶层 `.git` / `.husky` / `.githooks` 叠只读；`/tmp` tmpfs（nosuid,nodev,noexec） |
+| `read` / `write` / `edit` | 宿主进程内按 realpath 限根，`O_NOFOLLOW` 打开；写 / 编辑拒 `nlink>1`；写 / 编辑 / mkdir 还会拒绝路径里含 `.git` / `.husky` / `.githooks` 目录的目标（根以下任意深度，目录名大小写不敏感）；非常规文件（FIFO 等）拒 | 同 `subprocess`（这三个工具不进容器） |
+
+**限制：**
+- `subprocess` **没有**操作系统级的文件系统 / 网络隔离，同 UID 的命令仍能读 cwd 之外的路径、发起网络；只靠 Path A/B 词法判定加 cwd / env / `HOME` 约束。命令退出后只会清扫**同一进程组**，`setsid` / 双 fork 脱离出去的后台进程会继续活着；退出 250ms 之后才产生的后台输出会丢。
+- `container` 的写入与只读叠加：
+  - 写根以 rw 挂进去，容器内的写入**会落在宿主磁盘上**；`package.json` scripts、`Makefile`、`.envrc`、CI 配置等仍可写，根内 `.env` 在容器里也看得见；宿主预先建的、指向根外文件的硬链接在容器里可写穿。
+  - 只读叠加只覆盖每个写根**顶层**已存在的 `.git` / `.husky` / `.githooks`（含 worktree 的 `.git` 文件）；顶层若是 symlink 或叠加路径含 `,` `"` 等字符 → fail-closed。嵌套 `sub/.git`、`node_modules/.husky`、容器内新建的 `.git` 不在保护范围内。
+  - 没有可写路径白名单（需策略字段）；整棵 writeRoot 仍是 rw。
+  - 容器的清理：先等 `docker create` 执行完（避免 CLI 被杀后 daemon 才建出容器，留下 `Created` 状态的孤儿；前提是 create 在 120 秒内完成，见下一条）；超时、中止或输出超限时按名 `docker kill`，返回前再 inspect → `rm -f` 重试，最多 10 秒；超时仍没删掉就放弃重试、不抛错，但会 `console.warn` 一次，此时可能残留容器。
+  - 容器创建阶段不可中断：超时 / 中止要等 `docker create` 结束才生效，所以 `timeout` 不等于 exec 的最大耗时；create 自身上限 120 秒，超过会杀掉 CLI，daemon 之后仍可能建出 `Created` 孤儿。宿主进程被强杀时，正在运行的容器会残留（容器内没有自带的运行时长上限）。容器上的 `--label dw-tool-sandbox=<id>` 只用于观测，没有按标签的清扫。
+- `container` 的根路径校验是**有限名单**（精确 / 前缀 / `$HOME` 下的凭据目录 / symlink 根），名单外的敏感目录不会被拦。
+- `container` 的网络一律是 `none`；TaskPolicy 里写了 `public-http` / `allowlist` 也放不开（没有代理实现），实际比策略更严。
+- `container` 的验证环境：docker 26.1.5（rootful、vfs）；网络只验证了容器内没有外部网卡；rootless / podman / Docker Desktop / 远端 daemon 未验证。
+- 读写类工具只做 realpath 限根，**不是**在子进程里执行；realpath 检查与 open 之间有目录级竞态；读不拒硬链接（硬链接可能读到同盘根外文件的内容）。沙箱模式下注入 `grep`/`find`/`ls` 会被拒（它们在宿主上执行、没法做 realpath 约束）；其它保留的宿主构造期基础工具不受 realpath 约束。
+- `isSensitivePath` 是词法名单：已覆盖 `.env*`、`.ssh`、`.gnupg`、`.git/config`、`.git/hooks`、`.npmrc`、`.netrc`、`.git-credentials`、`id_rsa` / `id_dsa` / `id_ecdsa` / `id_ed25519` 开头的文件名（任意后缀，如 `id_ed25519_github`、`id_rsa2`；只放行 `.pub` 公钥，不按源码扩展名放行，所以 `id_rsa_test.go` 之类也会被拒）、`.aws/credentials`；名单外的凭据文件（如 `~/.config/gh/hosts.yml`、云厂商 CLI 的其它 token 文件）不算敏感。这份名单对所有密封运行生效（含默认的非沙箱 Path A/B），不只是工具沙箱。
+
+**E2 loader：** `prepareAgentPolicyGate` 在工厂断言之后仍经宿主 `discoverAndLoadExtensions` 加载真 gate，并要求注册 `tool_call`；缺路径 / 无 handler → fail-closed。工厂 mock **不等于**「子会话已加载」；也不覆盖带真 LLM 的完整 `agent()` 回合。
+
+**P2.1 编排沙箱：** 环境变量 `DW_ORCHESTRATOR_SANDBOX`（`worker`｜`subprocess`｜`container`）在 `runWorkflow` 入口断言后，选定传输方式。
+
+| 模式 | 实际行为 |
+| --- | --- |
+| `worker`（默认） | 宿主内 `worker_threads` + vm + 宿主 SAB |
+| `subprocess` | 真 `fork(script-subprocess)` + 子进程 env allowlist 剥离；子进程内再开 Worker + **本地** SAB；跨进程预算经 IPC `sync-result` |
+| `container` | `docker create` + `docker start -a -i`：`--network none --pull=never --cap-drop ALL --read-only --security-opt no-new-privileges`（另带 pids / memory / cpus 上限）+ stdout NDJSON / stderr 日志；需本机 docker 与**本地已有**镜像；缺 docker / 缺镜像 / 缺入口 → fail-closed，**不**降回 worker |
+
+**限制：** SharedArrayBuffer **不能**跨进程；`agent()` RPC 仍在**宿主**执行（不是完整工具沙箱）；subprocess 仍同 UID，并和宿主共用网络命名空间；`--pull=never` 只禁止这次容器创建时的隐式 pull，不等于任意进程隔离、任意工具沙箱，也不等于已经禁掉一切 pull。细节见 [`src/workflow/README.md`](./src/workflow/README.md) 与 [`src/workflow/process-sandbox.ts`](./src/workflow/process-sandbox.ts)；策略边界见 [`src/policy/README.md`](./src/policy/README.md)。
+
 ## 确定性与限制
 
-工作流脚本在独立的 `worker_threads` Worker 里跑 Node `vm`（带堆内存 `resourceLimits`，同步执行最多 1000ms）。这保证编排确定、同步死循环不拖垮主线程，但**不是**进程级隔离，也不是防恶意脚本的安全沙箱——脚本仍可通过 `agent()` 用到宿主分配的工具。`Date.now()`、`Math.random()`、无参 `new Date()`、`require`、`import`、文件系统和网络在编排脚本里都不可用。子代理使用分配给它们的工具；编排器保持确定，日志重放才可靠。
+工作流脚本默认在独立的 `worker_threads` Worker 里跑 Node `vm`（带堆内存 `resourceLimits`，同步执行最多 1000ms）。这保证编排确定、同步死循环不拖垮主线程，但**不是**进程级隔离，也不是防恶意脚本的安全沙箱——脚本仍可通过 `agent()` 用到宿主分配的工具。`Date.now()`、`Math.random()`、无参 `new Date()`、`require`、`import`、文件系统和网络在编排脚本里都不可用。子代理使用分配给它们的工具；编排器保持确定，日志重放才可靠。可选 `DW_ORCHESTRATOR_SANDBOX=subprocess|container` 会把**编排脚本**改到 OS 子进程或容器里跑（见上「P2.1」）；`agent()` 工具调用仍回宿主。工具执行体另有 opt-in 的 `DW_TOOL_SANDBOX`（见上「P3」）：`subprocess` 是轻量约束（env/cwd/生命周期），不是隔离边界；`container` 的写入仍会落到宿主磁盘（验证环境见上「限制」）。
 
 journal 侧文件写失败时运行照常继续，但会打进运行日志；只有 `journalStatus: complete` 时，resume 才保证不必重花已付费 agent 的 token。
 

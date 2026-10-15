@@ -36,6 +36,7 @@ pi-extension.ts                 扩展入口（注册工具、命令，处理会
 
 旁路：
   plan/        /plan 规划分发。依赖 manager 与 workflow/patterns；兄弟模块不依赖它。
+  policy/      可证明分发（Capsule + TaskPolicy gate）。由 workflow/plan 在 agent() 路径调用。
 
 主干：commands → manager → workflow → agents → infra。
 manager 不 import agents。new WorkflowAgent 只在 workflow/run.ts。
@@ -53,6 +54,7 @@ workflow/contract/ 与 workflow/patterns/ 是 workflow 的子目录，不是顶�
 | [`manager/`](./manager/README.md) | 多次运行的生命周期：启动/暂停/恢复/事件 | 运行管理 |
 | [`agents/`](./agents/README.md) | 拉起子代理、结构化输出、agentType、worktree | 执行单元 |
 | [`plan/`](./plan/README.md) | `/plan` 规划分发 | 旁路（依赖 manager 与 patterns） |
+| [`policy/`](./policy/README.md) | 可证明分发：Capsule、密封 TaskPolicy、fail-closed gate | 由 workflow/plan 调用 |
 | [`commands/`](./commands/README.md) | 斜杠命令、workflow 工具、扩展重载交接 | 入口 |
 | [`ui/`](./ui/README.md) | 进度面板、导航器、后台结果投递 | 界面 |
 

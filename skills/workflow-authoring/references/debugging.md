@@ -14,6 +14,7 @@
 | Stuck/very slow | Concurrency too high or too low; stages that should run in parallel were placed inside `pipeline` | [runtime](runtime.md#topology) |
 | Inconsistent resume | Call order changed inside the unchanged prefix; resume replays only the longest unchanged prefix | [lifecycle](lifecycle.md#resume) |
 | No checkpoint prompt | Background run (headless returns `default`), or the host UI lacks `confirm`/`input`/`select` for that `kind` | [lifecycle](lifecycle.md#checkpoints) |
+| `waitForSignal` never resolves | No `/workflows signal` / `workflow_control` signal, wrong name, run not running/paused, or process restarted (bus is in-memory) | [lifecycle](lifecycle.md#signals-waitforsignal) |
 | Model is not the expected one | Explicit selectors (`model`/`agentType`/`tier`/phase `model`) throw on unavailable models; only implicit medium degrades to the session default | [runtime](runtime.md#selector-precedence) |
 | Nested workflow misbehaves | Nesting exceeded one level, or it relied on the parent run's resume journal (nesting does not share the journal) | [lifecycle](lifecycle.md#nesting) |
 

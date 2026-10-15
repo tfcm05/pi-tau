@@ -38,7 +38,7 @@ export const PLAN_SUBCOMMANDS: readonly PlanSubcommandSpec[] = [
   {
     name: "unlock",
     aliases: ["permission"],
-    summary: "放开或恢复本会话的 bash/写入限制",
+    summary: "放开或恢复本会话 bash/写入限制（不影响子代理 TaskPolicy）",
     usage: "[on|off]",
   },
   { name: "exit", aliases: ["off", "quit"], summary: "退出规划模式", usage: "" },

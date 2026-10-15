@@ -70,7 +70,7 @@ function text(result: Awaited<ReturnType<typeof execute>>): string {
   return result.content[0].text;
 }
 
-test("workflow_control exposes only list, status, pause, resume, and stop in a strict schema", () => {
+test("workflow_control exposes list, status, pause, resume, stop, and signal in a strict schema", () => {
   const { manager } = fakeManager([]);
   const tool = createWorkflowControlTool({ manager });
 
@@ -89,6 +89,7 @@ test("workflow_control exposes only list, status, pause, resume, and stop in a s
   assert.equal(Check(tool.parameters, { action: "pause", runId: "abc" }), true);
   assert.equal(Check(tool.parameters, { action: "resume", runId: "abc" }), true);
   assert.equal(Check(tool.parameters, { action: "stop", runId: "abc" }), true);
+  assert.equal(Check(tool.parameters, { action: "signal", runId: "abc", signalName: "go" }), true);
   assert.equal(Check(tool.parameters, { action: "status" }), true, "runId is optional at the schema level");
   assert.equal(Check(tool.parameters, { action: "restart", runId: "abc" }), false);
   assert.equal(Check(tool.parameters, { action: "remove", runId: "abc" }), false);
@@ -103,6 +104,7 @@ test("workflow_control exposes only list, status, pause, resume, and stop in a s
   assert.throws(() => prepare({ action: "list", runId: "abc" }), /does not accept runId/);
   assert.throws(() => prepare({ action: "status", runId: "abc", extra: true }), /does not accept extra/);
   assert.throws(() => prepare({ action: "restart", runId: "abc" }), /requires action/);
+  assert.throws(() => prepare({ action: "signal", runId: "abc" }), /requires signalName/);
 });
 
 test("list and status return stable lifecycle and observability fields", async () => {
@@ -293,4 +295,29 @@ test("status marks an agent-sum-derived estimated total with ~", async () => {
 
   assert.match(text(status), /tokens=~80$/, "the agent-usage branch carries the flag");
   assert.equal((status.details.run as { tokenTotalEstimated?: boolean }).tokenTotalEstimated, true);
+});
+
+test("signal is allowed only for running/paused; unknown id does not invent state", async () => {
+  const fixture = fakeManager([run("running"), run("completed", "done-xyz"), run("paused", "hold-1")]);
+
+  const okRunning = text(
+    await execute(fixture.manager, { action: "signal", runId: "audit-abc123", signalName: "tick" }),
+  );
+  assert.match(okRunning, /action=signal result=ok/);
+
+  const okPaused = text(
+    await execute(fixture.manager, { action: "signal", runId: "hold-1", signalName: "tick" }),
+  );
+  assert.match(okPaused, /action=signal result=ok/);
+
+  const badDone = text(
+    await execute(fixture.manager, { action: "signal", runId: "done-xyz", signalName: "tick" }),
+  );
+  assert.match(badDone, /cannot signal run with status completed/);
+  assert.match(badDone, /allowed=status/);
+
+  const missing = text(
+    await execute(fixture.manager, { action: "signal", runId: "no-such", signalName: "tick" }),
+  );
+  assert.match(missing, /run not found/);
 });

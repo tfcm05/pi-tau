@@ -253,6 +253,11 @@ export interface ExecOptions {
   initialTokenUsage?: AgentUsage;
   /** 仅 resume()：持久化的每阶段子预算，由恢复的执行认领基线。 */
   initialPhaseBudgets?: PhaseBudgetRecord;
+  /**
+   * P0 DispatchCapsule（完整卡）。计划分发写入；agent() fail-closed 闸门依赖它。
+   * 不可替代 args.capsuleId 指针——整卡走此字段或 capsules 目录。
+   */
+  capsule?: import("../policy/types.js").DispatchCapsule;
 }
 
 export interface WorkflowResumeOptions {
@@ -264,6 +269,11 @@ export interface WorkflowResumeOptions {
    * 这次恢复采用的重放策略。合法值盖过盘上的；缺省或无法识别则沿用盘上的（没有则是 prefix）。
    */
   resumeMode?: WorkflowResumeMode;
+  /**
+   * P1 scriptRev：有 UI 时传入（通常由 ExecOptions.confirm / ui.confirm 适配）。
+   * 省略 → 哈希漂移 fail-closed（headless / 测试）。
+   */
+  confirm?: (message: string) => Promise<boolean>;
 }
 
 export interface WorkflowManagerOptions {
