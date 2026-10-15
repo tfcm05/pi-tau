@@ -31,6 +31,7 @@ const results = await parallel(tasks.map((t, i) => () =>
     (sharedContext ? '\\n\\nShared context:\\n' + sharedContext : ''),
     {
       label: (t.label && String(t.label)) || 'Task-' + (i + 1),
+      taskKey: (t.label && String(t.label)) || 'Task-' + (i + 1),
       agentType: (t.agentType && String(t.agentType)) || 'Implement',
     }
   )

@@ -64,6 +64,7 @@ import {
   parseWorkflowScript,
   DETERMINISM_PRELUDE,
 } from "./parse.js";
+import { clearRunSignalBus, createWaitForSignal } from "./signal.js";
 import {
   checkpointIsResumingWithResponse,
   type WorkflowCheckpoint,
@@ -628,6 +629,9 @@ export async function runWorkflow<T = unknown>(
     return reply;
   };
 
+  // P1：DW 进程内 signal（非 Pi waitForEvent；非跨机 durable）。
+  const waitForSignal = createWaitForSignal(runId, throwIfAborted, options.signal);
+
   const runtimeImplementations = {
     agent,
     parallel,
@@ -640,6 +644,7 @@ export async function runWorkflow<T = unknown>(
     retry,
     gate,
     checkpoint,
+    waitForSignal,
     log,
     phase,
     args: options.args,
@@ -842,6 +847,7 @@ export async function runWorkflow<T = unknown>(
     }
     throw error;
   } finally {
+    clearRunSignalBus(runId);
     // 终止沙箱 worker（同步等待线程退出；worker 中的 vm 已结束，无等待中任务）。
     await worker.terminate().catch(() => {});
     // 只有顶层帧执行排空/回收（见 isTopLevelRun）——嵌套 workflow() 的飞行

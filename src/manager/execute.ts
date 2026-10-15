@@ -22,6 +22,17 @@ import {
 import { type PersistedJournalEntry, INTERRUPTED_AGENT_CAUSE } from "../infra/persistence/run.js";
 import type { WorkflowEvent, WorkflowEventName } from "../workflow/events.js";
 import { JOURNAL_RECORD_VERSION, journalAppendFailureMessage } from "../infra/persistence/journal.js";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { workflowProjectPaths } from "../infra/persistence/paths.js";
+import {
+  appendPolicyDenied,
+  capsulesDir,
+  ensurePolicyGateOnPaths,
+  loadCapsuleById,
+  signPolicyDenied,
+  type DispatchCapsule,
+  type PolicyDeniedEvent,
+} from "../policy/index.js";
 import { runWorkflow, type WorkflowRunResult } from "../workflow/index.js";
 import { clampSnapshotText, IN_MEMORY_TERMINAL_STATUSES } from "./persist.js";
 
@@ -144,7 +155,51 @@ export async function executeManagedRun(
         persistAgentSessions: host.config.persistAgentSessions,
         inheritMainModel: host.config.inheritMainModel,
         subagentSkillPaths: host.config.subagentSkillPaths,
-        subagentExtensionPaths: host.config.subagentExtensionPaths,
+        subagentExtensionPaths: (() => {
+          const capsule = resolveRunCapsule(exec, args);
+          return capsule
+            ? ensurePolicyGateOnPaths(host.config.subagentExtensionPaths)
+            : host.config.subagentExtensionPaths;
+        })(),
+        capsule: resolveRunCapsule(exec, args),
+        onPolicyDenied: (event: PolicyDeniedEvent) => {
+          // P1：HMAC 签名后写 sidecar，并把同一条写入主运行 snapshot.logs（可持久化）。
+          const signed = signPolicyDenied(host.config.cwd, event);
+          const runsDir = workflowProjectPaths(host.config.cwd).runsDir;
+          const wrote = appendPolicyDenied(
+            { appendFileSync, existsSync, readFileSync } as Parameters<typeof appendPolicyDenied>[0],
+            runsDir,
+            managed.runId,
+            signed,
+          );
+          const mainLine = `policy.denied [${signed.cardId}] task=${signed.taskKey} ${signed.toolName}: ${signed.reason}`;
+          managed.snapshot.logs.push(sanitizeRenderText(mainLine));
+          if (!wrote) {
+            const failMsg = `policy.denied WRITE FAILED [${signed.cardId}] ${signed.toolName}: ${signed.reason}`;
+            managed.snapshot.logs.push(sanitizeRenderText(failMsg));
+            host.emitLive(managed, "log", {
+              runId: managed.runId,
+              message: failMsg,
+            });
+            console.warn(
+              `[workflow-manager] policy.denied sidecar write failed for run ${managed.runId}`,
+            );
+          }
+          host.emitLive(managed, "policyDenied", {
+            runId: managed.runId,
+            capsuleId: signed.capsuleId,
+            taskKey: signed.taskKey,
+            cardId: signed.cardId,
+            reason: signed.reason,
+            toolName: signed.toolName,
+            at: signed.at,
+          });
+          host.emitLive(managed, "log", {
+            runId: managed.runId,
+            message: mainLine,
+          });
+          host.schedulePersist(managed);
+        },
         parentSessionFile: managed.parentSessionFile,
         signal: managed.controller.signal,
         concurrency: resolvedConcurrency,
@@ -568,3 +623,18 @@ export async function executeManagedRun(
       }
     }
   }
+
+
+/** 从 ExecOptions 或 args.capsuleId 解析 capsule（整卡优先）。
+ *  args 含 capsuleId 时读失败必须抛错——禁止静默裸奔。
+ */
+function resolveRunCapsule(exec: ExecOptions, args: unknown): DispatchCapsule | undefined {
+  if (exec.capsule && exec.capsule.v === 1) return exec.capsule;
+  const id =
+    args && typeof args === "object" && args !== null && "capsuleId" in args
+      ? String((args as { capsuleId?: unknown }).capsuleId ?? "")
+      : "";
+  if (!id.trim()) return undefined;
+  // 有 capsuleId → fail-closed（非法 id / 缺失 / 损坏一律抛）
+  return loadCapsuleById(capsulesDir(), id);
+}

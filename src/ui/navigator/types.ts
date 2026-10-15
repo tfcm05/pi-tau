@@ -3,7 +3,7 @@
 import type { AgentUsage } from "../../agents/agent/index.js";
 import type { SavedWorkflow } from "../../infra/persistence/saved.js";
 
-export type ViewKind = "runs" | "phases" | "agents" | "detail" | "savedDetail";
+export type ViewKind = "runs" | "phases" | "agents" | "detail" | "savedDetail" | "timeline";
 
 export type ItemKind = "run" | "saved";
 export type NavigatorInputMode = "browse" | "filter" | "rename" | "confirm";
@@ -45,6 +45,10 @@ export interface RunRow {
   /** 显示的数字含字符启发式估算——展示需加 "~" 前缀。 */
   estimated: boolean;
   cost: number;
+  /** P1：存在 policy.denied（列表红条）。 */
+  policyDenied?: boolean;
+  /** 最近一次 denied 的 cardId（钉卡）。 */
+  deniedCardId?: string;
 }
 export interface PhaseRow {
   title: string;

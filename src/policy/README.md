@@ -1,0 +1,72 @@
+# `src/policy/` — 可证明分发（Provable Dispatch）
+
+子代理侧的**任务卡闸门**：与 `plan/policy`（只罩规划主会话）解耦。批准分发时签发
+`DispatchCapsule`，每个 `agent()` 启动前密封 `TaskPolicy`，经 fail-closed 的
+policy-gate 扩展在 `tool_call` 上执行。
+
+## 做什么
+
+| 概念 | 作用 |
+| --- | --- |
+| **Capsule** | 批准瞬间钉住的分发信封：`planId@rev`、脚本哈希、`scriptRev`、逐任务 `TaskPolicy` |
+| **Fail-closed gate** | 缺 gate 扩展、缺密封、capsule/策略哈希漂移 → **禁止** `agent()` 启动，不降级放行 |
+| **Sealed TaskPolicy** | 每 task 写盘密封；子会话 bySession 绑定，运行期复核 `contentSha256` / `policySha256` |
+| **policy.denied** | 权威拒绝写入 sidecar（`<runId>.policy.jsonl`，可选本地 HMAC）；主 logs 若出现同名前缀只算 claim（log-only），不升格 |
+| **scriptRev confirm** | resume / Fork 时脚本哈希相对批准时漂移 → 有 UI 则 `ui.confirm`，无 UI 则失败 |
+
+路径 A（本里程碑）：`subagentExtensionPaths` + policy-gate。  
+路径 B（`customTools` 双轨）见 `path-b-todo.ts`，标为 **TODO(P1.5)**，刻意未做。
+
+## 与 `/plan unlock` 的双轨
+
+| 面 | 谁 | 放开什么 |
+| --- | --- | --- |
+| `/plan unlock` | **仅规划主会话** | 主会话 bash / 写入钩子（`session.allowPermission`） |
+| TaskPolicy | **分发后的子代理** | 写进 capsule，运行期按密封策略执行；**没有** `inherit-unlock`，主会话 unlock **不会**传给子代理 |
+
+主会话放开 ≠ 子代理放开。详见 [`../plan/README.md`](../plan/README.md)。
+
+## 路径闸：字面量 / token 级（已知上限）
+
+闸门对 bash 命令串做**静态 token** 抽取与模式匹配，**不是** bash AST / 完整 shell 求值。
+
+**已覆盖（P0/P1 对抗测钉死的字面向量）示例：**
+
+- 相对敏感读写：`cat .env`、`tee .env`、相对 `.ssh/…`、`$HOME`/`~/` 展开后敏感路径
+- 写目标：`>` / `tee` / `cp|mv` 末参 / `dd of=`
+- 未解析间接：命令里出现 `$var` / ANSI-C `$''` / `$(…)` / 反引号 → 在 worktree-only / readonly-probe 下 **deny**
+- `bash|sh|zsh -c`：整段 `-c` 进不良模式；`-c` 串内含 `$` 等 → deny
+
+因此路径闸不能理解成「任意 bash 间接 / 任意 `-c` 变体都已证明」。已知仍可能 **ALLOW** 的缝（P1.1）：
+
+| 形态 | 说明 |
+| --- | --- |
+| `bash -lc "…"` / `bash --noprofile -c "…"` | shell 与 `-c` 之间插了 flag，当前正则未覆盖 |
+| `/bin/bash -c "…"` | 绝对路径解释器未按短名匹配 |
+| `dash -c "…"` | 未列入 bash\|sh\|zsh |
+| 纯 glob / 编码替身未落进已抽 token | 例如复杂 printf 编码，视具体串而定 |
+
+HMAC 与 Studio 红条：**本地同权**防手滑/无钥篡改，**不是**跨信任边界证明。权威拒绝 = sidecar 且校验 `ok`；主 logs 前缀只算 `policy.denied.claim`（log-only），不点亮已校验红条。
+
+## 文件分工
+
+| 文件 | 职责 |
+| --- | --- |
+| `capsule.ts` | 签发 / 落盘 / 加载 capsule（UUID 净化、读失败抛错） |
+| `derive.ts` | 从计划产物推导 TaskPolicy |
+| `seal.ts` / `bind.ts` | 密封写盘；bySession 绑定 |
+| `prepare-agent.ts` | `agent()` 前：断言 gate、密封、哈希复核 |
+| `enforce.ts` | 纯判定：工具名 / 路径 / bash / 网络 |
+| `gate-extension.ts` | 子会话 `tool_call` 钩子 |
+| `journal.ts` / `hmac.ts` | denied sidecar；本地 HMAC 签验 |
+| `script-rev.ts` | 脚本哈希漂移确认 |
+| `path-b-todo.ts` | Path B 占位（P1.5） |
+| `assert.ts` / `paths.ts` / `hash.ts` / `types.ts` | 断言、gate 路径、哈希、类型 |
+
+## 依赖
+
+- → `infra/persistence`（runs 目录）、`infra/net/public-url`、`infra/runtime/errors`
+- ← `workflow/agent-call`（prepare）、`plan/artefact`（签发）、`ui/navigator/studio`（只读 sidecar）
+- **不**与 `plan/policy` 共用判定函数
+
+启动探测里的工厂 mock **不等于**「真子会话已加载 gate」；受管路径靠 ensure + 路径相等断言，真会话探测仍 defer。

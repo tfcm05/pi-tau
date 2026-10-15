@@ -241,6 +241,12 @@ export function createWorkflowTool(options: WorkflowToolOptions = {}): ToolDefin
       }
       if (params.resumeFromRunId) {
         const runId = params.resumeFromRunId;
+        // P1 scriptRev：有 UI 时用 ui.confirm；无 UI → assertScriptRevOrConfirm fail-closed。
+        const uiConfirm =
+          (ctx as CheckpointUiContext | undefined)?.hasUI && (ctx as CheckpointUiContext).ui?.confirm
+            ? async (message: string) =>
+                Boolean(await (ctx as CheckpointUiContext).ui!.confirm!("Script revision", message))
+            : undefined;
         const resumed = await manager.resume(runId, {
           script,
           args: params.args,
@@ -248,6 +254,7 @@ export function createWorkflowTool(options: WorkflowToolOptions = {}): ToolDefin
           // maxAgents（见 WorkflowManager.resume）。
           maxAgents: params.maxAgents,
           resumeMode: params.resumeMode,
+          confirm: uiConfirm,
         });
         if (!resumed) {
           throw new Error(resumeFailureText(manager, runId, params.maxAgents));

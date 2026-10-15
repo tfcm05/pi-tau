@@ -78,6 +78,8 @@ test("materialize 产出 saved 名、脚本与 args.planRef", () => {
   );
   const pack = materializePlan(doc);
   assert.equal(pack.savedName, savedNameForPlan("demo-plan"));
+  assert.ok(pack.capsule?.capsuleId);
+  assert.equal(pack.args.capsuleId, pack.capsule?.capsuleId);
   assert.equal(pack.planRef.rev, 4);
   assert.equal((pack.args.planRef as { planId: string }).planId, "demo-plan");
   assert.equal(pack.tokenBudget, 12000);

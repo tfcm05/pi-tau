@@ -28,6 +28,13 @@ import {
   replayGeneration,
   resolveResumeMode,
 } from "../resume-policy.js";
+import {
+  prepareAgentPolicyGate,
+  runWithPolicySeal,
+  bindPolicySession,
+  unbindPolicySession,
+  onPolicyDenied,
+} from "../../policy/index.js";
 // 仅类型导入（编译期擦除），避免与 run.ts 形成运行时循环依赖。
 import type { RuntimeState } from "../run.js";
 
@@ -319,6 +326,8 @@ export function createAgentImpl(ctx: AgentCallerContext): (
           let onExternalAbort: (() => void) | undefined;
           let onRunFatal: (() => void) | undefined;
           let runPromise: Promise<unknown> | undefined;
+          let policyUnsub: (() => void) | undefined;
+          let policySessionId: string | undefined;
           try {
             throwIfAborted();
             // 此 agent 自己的扇出在本次调用排队于限流器之后已超 maxAgents，
@@ -342,78 +351,111 @@ export function createAgentImpl(ctx: AgentCallerContext): (
               onRunFatal = () => agentController.abort();
               shared.runFatalController.signal.addEventListener("abort", onRunFatal, { once: true });
             }
-            runPromise = agentRunner.run(prompt, {
-              label,
-              // 持久化会话的可识别名称（persistAgentSessions），线程会话
-              // 额外带上线程名以便区分。
-              sessionName: agentOptions.thread
-                ? `workflow:${runId} thread:${agentOptions.thread}`
-                : `workflow:${runId} ${label}`,
-              schema: agentOptions.schema,
-              signal: agentController.signal,
-              instructions: buildAgentInstructions(assignedPhase, agentOptions, agentDef, resolvedIsolation),
-              model: modelSpec,
-              thinking: agentOptions.thinking ?? agentDef?.thinking,
-              tier: agentOptions.tier,
-              modelSource: agentOptions.model
-                ? "explicit"
-                : agentDef?.model
+            // P0：有 capsule → fail-closed 密封 + gate；无 capsule → 旧行为。
+            const capsule = options.capsule;
+            const taskKey =
+              (typeof agentOptions.taskKey === "string" && agentOptions.taskKey.trim()) || label;
+            let policyBinding: ReturnType<typeof prepareAgentPolicyGate>["binding"] | undefined;
+            if (capsule) {
+              // prepared.extensionPaths 与 loader 共用同一份确保列表（绝对路径相等）；
+              // 不得丢弃 prepared 结果——断言 loader 路径含真 gate。
+              const prepared = prepareAgentPolicyGate({
+                capsule,
+                taskKey,
+                runId,
+                cwd: runCwd ?? baseCwd,
+                projectRoot: baseCwd,
+                subagentExtensionPaths: options.subagentExtensionPaths,
+                loaderExtensionPaths: options.subagentExtensionPaths,
+              });
+              policyBinding = prepared.binding;
+              // 将确保后的路径回写到 options，供同运行后续 agent 与诊断一致
+              (options as { subagentExtensionPaths?: string[] }).subagentExtensionPaths =
+                prepared.extensionPaths;
+              policyUnsub = onPolicyDenied((event) => options.onPolicyDenied?.(event));
+            }
+
+            const invokeRunner = () =>
+              agentRunner.run(prompt, {
+                label,
+                // 持久化会话的可识别名称（persistAgentSessions），线程会话
+                // 额外带上线程名以便区分。
+                sessionName: agentOptions.thread
+                  ? `workflow:${runId} thread:${agentOptions.thread}`
+                  : `workflow:${runId} ${label}`,
+                schema: agentOptions.schema,
+                signal: agentController.signal,
+                instructions: buildAgentInstructions(assignedPhase, agentOptions, agentDef, resolvedIsolation),
+                model: modelSpec,
+                thinking: agentOptions.thinking ?? agentDef?.thinking,
+                tier: agentOptions.tier,
+                modelSource: agentOptions.model
                   ? "explicit"
-                  : agentOptions.tier
-                    ? "tier"
-                    : modelSpec
-                      ? "phase"
-                      : undefined,
-              modelRegistry: options.modelRegistry,
-              toolNames: agentDef?.tools,
-              disallowedToolNames: agentDef?.disallowedTools,
-              skillNames: agentDef?.skills,
-              // 调用点 userId 优先于 agentType 定义的。
-              userId: agentOptions.userId ?? agentDef?.userId,
-              // 每 agent 存储工具按运行唯一的 deltaKey 跟踪写入，增量可被记录
-              // 并在恢复时正确重放，即使嵌套 workflow() 与父级并行共享此存储。
-              systemTools: createAgentStoreTools(store, deltaKey),
-              cwd: runCwd,
-              onModelResolved: (id: string) => {
-                // 排水封口后的迟到观测：本运行的 store 已销毁、manager 已归档，
-                // 这些事件会打到已死的运行上。立即丢弃。
-                if (shared.agentCallbacksClosed) return;
-                displayModel = id;
-                // 更正 /workflows 里仍在跑的 agent 所显示的模型。onAgentEnd 带同一值，后续订阅与落盘快照一致。
-                options.onAgentModel?.({ id: deltaKey, label, phase: assignedPhase, model: id });
-              },
-              onModelFallback: ({
-                tier,
-                requestedSpec,
-                source,
-              }: {
-                tier: string;
-                requestedSpec: string;
-                source: ImplicitModelRoute;
-              }) => {
-                // 未指定档位时回退会话默认，应记入本运行的日志/事件，不能只 console.warn。
-                if (shared.agentCallbacksClosed) return;
-                // 显式 model/tier 会抛 MODEL_NOT_FOUND，到不了这里。
-                // 按路由措辞：inheritMainModel 降级时不能报成"medium 档"，
-                // 否则用户会去查一个根本没生效的配置。
-                log(
-                  source === "inherit-main"
-                    ? `session main model "${requestedSpec}" unavailable — using the session default`
-                    : `default "${tier}" tier model "${requestedSpec}" unavailable — using the session default`,
-                );
-              },
-              onUsageProgress: attemptUsage.reportProgress,
-              onUsage: attemptUsage.reportTerminal,
-              onSessionCreated: ({ sessionId, sessionFile }: { sessionId: string; sessionFile?: string }) => {
-                if (shared.agentCallbacksClosed) return;
-                options.onAgentSession?.({ callId: deltaKey, sessionId, sessionFile });
-              },
-              onHistory: (history: AgentHistoryEntry[]) => {
-                if (shared.agentCallbacksClosed) return;
-                options.onAgentHistory?.({ id: deltaKey, label, phase: assignedPhase, history });
-              },
-              thread: agentOptions.thread,
-            });
+                  : agentDef?.model
+                    ? "explicit"
+                    : agentOptions.tier
+                      ? "tier"
+                      : modelSpec
+                        ? "phase"
+                        : undefined,
+                modelRegistry: options.modelRegistry,
+                toolNames: agentDef?.tools,
+                disallowedToolNames: agentDef?.disallowedTools,
+                skillNames: agentDef?.skills,
+                // 调用点 userId 优先于 agentType 定义的。
+                userId: agentOptions.userId ?? agentDef?.userId,
+                // 每 agent 存储工具按运行唯一的 deltaKey 跟踪写入，增量可被记录
+                // 并在恢复时正确重放，即使嵌套 workflow() 与父级并行共享此存储。
+                systemTools: createAgentStoreTools(store, deltaKey),
+                cwd: runCwd,
+                onModelResolved: (id: string) => {
+                  // 排水封口后的迟到观测：本运行的 store 已销毁、manager 已归档，
+                  // 这些事件会打到已死的运行上。立即丢弃。
+                  if (shared.agentCallbacksClosed) return;
+                  displayModel = id;
+                  // 更正 /workflows 里仍在跑的 agent 所显示的模型。onAgentEnd 带同一值，后续订阅与落盘快照一致。
+                  options.onAgentModel?.({ id: deltaKey, label, phase: assignedPhase, model: id });
+                },
+                onModelFallback: ({
+                  tier,
+                  requestedSpec,
+                  source,
+                }: {
+                  tier: string;
+                  requestedSpec: string;
+                  source: ImplicitModelRoute;
+                }) => {
+                  // 未指定档位时回退会话默认，应记入本运行的日志/事件，不能只 console.warn。
+                  if (shared.agentCallbacksClosed) return;
+                  // 显式 model/tier 会抛 MODEL_NOT_FOUND，到不了这里。
+                  // 按路由措辞：inheritMainModel 降级时不能报成"medium 档"，
+                  // 否则用户会去查一个根本没生效的配置。
+                  log(
+                    source === "inherit-main"
+                      ? `session main model "${requestedSpec}" unavailable — using the session default`
+                      : `default "${tier}" tier model "${requestedSpec}" unavailable — using the session default`,
+                  );
+                },
+                onUsageProgress: attemptUsage.reportProgress,
+                onUsage: attemptUsage.reportTerminal,
+                onSessionCreated: ({ sessionId, sessionFile }: { sessionId: string; sessionFile?: string }) => {
+                  if (shared.agentCallbacksClosed) return;
+                  if (policyBinding) {
+                    policySessionId = sessionId;
+                    bindPolicySession(sessionId, policyBinding);
+                  }
+                  options.onAgentSession?.({ callId: deltaKey, sessionId, sessionFile });
+                },
+                onHistory: (history: AgentHistoryEntry[]) => {
+                  if (shared.agentCallbacksClosed) return;
+                  options.onAgentHistory?.({ id: deltaKey, label, phase: assignedPhase, history });
+                },
+                thread: agentOptions.thread,
+              });
+
+            runPromise = policyBinding
+              ? runWithPolicySeal(policyBinding, () => invokeRunner())
+              : invokeRunner();
             // 立即挂接拒绝处理器：超时的 run 可能先于超时 catch 等待其
             // teardown 结算用量之前拒绝。
             void runPromise.catch(() => undefined);
@@ -540,6 +582,12 @@ export function createAgentImpl(ctx: AgentCallerContext): (
             // 本次尝试已离开舞台：撤掉用量对账钩子。留在集合里会让下一轮尝试
             // 结算上一轮的账（并且若排水随后放弃，还会重复提交）。
             pendingUsageFinalizers.delete(finalizeAttemptUsage);
+            policyUnsub?.();
+            policyUnsub = undefined;
+            if (policySessionId) {
+              unbindPolicySession(policySessionId);
+              policySessionId = undefined;
+            }
           }
         }
         return null;
