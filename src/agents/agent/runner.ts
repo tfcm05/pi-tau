@@ -80,6 +80,7 @@ import {
 } from "../../policy/tool-surface.js";
 import {
   assertToolSandboxReady,
+  assertBaseOverrideDoesNotShadowSandbox,
   assertToolsDoNotShadowSandbox,
   buildSandboxCodingToolOptions,
   createToolSandboxContext,
@@ -358,11 +359,8 @@ export class WorkflowAgent {
       if (this.customBaseTools) assertToolsDoNotShadowSandbox(this.baseTools, "WorkflowAgent options.tools");
       assertToolsDoNotShadowSandbox(options.tools, "agent() opts.tools");
       assertToolsDoNotShadowSandbox(options.systemTools, "agent() systemTools");
-      assertToolsDoNotShadowSandbox(
-        Object.keys(
-          (this.sessionOptions as { baseToolsOverride?: Record<string, unknown> }).baseToolsOverride ?? {},
-        ).map((name) => ({ name })),
-        "session.baseToolsOverride",
+      assertBaseOverrideDoesNotShadowSandbox(
+        (this.sessionOptions as { baseToolsOverride?: Record<string, unknown> }).baseToolsOverride,
       );
       await assertToolSandboxReady(sandboxMode);
       const sandboxCtx = createToolSandboxContext({ mode: sandboxMode, binding: activeSeal });

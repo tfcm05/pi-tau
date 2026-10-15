@@ -15,7 +15,8 @@ policy-gate 扩展在 `tool_call` 上执行。
 | **scriptRev confirm** | resume / Fork 时脚本哈希相对批准时漂移 → 有 UI 则 `ui.confirm`，无 UI 则失败 |
 
 路径 A：`subagentExtensionPaths` + policy-gate（`tool_call`）。  
-Path B（P1.5，已落地）：ALS 密封时包装 WorkflowAgent → session 的 `customTools.execute`；与 Path A 共用 `evaluateSealedToolCall`（`decide.ts`）。覆盖面见下方「Path B」。
+Path B（P1.5，已落地）：ALS 密封时包装 WorkflowAgent → session 的 `customTools.execute`；与 Path A 共用 `evaluateSealedToolCall`（`decide.ts`）。覆盖面见下方「Path B」。  
+P3：agent 循环 `beforeToolCall` 守卫挡住包装面之外的工具；opt-in 工具沙箱。见下方「P3」两节。
 
 ## 与 `/plan unlock` 的双轨
 
@@ -63,7 +64,9 @@ HMAC 与 Studio 红条：**本地同权**防手滑/无钥篡改，**不是**跨�
 | `journal.ts` / `hmac.ts` | denied sidecar；本地 HMAC 签验 |
 | `script-rev.ts` | 脚本哈希漂移确认 |
 | `path-b.ts` | Path B：`customTools.execute` 包装（ALS 才 wrap） |
-| `decide.ts` | Path A/B 共用密封判定入口 |
+| `decide.ts` | Path A/B 共用密封判定入口；`loadVerifiedSealedPolicy`（读密封并钉扎身份 + 哈希） |
+| `tool-surface.ts` | P3：`beforeToolCall` 守卫（工具面 = 已包装 customTools）、`baseToolsOverride` 包装 |
+| `tool-sandbox.ts` | P3：opt-in 工具沙箱（bash 子进程 / 容器；read/write/edit realpath 限根） |
 | `assert.ts` / `paths.ts` / `hash.ts` / `types.ts` | 断言、gate 路径、哈希、类型 |
 
 ## Path B（P1.5）— customTools 双轨
@@ -78,10 +81,44 @@ createCodingTools 的 read/bash/…、options.tools、systemTools、structured_o
 `sessionOptions.customTools` 不能盖掉该包装表（钉在 spread 之后）。
 
 **未覆盖（勿理解为已证明）：**
-- 仅经扩展 `registerTool`、未进本包 customTools 的工具（仍只靠 Path A）
-- 宿主 MCP / `baseToolsOverride` 若未进本包列表
-- 包装前泄漏的原始 `ToolDefinition` 引用（调用方责任）
+- 包装前泄漏的原始 `ToolDefinition` 引用（宿主代码直接调用，调用方责任）
+- 嵌套 `ctx.executeTool`（走 session 私有 `_beforeToolCall`，不经 P3 守卫；目标若是已包装工具仍被拦）
 - 任意 `execute` 入口 / 任意绕过 session customTools 的旁路
+
+`registerTool` / 宿主 MCP / 未包装内置工具现由 P3 守卫挡住（见下）。
+
+## P3 — Path B 旁路守卫（`tool-surface.ts`）
+
+1. **钉死绑定：** `maybeWrapToolsForActiveSeal` 把 ALS 绑定放进包装闭包，`execute` 期优先用它；离开 ALS 或 AgentTool 没有 ctx 时不再落到「无绑定放行」。
+2. **工具面守卫：** `createAgentSession` 返回后、首次 `prompt` 前，经 accessor 在 `session.agent.beforeToolCall` 最前面装守卫：调用名不在「已包装 customTools」集合里 → `block` + `policy.denied`，并尽力从 active 列表摘除。之后对 `agent.beforeToolCall` 的赋值只换内层 hook，摘不掉守卫。缺 `session.agent` / 装失败 / 重复安装 → 抛错（fail-closed）。
+3. **已包装的定义：** 集合只认通过 `isPathBWrapped` 的 customTools；会话能给出注册表定义（`getToolDefinition`）时，还要求注册表里那个名字对应的定义本身带包装标记，否则剔除。会话缺该方法或该名字未注册 → 跳过复核并 `console.warn`（报告里 `registryUnconfirmed`），退回仅按已包装 customTools 名字信任。
+4. **挡住的：** `registerTool` 注册的工具、宿主 MCP 工具、未被 customTools 覆盖的内置工具（真 `AgentSession` 上实测：customTools 缺 `bash` 时内置 `bash/edit/write` 仍 active，守卫会摘除并拒绝）。同名的 `registerTool` 不会覆盖已包装的 customTools（SDK 1.2.0 的注册顺序，有单测钉住）。
+5. **`baseToolsOverride`：** pi SDK 1.2.0 的 `createAgentSession` **不转发**该字段，等于无效；它的键**不计入**已覆盖集合，同名内置工具照样被守卫拒绝。`sealBaseToolsOverride` 只对会转发该字段的宿主工厂有意义（按 record key 钉名并包 `execute`）；`runner` 会对「不在已包装面内」的 override 键 `console.warn`。
+
+**限制：** 嵌套 `ctx.executeTool` 不经守卫；宿主直接持有的原始工具引用不受约束；守卫只判「是否在已包装面内」，内容判定仍由 Path A/B 的 `evaluateSealedToolCall` 负责；`isSensitivePath` 词法表有缺口（`.git/*`、`.npmrc`、`id_rsa`、`.aws/credentials` 不算敏感）。
+
+## P3 — opt-in 工具沙箱（`tool-sandbox.ts`）
+
+`DW_TOOL_SANDBOX=subprocess|container`（别名 `process`/`fork`、`docker`；`off`/`0`/`false`/`none` 关）或 `WorkflowAgentOptions.toolSandbox`，选项优先于环境变量；未识别的值抛错，不当作 `off`。只有宿主能设，脚本不能改。经 SDK 的 `operations` 接缝接入 `createCodingTools`，不改原工具的截断与渲染语义。
+
+**前置（任一不满足即抛错，不降级）：** 有密封绑定（仅受管 `agent()`）；`container` 需 docker CLI 且**本地已有**镜像（`--pull=never`；镜像取 `DW_TOOL_DOCKER_IMAGE`，其次 `DW_ORCHESTRATOR_DOCKER_IMAGE`，默认 `node:20-bookworm-slim`，须含 `bash`）；容器根路径合格；`options.tools` / `systemTools` / 构造期 tools / `baseToolsOverride` 键里没有与 `read`/`bash`/`write`/`edit` 同名的工具（否则会盖掉沙箱版）。
+
+**`bash`：**
+- `subprocess`：`/bin/bash -c` 起独立进程组；env 走 `buildOrchestratorChildEnv` 白名单；`HOME`/`TMPDIR` 指向一次性空目录；cwd 先 realpath，必须落在密封读写根内且不是敏感路径；执行期重新校验密封（漂移则不跑）。超时 / abort / 输出超 32MiB 杀整组；没给 timeout 默认 600 秒（调用方给的值不受此约束，超过 `setTimeout` 上限会被钳住）。命令 `exit` 后给 stdio 250ms 排空，再清扫**同进程组**并销毁管道。
+- `container`：`docker run --rm --network none --pull=never --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --read-only --tmpfs /tmp --user uid:gid`；写根 rw、读根 ro，`.git` / `.husky` / `.githooks`（写根下已存在的一级目录，symlink 则抛错）叠只读；容器 env 只有显式 `-e`。docker CLI 进程自己拿 `PATH` 加 `DOCKER_HOST` / `DOCKER_CONFIG` / `DOCKER_CONTEXT` / `DOCKER_TLS_VERIFY` / `DOCKER_CERT_PATH` / `XDG_RUNTIME_DIR` / `HOME`（`dockerClientEnv`），这些不进容器。根路径含 `:` `,` 引号 / 换行、非绝对、精确等于 `/` `/etc` `/usr` `/home` 等顶层目录、tmpdir、或会暴露 `HOME` → 抛错。
+
+**`read` / `write` / `edit`：** 宿主进程内 realpath 限根（读：读写根；写 / 编辑：写根），realpath 或原路径命中敏感判定即拒；打开用 `O_NOFOLLOW | O_NONBLOCK`，非常规文件（FIFO 等）拒；写 / 编辑先不截断、`fstat` 通过且 `nlink==1` 才截断写入。拒绝时 emit `policy.denied`。
+
+**诚实上限：**
+- `subprocess` 没有 OS 级文件系统 / 网络隔离，同 UID 命令可读 cwd 之外的路径、发起网络；它只是受限 env 的子进程，**不是**隔离边界。
+- 清扫只覆盖同进程组：`setsid` / `setsid -f` / 双 fork 脱离的后台进程会存活（有测试固定这一点）；exit 后超过 grace 才产生的后台输出会丢。
+- `container` 的写根是 rw 挂载，容器内写入**落在宿主磁盘上**；只读叠加仅覆盖已存在的一级 `.git`/`.husky`/`.githooks`，嵌套仓库、`node_modules/.husky`、容器内新建的 `.git`（如 `git init` 写出 `.git/config`）不在其内；`package.json` scripts、`Makefile`、`.vscode`、`.envrc`、CI 配置仍可写；根内 `.env` 在容器里可见。`.git` 叠只读后，容器内 `git commit` 等写操作会失败。
+- 容器根黑名单只做精确匹配，`/etc/ssh`、`/var/lib`、`$HOME/.ssh` 仍可被 rw 挂入；根来自已密封的 TaskPolicy，这是纵深防御，不是对敏感目录的完整拦截。`DOCKER_HOST` 指向远端 daemon 时，`-v` 路径按远端主机解析。
+- 容器网络恒为 none，比 `public-http` / `allowlist` 更严（没有代理实现）。无 `--memory` / `--cpus`；`docker kill` 是 fire-and-forget。
+- 容器路径只测过参数与注入的 spawn，**没有在真实 docker 上跑过**。
+- 读写类工具是宿主进程内限根，不是子进程执行；realpath 检查与 open 之间有目录级竞态（`O_NOFOLLOW` 只管最后一段）；读不拒 `nlink>1`（pnpm 式硬链接依赖树会误伤），硬链接可能读到同盘根外文件内容。
+- 沙箱模式下保留的宿主构造期基础工具（如 `grep`/`find`/`ls`）仍在宿主进程内执行，只经 Path B 词法判定，symlink 可越根。
+- 嵌套 `ctx.executeTool` 与宿主持有的原始工具引用不在 P3 守卫范围；`isSensitivePath` 词法表缺口同上。
 
 ## E2 — 真 host loader
 

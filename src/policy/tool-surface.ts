@@ -12,6 +12,8 @@
  *   仍会被守卫拒绝（fail-closed，宁可误拒）。
  *
  * 硬上限（不写成已证明）：
+ * - 注册表复核在会话缺 `getToolDefinition` 或该名字未注册时被跳过（`console.warn` + 报告
+ *   `registryUnconfirmed`），此时退回「仅按已包装 customTools 名字信任」。
  * - 守卫挂在 `session.agent.beforeToolCall`；`ctx.executeTool` 嵌套调用走 session 私有
  *   `_beforeToolCall`，不经此处——嵌套目标若是已包装工具仍被 Path B 拦，MCP/registerTool 嵌套目标漏。
  * - 宿主代码直接持有的原始 ToolDefinition 引用不受约束（非模型调用）。
@@ -109,6 +111,8 @@ function emitSurfaceDenied(binding: PolicySealBinding, toolName: string): string
 export interface SealedSurfaceReport {
   /** 已从 active 列表摘除的工具名（守卫仍是硬闸）。 */
   deactivated: string[];
+  /** 未能做注册表复核的 covered 名（会话无 getToolDefinition，或该名字未注册）；退回按 customTools 名字信任。 */
+  registryUnconfirmed: string[];
 }
 
 /**
@@ -140,6 +144,7 @@ export function installSealedToolSurfaceGuard(
   const { binding } = options;
   const covered = new Set(options.covered);
   // 注册表确认：会话里该名字的定义若不是已包装对象（被别的来源顶替），不再信任该名字。
+  const registryUnconfirmed: string[] = [];
   if (typeof s.getToolDefinition === "function") {
     for (const name of [...covered]) {
       let def: unknown;
@@ -148,8 +153,17 @@ export function installSealedToolSurfaceGuard(
       } catch {
         def = undefined;
       }
-      if (def !== undefined && !isPathBWrapped(def)) covered.delete(name);
+      if (def === undefined) registryUnconfirmed.push(name);
+      else if (!isPathBWrapped(def)) covered.delete(name);
     }
+  } else {
+    registryUnconfirmed.push(...covered);
+  }
+  if (registryUnconfirmed.length) {
+    // 复核被跳过：只剩「customTools 里包装过」这一层信任。可见，不静默。
+    console.warn(
+      `[workflow] 密封运行：工具面守卫无法用会话注册表复核 ${registryUnconfirmed.join(", ")}（getToolDefinition 缺失或该名字未注册）；退回仅按已包装 customTools 名字信任`,
+    );
   }
   let inner = agent.beforeToolCall;
 
@@ -193,7 +207,7 @@ export function installSealedToolSurfaceGuard(
   } catch {
     // 摘除是尽力而为；硬闸是上面的守卫。
   }
-  return { deactivated };
+  return { deactivated, registryUnconfirmed };
 }
 
 export function isSurfaceGuarded(session: unknown): boolean {

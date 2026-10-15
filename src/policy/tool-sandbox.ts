@@ -26,6 +26,16 @@
  *   `.git` 叠只读意味着容器内 `git commit` 等写操作会失败。
  * - container 网络恒 none，比 net=public-http/allowlist 更严（无代理实现，不能精确放行）。
  *   DOCKER_HOST 指向远端 daemon 时，`-v` 路径按远端主机解析。
+ * - container 的只读叠加只覆盖 rw 根下**已存在**的一级 `.git` / `.husky` / `.githooks`：嵌套仓库
+ *   （`sub/.git`、submodule）、`node_modules/.husky`、以及容器内之后新建的 `.git`（如 `git init`
+ *   写出 `.git/config` 的 fsmonitor/sshCommand）都不在保护内。
+ * - container 根黑名单只做**精确匹配**（`/`、`/etc`、`/usr`、`/home`、tmpdir、HOME 及其祖先等）：
+ *   `/etc/ssh`、`/var/lib`、`$HOME/.ssh` 这类更深的路径仍可被 rw 挂入。根来自已密封的 TaskPolicy，
+ *   这是纵深防御，不是对敏感目录的完整拦截。
+ * - 沙箱模式下保留的宿主构造期基础工具（如 grep/find/ls）仍在宿主进程内执行，**不**受本文件的
+ *   realpath / O_NOFOLLOW 约束，只靠 Path B 的词法判定（symlink 可越根）。
+ * - exit 后超过 grace（250ms）才产生的后台输出会丢（管道已销毁）。
+ * - 调用方给的 timeout 不受 defaultTimeoutSec 约束（它只是缺省）；超大值会被钳到 setTimeout 上限。
  * - baseToolsOverride 不在本模块范围；pi SDK 1.2.0 不转发它（见 tool-surface.ts）。
  * - realpath 校验与 open 之间存在目录级竞态（O_NOFOLLOW 只管最后一段）。
  * - 读不拒 `nlink>1`（pnpm 等硬链接依赖树会误伤）；硬链接读可读到同盘根外文件内容。
@@ -55,6 +65,8 @@ export const SANDBOXED_TOOL_NAMES = ["bash", "read", "write", "edit"] as const;
 const DEFAULT_MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
 /** 调用方没给 timeout 时的 wall 上限（SDK 工具本身无默认超时；沙箱不允许无限挂）。 */
 const DEFAULT_WALL_TIMEOUT_SEC = 600;
+/** setTimeout 延迟上限（2^31-1 ms）；更大的值会被 Node 截成 1ms 而立即超时。 */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 /** 命令 exit 后等 stdio 排空的时间；之后清扫进程组并销毁管道。 */
 const EXIT_STDIO_GRACE_MS = 250;
 /** 容器内叠只读的宿主可执行目录（root 下一级）。 */
@@ -80,6 +92,14 @@ export function resolveToolSandboxMode(
   if (raw === "subprocess" || raw === "process" || raw === "fork") return "subprocess";
   if (raw === "container" || raw === "docker") return "container";
   throw modeError(`unknown tool sandbox mode "${raw}" (expected off|subprocess|container)`);
+}
+
+/** L4：`sessionOptions.baseToolsOverride` 的键若与沙箱接管的名字重名 → 拒（会替换沙箱版）。 */
+export function assertBaseOverrideDoesNotShadowSandbox(override: Record<string, unknown> | undefined): void {
+  assertToolsDoNotShadowSandbox(
+    Object.keys(override ?? {}).map((name) => ({ name })),
+    "session.baseToolsOverride",
+  );
 }
 
 /** 注入的工具若与沙箱接管的名字重名，会盖掉沙箱版本 → 拒绝。 */
@@ -440,7 +460,7 @@ export function createSandboxedBashOperations(
       }
       // 没给 timeout 也要有限上限（SDK 工具默认无超时；沙箱不允许无限挂）。
       const effectiveTimeoutSec = timeout ?? ctx.defaultTimeoutSec;
-      const timeoutMs = effectiveTimeoutSec * 1000;
+      const timeoutMs = Math.min(effectiveTimeoutSec * 1000, MAX_TIMER_MS);
       const roots = [...ctx.readRoots, ...ctx.writeRoots];
       const realCwd = confine(ctx, "bash", cwd, roots, "cwd");
 
