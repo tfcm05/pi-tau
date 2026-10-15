@@ -15,6 +15,7 @@ export {
   pathUnderRoots,
   isSensitivePath,
   extractBashPaths,
+  extractBashWriteTargets,
   type PolicyDecision,
 } from "./enforce.js";
 export {

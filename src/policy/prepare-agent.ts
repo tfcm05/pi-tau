@@ -56,10 +56,10 @@ export function prepareAgentPolicyGate(options: {
   const extensionPaths = ensurePolicyGateOnPaths(options.subagentExtensionPaths);
   const gatePath = resolvePolicyGateExtensionPath();
   assertGateExtensionConfigured(extensionPaths, gatePath);
-  // loader 实际使用的列表必须也能通过同一断言
-  const loaderPaths = options.loaderExtensionPaths ?? options.subagentExtensionPaths;
-  if (loaderPaths !== undefined) {
-    assertGateExtensionConfigured(ensurePolicyGateOnPaths(loaderPaths), gatePath);
+  // R2-B：loader 列表必须**未经 ensure** 就能通过断言。
+  // 先 ensure 再断言会假绿（测不出「loader 丢了 gate」）。
+  if (options.loaderExtensionPaths !== undefined) {
+    assertGateExtensionConfigured(options.loaderExtensionPaths, gatePath);
   }
   assertPolicyGateHandlersRegistered();
 

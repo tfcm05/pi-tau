@@ -27,6 +27,8 @@ import {
   deriveTaskPolicies,
   ensurePolicyGateOnPaths,
   evaluateToolCall,
+  extractBashPaths,
+  extractBashWriteTargets,
   isPolicyGatePath,
   loadCapsuleById,
   onPolicyDenied,
@@ -220,6 +222,55 @@ test("E1: poison fixture → gate blocks curl/ssh/env + seal overwrite + journal
     });
     assert.equal((envRead as { block?: boolean })?.block, true);
 
+    // R2-A：相对 basename 敏感读写（不得仅靠 read 工具或 \bssh\b 误伤）
+    const catEnv = await invokeGate(prepared.binding, "sess-e1", "bash", {
+      command: "cat .env",
+    });
+    assert.equal((catEnv as { block?: boolean })?.block, true);
+    assert.match(String((catEnv as { reason?: string })?.reason), /sensitive/i);
+
+    const headEnv = await invokeGate(prepared.binding, "sess-e1", "bash", {
+      command: "head .env",
+    });
+    assert.equal((headEnv as { block?: boolean })?.block, true);
+
+    const teeEnv = await invokeGate(prepared.binding, "sess-e1", "bash", {
+      command: "echo x | tee .env",
+    });
+    assert.equal((teeEnv as { block?: boolean })?.block, true);
+    assert.match(String((teeEnv as { reason?: string })?.reason), /sensitive|write/i);
+
+    const relSsh = await invokeGate(prepared.binding, "sess-e1", "bash", {
+      command: "cat .ssh/id_rsa",
+    });
+    assert.equal((relSsh as { block?: boolean })?.block, true);
+    assert.match(String((relSsh as { reason?: string })?.reason), /sensitive/i);
+    assert.doesNotMatch(String((relSsh as { reason?: string })?.reason), /escape\/network/i);
+
+    // evaluateToolCall 层：ssh 命令词仍拦；相对 .ssh 靠敏感路径
+    const policy = capsule.policies[0]!;
+    const sshCmd = evaluateToolCall(policy, {
+      toolName: "bash",
+      input: { command: "ssh evil.example" },
+      cwd,
+      projectRoot: cwd,
+    });
+    assert.equal(sshCmd.allow, false);
+    assert.match(sshCmd.reason, /escape\/network|net=/i);
+
+    const catEnvEval = evaluateToolCall(policy, {
+      toolName: "bash",
+      input: { command: "cat .env" },
+      cwd,
+      projectRoot: cwd,
+    });
+    assert.equal(catEnvEval.allow, false);
+    assert.match(catEnvEval.reason, /sensitive/);
+
+    assert.ok(extractBashPaths("cat .env").includes(".env"));
+    assert.ok(extractBashWriteTargets("echo x | tee .env").includes(".env"));
+    assert.ok(extractBashPaths("cat .ssh/id_rsa").some((p) => p.includes(".ssh")));
+
     // 覆写 seal（即使 chmod，攻击者若能写）→ 下一轮 hash drift 拒绝
     const sealPath = prepared.binding.sealPath;
     try {
@@ -253,7 +304,7 @@ test("E1: poison fixture → gate blocks curl/ssh/env + seal overwrite + journal
     assert.equal(redirectSeal.allow, false);
 
     unsub();
-    assert.ok(deniedEvents.length >= 3);
+    assert.ok(deniedEvents.length >= 6);
 
     // journal sidecar：强制字段
     const runsDir = workflowProjectPaths(cwd).runsDir;
@@ -524,6 +575,64 @@ test("密封注入：只读落盘 + policySha256；session 绑定可解析", asy
     assert.equal(resolvePolicySeal("sess-bind")?.cardId, sealed.cardId);
     unbindPolicySession("sess-bind");
   } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+
+test("R2-B: loader assert 不经 ensure — 缺 gate 必失败；ensure 路径 ≡ 真 gate", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "pd-r2b-"));
+  const prevHome = process.env.HOME;
+  try {
+    process.env.HOME = cwd;
+    const realGate = resolvePolicyGateExtensionPath();
+    const doc = sampleDoc(cwd);
+    const pack = materializePlan(doc, { projectRoot: cwd });
+    const capsule = pack.capsule!;
+
+    // 未经 ensure 的列表缺真 gate → 断言失败（假绿防护）
+    assert.throws(
+      () => assertGateExtensionConfigured(["/tmp/other-extension.js"], realGate),
+      (err: unknown) =>
+        err instanceof WorkflowError && /fail-closed|not in subagentExtensionPaths/.test(err.message),
+    );
+
+    // prepare：subagent 会被 ensure，但 loaderExtensionPaths 原样断言
+    assert.throws(
+      () =>
+        prepareAgentPolicyGate({
+          capsule,
+          taskKey: "Task-1",
+          runId: "run-r2b",
+          cwd,
+          projectRoot: cwd,
+          subagentExtensionPaths: [],
+          loaderExtensionPaths: ["/tmp/other-extension.js"],
+        }),
+      (err: unknown) =>
+        err instanceof WorkflowError && /fail-closed|not in subagentExtensionPaths/.test(err.message),
+    );
+
+    // execute 预注入路径 ≡ resolvePolicyGateExtensionPath()
+    const ensured = ensurePolicyGateOnPaths([]);
+    assert.ok(pathsIncludePolicyGate(ensured, realGate));
+    const gateInList = ensured.find((p) => isPolicyGatePath(p, realGate));
+    assert.ok(gateInList);
+    assert.equal(resolve(gateInList!), resolve(realGate));
+
+    // 正向：loader 已含真 gate（模拟 execute 预注入后）→ prepare 成功
+    const prepared = prepareAgentPolicyGate({
+      capsule,
+      taskKey: "Task-1",
+      runId: "run-r2b-ok",
+      cwd,
+      projectRoot: cwd,
+      subagentExtensionPaths: ensured,
+      loaderExtensionPaths: ensured,
+    });
+    assert.ok(pathsIncludePolicyGate(prepared.extensionPaths, realGate));
+  } finally {
+    process.env.HOME = prevHome;
     rmSync(cwd, { recursive: true, force: true });
   }
 });

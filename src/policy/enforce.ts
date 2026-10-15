@@ -28,7 +28,8 @@ const READONLY_PROBE_BAD = [
   /\bcurl\b/i,
   /\bwget\b/i,
   /\bnc\b/i,
-  /\bssh\b/i,
+  // 命令词 ssh，避免 word-boundary ssh 误伤路径段 `.ssh`
+  /(?:^|[\s;|&`$()])ssh(?=[\s;|&]|$)/i,
   /[>]{1,2}/,
   /\|\s*(bash|sh|zsh)\b/i,
 ];
@@ -36,7 +37,8 @@ const READONLY_PROBE_BAD = [
 /** worktree-only 也禁的逃逸 / 网络面（仍允许 worktree 内重定向，见下方 fs 检查）。 */
 const WORKTREE_BASH_BAD = [
   /\|\s*(bash|sh|zsh)\b/i,
-  /\b(curl|wget|nc|ncat|ssh|scp|ftp)\b/i,
+  // 命令词边界：不得用 \bssh\b（会匹配路径 `.ssh`）
+  /(?:^|[\s;|&`$()])(?:curl|wget|nc|ncat|ssh|scp|ftp)(?=[\s;|&]|$)/i,
   /\bpython(?:3)?\s+-c\b/i,
   /\bnode\s+-e\b/i,
   /\bperl\s+-e\b/i,
@@ -87,17 +89,86 @@ export function isSensitivePath(filePath: string, cwd: string): boolean {
   return false;
 }
 
-/** 从 bash 命令抽取路径字面量（重定向目标 + 绝对/~ 路径）。 */
+/** 展开 $HOME / ~/ 以便敏感路径判定。 */
+function expandEnvPath(p: string): string {
+  if (p.startsWith("~/")) return `${homedir()}/${p.slice(2)}`;
+  if (p === "$HOME" || p === "${HOME}") return homedir();
+  if (p.startsWith("$HOME/")) return `${homedir()}/${p.slice(6)}`;
+  if (p.startsWith("${HOME}/")) return `${homedir()}/${p.slice(8)}`;
+  return p;
+}
+
+const BASH_BUILTIN_OR_TOOL =
+  /^(?:cd|ls|pwd|echo|printf|true|false|test|cat|head|tail|tee|cp|mv|rm|dd|chmod|chown|curl|wget|git|rg|grep|find|fd|file|stat|wc|ssh|scp|ftp|nc|ncat|python|python3|node|perl|ruby|bash|sh|zsh)$/i;
+
+/** 路径候选：绝对、~/、含 /、相对 basename（.env）、带扩展名、或 $HOME。 */
+function looksLikePathToken(token: string): boolean {
+  if (!token || token.startsWith("-")) return false;
+  if (/^(?:&&|\|\||\||&|;)$/.test(token)) return false;
+  if (BASH_BUILTIN_OR_TOOL.test(token)) return false;
+  if (token.startsWith("/") || token.startsWith("~/") || token.startsWith("./") || token.startsWith("../")) {
+    return true;
+  }
+  if (token.includes("/")) return true;
+  if (token.startsWith(".")) return true;
+  if (/^\$(?:\{?HOME\}?)/.test(token)) return true;
+  if (/\.[A-Za-z0-9]{1,16}$/.test(token)) return true;
+  return false;
+}
+
+function pushPath(out: string[], raw: string): void {
+  const cleaned = expandEnvPath(raw.replace(/^['"]|['"]$/g, ""));
+  if (cleaned) out.push(cleaned);
+}
+
+/**
+ * 从 bash 命令抽取路径候选（含相对 basename，如 `.env` / `.ssh/id_rsa`）。
+ * 一律交由调用方 resolve 后走 isSensitivePath + roots。
+ */
 export function extractBashPaths(command: string): string[] {
   const out: string[] = [];
   for (const m of command.matchAll(/(?:>>?)\s*([^\s|;|&><]+)/g)) {
-    out.push(m[1]!.replace(/^['"]|['"]$/g, ""));
+    pushPath(out, m[1]!);
+  }
+  for (const m of command.matchAll(/\bof=([^\s|;|&><]+)/gi)) {
+    pushPath(out, m[1]!);
   }
   for (const m of command.matchAll(/(?:^|[\s"'=`])(~?(?:\/[\w.@%+=:,-]+)+)/g)) {
-    const p = m[1];
-    if (p) out.push(p);
+    if (m[1]) pushPath(out, m[1]);
   }
-  return out;
+  for (const raw of command.split(/[\s|;|&><]+/)) {
+    if (!raw) continue;
+    const cleaned = raw.replace(/^['"]|['"]$/g, "");
+    if (looksLikePathToken(cleaned)) pushPath(out, cleaned);
+  }
+  return [...new Set(out)];
+}
+
+/**
+ * 写目标：重定向、tee 参数、cp/mv 末参、dd of=。
+ * 用于 writeRoot / 敏感写约束（含相对 `tee .env`）。
+ */
+export function extractBashWriteTargets(command: string): string[] {
+  const out: string[] = [];
+  for (const m of command.matchAll(/(?:>>?)\s*([^\s|;|&><]+)/g)) {
+    pushPath(out, m[1]!);
+  }
+  for (const m of command.matchAll(/\bof=([^\s|;|&><]+)/gi)) {
+    pushPath(out, m[1]!);
+  }
+  for (const m of command.matchAll(/\btee\b([^|;&]*)/gi)) {
+    for (const tok of (m[1] ?? "").split(/\s+/).filter(Boolean)) {
+      if (!tok.startsWith("-")) pushPath(out, tok);
+    }
+  }
+  for (const m of command.matchAll(/\b(?:cp|mv)\b([^|;&]*)/gi)) {
+    const args = (m[1] ?? "")
+      .split(/\s+/)
+      .map((t) => t.replace(/^['"]|['"]$/g, ""))
+      .filter((t) => t && !t.startsWith("-"));
+    if (args.length >= 2) pushPath(out, args[args.length - 1]!);
+  }
+  return [...new Set(out)];
 }
 
 function extractUrls(text: string): string[] {
@@ -165,31 +236,29 @@ function bashFsDecision(policy: TaskPolicy, command: string, cwd: string): Polic
       return { allow: false, reason: `bash: sensitive path blocked (${p})` };
     }
   }
-  // 重定向目标必须落在 writeRoot（防覆写 seal / 逃逸写）
+  // 写目标（重定向 / tee / cp|mv 末参 / dd of=）必须落在 writeRoot
+  const writeTargets = extractBashWriteTargets(command);
   if (/[>]{1,2}/.test(command)) {
-    const targets: string[] = [];
+    const redirectTargets: string[] = [];
     for (const m of command.matchAll(/(?:>>?)\s*([^\s|;|&><]+)/g)) {
-      targets.push(m[1]!.replace(/^['"]|['"]$/g, ""));
+      redirectTargets.push(m[1]!.replace(/^['"]|['"]$/g, ""));
     }
-    if (!targets.length) {
+    if (!redirectTargets.length) {
       return { allow: false, reason: `bash: redirect without resolvable target` };
     }
-    for (const t of targets) {
-      if (isSensitivePath(t, cwd)) {
-        return { allow: false, reason: `bash: redirect to sensitive path (${t})` };
-      }
-      if (!pathUnderRoots(t, policy.fs.writeRoot, cwd)) {
-        return { allow: false, reason: `bash: redirect outside writeRoot (${t})` };
-      }
+  }
+  for (const t of writeTargets) {
+    if (isSensitivePath(t, cwd)) {
+      return { allow: false, reason: `bash: write to sensitive path (${t})` };
+    }
+    if (!pathUnderRoots(t, policy.fs.writeRoot, cwd)) {
+      return { allow: false, reason: `bash: write outside writeRoot (${t})` };
     }
   }
-  // 绝对路径读（非重定向）也须在 readRoot
+  // 所有路径候选（含相对 basename）resolve 后须在 readRoot
   for (const p of paths) {
-    const expanded = p.startsWith("~/") ? `${homedir()}/${p.slice(2)}` : p;
-    if (isAbsolute(expanded) || expanded.startsWith("~")) {
-      if (!pathUnderRoots(expanded, policy.fs.readRoot, cwd)) {
-        return { allow: false, reason: `bash: path outside readRoot (${p})` };
-      }
+    if (!pathUnderRoots(p, policy.fs.readRoot, cwd)) {
+      return { allow: false, reason: `bash: path outside readRoot (${p})` };
     }
   }
   return { allow: true };
