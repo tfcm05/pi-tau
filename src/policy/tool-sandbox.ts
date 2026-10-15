@@ -7,13 +7,19 @@
  *   （`buildOrchestratorChildEnv`，不带宿主密钥）；HOME/TMPDIR 指向一次性空目录；cwd 必须 realpath
  *   落在 sealed readRoot∪writeRoot 内；超时/中止/输出超限杀整组；缺省有限 wall timeout。
  *   命令 `exit` 后给 stdio 短 grace，再尽力清扫同进程组并销毁管道（所以 `cmd &` 不会拖住 exec）。
- * - bash `container`：`docker run --network none --pull=never --cap-drop ALL --read-only
+ * - bash `container`：`docker create` + `docker start -a`，旗标 `--network none --pull=never --cap-drop ALL --read-only
  *   --security-opt no-new-privileges --pids-limit/--memory/--cpus --ipc none --user <host uid:gid>`，
- *   仅挂 sealed 根（writeRoot rw / readRoot ro），rw 根下（含嵌套，深度≤6）的 `.git` / `.husky` / `.githooks` 叠只读。
+ *   `--entrypoint bash`（带 ENTRYPOINT 的镜像也直接跑 `bash -c`；启动前的 `bash -c true` 探测用同一组旗标），
+ *   并带 `--label dw-tool-sandbox=<id>`。仅用 `--mount type=bind` 挂 sealed 根（writeRoot rw / readRoot ro；源目录不存在时
+ *   docker 报错，而不是由 rootful daemon 以 root 建出目录；装配期先校验根已存在且是目录），
+ *   rw 根下（含嵌套，深度≤6）的 `.git` / `.husky` / `.githooks` 叠只读。
  *   缺 docker / 缺本地镜像 / 镜像跑不了 `bash -c true` / 根路径不合格 → fail-closed，不降级。
- *   停止（超时/中止/输出超限）按 `--name` `docker kill` + `rm -f` 并等容器消失，不靠杀 docker CLI。
+ *   停止与收尾：`docker create` 先 await 到结束（所以不会有「CLI 被杀、daemon 随后才建出容器」的 `Created` 孤儿），
+ *   再 `start -a`；超时/中止/输出超限按 `--name` `docker kill`，exec 返回前再对该名字做收尾扫荡
+ *   （`docker container inspect` → `rm -f`，短退避重试，上限 10s；超过上限仍存在则放弃重试、不抛）。
  * - read/write/edit：宿主进程内 realpath 根约束 + O_NOFOLLOW|O_NONBLOCK 打开 + 常规文件检查
- *   （挡 symlink 逃逸、FIFO 挂起）；写/编辑额外拒 `nlink>1`（硬链接写穿）。
+ *   （挡 symlink 逃逸、FIFO 挂起）；写/编辑额外拒 `nlink>1`（硬链接写穿），并拒写入根以下任意深度的
+ *   `.git` / `.husky` / `.githooks` 路径段（含 `.git/modules/**`；宿主之后会执行/读取这些钩子与配置）。
  *   **不在子进程里执行**——这是约束，不是进程隔离。
  *
  * 已知上限（以下均未证明）：
@@ -27,13 +33,16 @@
  *   容器隔离的是 env / 网络 / 根以外的宿主路径，不是「容器内写入对宿主无副作用」。
  *   `.git` 叠只读意味着容器内 `git commit` 等写操作会失败。
  * - container 网络一律是 none；TaskPolicy 写了 public-http/allowlist 也放不开（无代理实现），实际比策略更严。
- *   DOCKER_HOST 指向远端 daemon 时，`-v` 路径按远端主机解析。
+ *   DOCKER_HOST 指向远端 daemon 时，挂载路径按远端主机解析。
  * - container 路径的实测范围：docker 26.1.5（rootful dockerd、vfs、cgroup v2、`--iptables=false`），
  *   `tests/provable-dispatch-p3-live-docker.test.ts`。**未验证**：rootless docker / podman / Docker Desktop /
  *   远端 daemon / 其它内核与 seccomp 配置；网络只验证了「容器内无外部网卡」，没有在有外网的宿主上做对照。
  * - container 的只读叠加只覆盖 rw 根下**已存在**、深度 ≤ 6、且不在 `node_modules` / `.git` 内的 `.git` / `.husky` /
  *   `.githooks`（含 worktree 的 `.git` 文件）：更深的嵌套、`node_modules/.husky`、以及容器内之后新建的
- *   `.git`（如 `git init` 写出 `.git/config` 的 fsmonitor/sshCommand）都不在保护内。扫描目录数超上限直接 fail-closed。
+ *   `.git`（如 `git init` 写出 `.git/config` 的 fsmonitor/sshCommand）都不在保护内。深度 >6 的目录不扫描，
+ *   只在每个根首次出现时 `console.warn` 一次（不 fail-closed，否则会拒绝常见的深层仓库）。
+ *   扫描每次 exec 都重做（异步，不阻塞事件循环，不缓存）：遇到读不了的目录、目录数 >20000 或耗时 >5s、
+ *   或嵌套的 `.git` 是 symlink，一律 fail-closed 抛错（需收窄根）；因此超大 writeRoot 会让每次 exec 先花最多 5s 后失败。
  * - container 根校验：精确拒 `/`、`/home`、`/var`、`/opt`、`/srv`、tmpdir、HOME 及其祖先；前缀拒系统目录
  *   （`/etc`、`/usr`、`/proc`、`/sys`、`/var/lib` 等）与 HOME 下的凭据/配置目录（`~/.ssh`、`~/.aws`、`~/.config`…）；
  *   根本身是 symlink 拒（中间段 symlink 经 realpath 后再校验）。这仍是纵深防御的**有限名单**：
@@ -53,13 +62,19 @@
 
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { constants as fsConstants, existsSync, lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
-import { access, mkdir, open } from "node:fs/promises";
+import { constants as fsConstants, existsSync, lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { access, lstat as lstatAsync, mkdir, open, readdir as readdirAsync } from "node:fs/promises";
 import { constants as osConstants, homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import type { BashOperations, EditOperations, ReadOperations, WriteOperations } from "@earendil-works/pi-coding-agent";
 import { WorkflowError, WorkflowErrorCode } from "../infra/runtime/errors.js";
-import { buildOrchestratorChildEnv, dockerClientEnv, dockerKillAndRm, probeDockerAvailable } from "../workflow/process-sandbox.js";
+import {
+  buildOrchestratorChildEnv,
+  dockerClientEnv,
+  dockerEnsureGone,
+  dockerKillAndRm,
+  probeDockerAvailable,
+} from "../workflow/process-sandbox.js";
 import { emitPolicyDenied, type PolicySealBinding } from "./bind.js";
 import { loadVerifiedSealedPolicy } from "./decide.js";
 import { isSensitivePath } from "./enforce.js";
@@ -163,6 +178,8 @@ export interface ToolSandboxContext {
   maxOutputBytes: number;
   /** 调用方未给 timeout 时的上限（秒）。 */
   defaultTimeoutSec: number;
+  /** 本 ctx 起的容器统一带 `--label dw-tool-sandbox=<sandboxId>`（便于观测 / 按标签清扫）。 */
+  sandboxId: string;
   /** container 资源限制（缺省 pids 512 / memory 1g / cpus 2）。 */
   pidsLimit?: number;
   memory?: string;
@@ -226,6 +243,7 @@ export function createToolSandboxContext(options: {
       DEFAULT_IMAGE,
     maxOutputBytes: options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES,
     defaultTimeoutSec: options.defaultTimeoutSec ?? DEFAULT_WALL_TIMEOUT_SEC,
+    sandboxId: randomUUID(),
     pidsLimit: options.pidsLimit,
     memory: options.memory,
     cpus: options.cpus,
@@ -287,6 +305,28 @@ function confine(
   return real;
 }
 
+/**
+ * 宿主进程内的 write/edit/mkdir 不得落进 `.git` / `.husky` / `.githooks`（任意深度，含 `.git/modules/**` 的
+ * hooks 与 config、`.git/worktrees/**`）：这些文件宿主之后会当配置/钩子执行。与容器内的只读叠加同口径，
+ * 但这里按路径段匹配，不受「叠加只覆盖深度 ≤ 6、已存在」的限制。读不受此限（敏感文件另有判定）。
+ */
+function assertNotHostExecutedDir(ctx: ToolSandboxContext, toolName: string, real: string): void {
+  // 只看根以下的路径段：根本身恰好位于某个 `.git` 之类的目录里时不应让整个根不可写。
+  const root = ctx.writeRoots.find((r) => underAny(real, [r]));
+  const segs = (root ? relative(root, real) : real).split(sep);
+  for (const seg of segs) {
+    if ((PROTECTED_ENTRIES as readonly string[]).includes(seg)) {
+      deny(ctx, toolName, `write into host-executed hook/config dir (${seg}) is not allowed (${real})`);
+    }
+  }
+}
+
+function confineWrite(ctx: ToolSandboxContext, toolName: string, p: string): string {
+  const real = confine(ctx, toolName, p, ctx.writeRoots, "writeRoot");
+  assertNotHostExecutedDir(ctx, toolName, real);
+  return real;
+}
+
 // ---------------------------------------------------------------------------
 // read / write / edit：realpath 约束 + O_NOFOLLOW
 // ---------------------------------------------------------------------------
@@ -332,9 +372,9 @@ export function createConfinedReadOperations(ctx: ToolSandboxContext): ReadOpera
 export function createConfinedWriteOperations(ctx: ToolSandboxContext): WriteOperations {
   return {
     writeFile: async (p, content) =>
-      writeNoFollow(ctx, "write", confine(ctx, "write", p, ctx.writeRoots, "writeRoot"), content),
+      writeNoFollow(ctx, "write", confineWrite(ctx, "write", p), content),
     mkdir: async (dir) => {
-      await mkdir(confine(ctx, "write", dir, ctx.writeRoots, "writeRoot"), { recursive: true });
+      await mkdir(confineWrite(ctx, "write", dir), { recursive: true });
     },
   };
 }
@@ -343,7 +383,7 @@ export function createConfinedEditOperations(ctx: ToolSandboxContext): EditOpera
   return {
     readFile: async (p) => readNoFollow(ctx, "edit", confine(ctx, "edit", p, ctx.writeRoots, "writeRoot")),
     writeFile: async (p, content) =>
-      writeNoFollow(ctx, "edit", confine(ctx, "edit", p, ctx.writeRoots, "writeRoot"), content),
+      writeNoFollow(ctx, "edit", confineWrite(ctx, "edit", p), content),
     access: async (p) =>
       access(confine(ctx, "edit", p, ctx.writeRoots, "writeRoot"), fsConstants.R_OK | fsConstants.W_OK),
   };
@@ -453,79 +493,189 @@ function assertMountRoot(root: string): void {
 
 /**
  * 在 rw 根下找宿主会执行的目录（`.git` / `.husky` / `.githooks`），含嵌套（深度上限）。
- * 不下潜进 `.git` 与 `node_modules`；访问条目数超上限 → 抛（fail-closed，宁可拒绝也不漏叠）。
+ * 不下潜进 `.git` 与 `node_modules`。fail-closed：访问目录数超上限、超时、或遇到读不了的目录
+ * （无法证明里面没有 `.git`）都抛错。深度 > 6 的部分**不扫**（不抛）：每个根首次遇到时 `console.warn` 一次。
  */
 const NESTED_SCAN_MAX_DEPTH = 6;
 const NESTED_SCAN_MAX_DIRS = 20000;
+const NESTED_SCAN_DEADLINE_MS = 5000;
+const truncationWarned = new Set<string>();
 
+function warnScanTruncated(root: string, count: number): void {
+  if (count === 0 || truncationWarned.has(root)) return;
+  truncationWarned.add(root);
+  console.warn(
+    `[workflow] 容器工具沙箱：${root} 下有 ${count} 个目录深度超过 ${NESTED_SCAN_MAX_DEPTH}，其中的 .git/.husky/.githooks 不会叠只读（已知上限）`,
+  );
+}
+
+function scanUnreadable(path: string, error: unknown): WorkflowError {
+  const code = (error as NodeJS.ErrnoException)?.code ?? String(error);
+  return modeError(
+    `container: cannot read ${path} (${code}); cannot prove there is no nested .git/.husky/.githooks under it (fail-closed)`,
+  );
+}
+
+function tooManyDirs(root: string): WorkflowError {
+  return modeError(
+    `container: writeRoot too large to scan for nested .git/.husky/.githooks (>${NESTED_SCAN_MAX_DIRS} dirs or >${NESTED_SCAN_DEADLINE_MS}ms under ${root}); narrow the root (fail-closed)`,
+  );
+}
+
+function isScanSkippable(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException)?.code;
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+
+/** 同步版：装配期用（一次）。每次 exec 走 `findProtectedEntriesAsync`。 */
 export function findProtectedEntries(root: string): string[] {
   const found: string[] = [];
   let visited = 0;
+  let truncated = 0;
+  const started = Date.now();
   const walk = (dir: string, depth: number): void => {
     for (const entry of PROTECTED_ENTRIES) {
       const p = join(dir, entry);
       let st;
       try {
         st = lstatSync(p);
-      } catch {
-        continue;
+      } catch (error) {
+        if (isScanSkippable(error)) continue;
+        throw scanUnreadable(p, error);
       }
       if (st.isSymbolicLink()) {
         throw modeError(`container: protected entry is a symlink (${p}); refusing to mount`);
       }
       found.push(p);
     }
-    if (depth >= NESTED_SCAN_MAX_DEPTH) return;
     let names: import("node:fs").Dirent[];
     try {
       names = readdirSync(dir, { withFileTypes: true });
-    } catch {
+    } catch (error) {
+      if (isScanSkippable(error)) return;
+      throw scanUnreadable(dir, error);
+    }
+    const subdirs = names.filter(
+      (d) =>
+        d.isDirectory() &&
+        d.name !== ".git" &&
+        d.name !== "node_modules" &&
+        !(PROTECTED_ENTRIES as readonly string[]).includes(d.name),
+    );
+    if (depth >= NESTED_SCAN_MAX_DEPTH) {
+      truncated += subdirs.length;
       return;
     }
-    for (const d of names) {
-      if (!d.isDirectory()) continue; // symlink 不跟随
-      if (d.name === ".git" || d.name === "node_modules") continue;
-      if ((PROTECTED_ENTRIES as readonly string[]).includes(d.name)) continue;
+    for (const d of subdirs) {
       visited += 1;
-      if (visited > NESTED_SCAN_MAX_DIRS) {
-        throw modeError(
-          `container: writeRoot too large to scan for nested .git/.husky/.githooks (>${NESTED_SCAN_MAX_DIRS} dirs under ${root}); narrow the root (fail-closed)`,
-        );
-      }
+      if (visited > NESTED_SCAN_MAX_DIRS || Date.now() - started > NESTED_SCAN_DEADLINE_MS) throw tooManyDirs(root);
       walk(join(dir, d.name), depth + 1);
     }
   };
   walk(root, 0);
+  warnScanTruncated(root, truncated);
   return found;
 }
 
-/** 校验根并算出 -v 列表：writeRoot rw、readRoot ro、宿主可执行目录叠 ro。不合格即抛（fail-closed）。 */
-export function computeContainerMounts(ctx: ToolSandboxContext): ContainerMount[] {
+/** 异步版（每次容器 exec 前跑）：不阻塞事件循环；同样有目录数 / 时间上限，超限 fail-closed。 */
+export async function findProtectedEntriesAsync(root: string): Promise<string[]> {
+  const found: string[] = [];
+  let visited = 0;
+  let truncated = 0;
+  const started = Date.now();
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    for (const entry of PROTECTED_ENTRIES) {
+      const p = join(dir, entry);
+      let st;
+      try {
+        st = await lstatAsync(p);
+      } catch (error) {
+        if (isScanSkippable(error)) continue;
+        throw scanUnreadable(p, error);
+      }
+      if (st.isSymbolicLink()) {
+        throw modeError(`container: protected entry is a symlink (${p}); refusing to mount`);
+      }
+      found.push(p);
+    }
+    let names: import("node:fs").Dirent[];
+    try {
+      names = await readdirAsync(dir, { withFileTypes: true });
+    } catch (error) {
+      if (isScanSkippable(error)) return;
+      throw scanUnreadable(dir, error);
+    }
+    const subdirs = names.filter(
+      (d) =>
+        d.isDirectory() &&
+        d.name !== ".git" &&
+        d.name !== "node_modules" &&
+        !(PROTECTED_ENTRIES as readonly string[]).includes(d.name),
+    );
+    if (depth >= NESTED_SCAN_MAX_DEPTH) {
+      truncated += subdirs.length;
+      return;
+    }
+    for (const d of subdirs) {
+      visited += 1;
+      if (visited > NESTED_SCAN_MAX_DIRS || Date.now() - started > NESTED_SCAN_DEADLINE_MS) throw tooManyDirs(root);
+      await walk(join(dir, d.name), depth + 1);
+    }
+  };
+  await walk(root, 0);
+  warnScanTruncated(root, truncated);
+  return found;
+}
+
+function assertRootIsDirectory(root: string): void {
+  // rootful daemon 对不存在的 `-v` 源会替你 mkdir（root 属主）；这里先要求根存在且是目录。
+  let st;
+  try {
+    st = statSync(root);
+  } catch {
+    throw modeError(`container mount root does not exist: ${root} (create it first; refusing to let the docker daemon create it)`);
+  }
+  if (!st.isDirectory()) throw modeError(`container mount root is not a directory: ${root}`);
+}
+
+/**
+ * 校验根并算出挂载列表：writeRoot rw、readRoot ro、宿主可执行目录叠 ro。不合格即抛（fail-closed）。
+ * `protectedEntries` 缺省时同步扫描（装配期）；每次 exec 前由异步扫描结果传入。
+ */
+export function computeContainerMounts(ctx: ToolSandboxContext, protectedEntries?: readonly string[]): ContainerMount[] {
   const mounts: ContainerMount[] = [];
   const seen = new Set<string>();
   for (const root of ctx.writeRoots) {
     assertMountRoot(root);
+    assertRootIsDirectory(root);
     if (seen.has(root)) continue;
     seen.add(root);
     mounts.push({ src: root, dst: root, mode: "rw" });
   }
   for (const root of ctx.readRoots) {
     assertMountRoot(root);
+    assertRootIsDirectory(root);
     if (seen.has(root) || underAny(root, ctx.writeRoots)) continue;
     seen.add(root);
     mounts.push({ src: root, dst: root, mode: "ro" });
   }
   // 只对 rw 根叠加：容器内改这些会在宿主下次 git/husky 运行时变成宿主侧执行。
   // 含嵌套（深度 ≤ 6）；不进 node_modules / .git。
-  for (const root of ctx.writeRoots) {
-    for (const p of findProtectedEntries(root)) {
-      if (seen.has(p)) continue;
-      seen.add(p);
-      assertMountRoot(p);
-      mounts.push({ src: p, dst: p, mode: "ro" });
-    }
+  const overlays = protectedEntries ?? ctx.writeRoots.flatMap((root) => findProtectedEntries(root));
+  for (const p of overlays) {
+    if (seen.has(p)) continue;
+    seen.add(p);
+    assertMountRoot(p);
+    mounts.push({ src: p, dst: p, mode: "ro" });
   }
   return mounts;
+}
+
+/** 每次容器 exec 前用：异步扫描嵌套 `.git` 等，再算挂载（扫描不阻塞事件循环）。 */
+export async function computeContainerMountsAsync(ctx: ToolSandboxContext): Promise<ContainerMount[]> {
+  const overlays: string[] = [];
+  for (const root of ctx.writeRoots) overlays.push(...(await findProtectedEntriesAsync(root)));
+  return computeContainerMounts(ctx, overlays);
 }
 
 /** 容器内 shell 参数（便于断言）。根不合格抛错。 */
@@ -536,6 +686,8 @@ export function buildToolContainerArgs(options: {
   name: string;
   uid?: number;
   gid?: number;
+  /** 缺省同步扫描；exec 路径传入异步扫描的结果。 */
+  mounts?: ContainerMount[];
 }): string[] {
   const { ctx } = options;
   const args = [
@@ -543,6 +695,8 @@ export function buildToolContainerArgs(options: {
     "--rm",
     "--name",
     options.name,
+    "--label",
+    `dw-tool-sandbox=${ctx.sandboxId}`,
     "--network",
     "none",
     "--pull=never",
@@ -568,7 +722,10 @@ export function buildToolContainerArgs(options: {
   const gid = options.gid ?? (typeof process.getgid === "function" ? process.getgid() : undefined);
   if (uid !== undefined && gid !== undefined) args.push("--user", `${uid}:${gid}`);
 
-  for (const m of computeContainerMounts(ctx)) args.push("-v", `${m.src}:${m.dst}:${m.mode}`);
+  // --mount 而不是 -v：源路径不存在时报错，而不是让 rootful daemon 替你建一个 root 属主的目录。
+  for (const m of options.mounts ?? computeContainerMounts(ctx)) {
+    args.push("--mount", `type=bind,src=${m.src},dst=${m.dst}${m.mode === "ro" ? ",readonly" : ""}`);
+  }
   args.push(
     "-w",
     options.cwd,
@@ -578,8 +735,11 @@ export function buildToolContainerArgs(options: {
     "TMPDIR=/tmp",
     "-e",
     "PATH=/usr/local/bin:/usr/bin:/bin",
-    ctx.image,
+    // 镜像带 ENTRYPOINT 时，`image bash -c cmd` 会把 bash 当参数交给 ENTRYPOINT（命令不执行却 exit 0）。
+    // 固定 entrypoint=bash，探测与真实运行一致。
+    "--entrypoint",
     "bash",
+    ctx.image,
     "-c",
     options.command,
   );
@@ -609,18 +769,45 @@ export function createSandboxedBashOperations(
 
       const sandboxHome = mkdtempSync(join(tmpdir(), "dw-tool-home-"));
       const containerName = `dw-tool-${randomUUID()}`;
-      let child: ChildProcess;
+      let child: ChildProcess | undefined;
+      let total = 0;
+      let overflow = false;
+      let timedOut = false;
+      let stopRequested = false;
+      let created = false;
+
+      // container：杀 docker CLI 不等于杀容器。容器采用 create → start -a 两步：create 一旦发出就**等它结束**
+      // （不去杀 create 的 CLI），所以不会出现「CLI 被杀、守护进程随后才建出容器」的 Created 孤儿；
+      // stop 发生在 create 之前/期间时，create 结束后直接不 start，由 finally 的 dockerEnsureGone 收掉。
+      let cleanup: Promise<void> | undefined;
+      const stop = () => {
+        stopRequested = true;
+        if (ctx.mode === "container" && created && !cleanup) cleanup = dockerKillAndRm(spawnFn, containerName);
+        if (child) killGroup(child);
+      };
+
+      const onAbort = () => stop();
+      if (signal) signal.addEventListener("abort", onAbort, { once: true });
+      const timer = setTimeout(() => {
+        timedOut = true;
+        stop();
+      }, timeoutMs);
+
       try {
         if (ctx.mode === "container") {
-          child = spawnFn(
-            "docker",
-            buildToolContainerArgs({ ctx, cwd: realCwd, command, name: containerName }),
-            {
+          const mounts = await computeContainerMountsAsync(ctx);
+          if (!stopRequested) {
+            const runArgs = buildToolContainerArgs({ ctx, cwd: realCwd, command, name: containerName, mounts });
+            await dockerCreate(spawnFn, ["create", ...runArgs.slice(1)]);
+            created = true;
+          }
+          if (!stopRequested) {
+            child = spawnFn("docker", ["start", "-a", containerName], {
               env: dockerClientEnv(),
               stdio: ["ignore", "pipe", "pipe"],
               detached: true,
-            },
-          );
+            });
+          }
         } else {
           const shell = deps.shell ?? (existsSync("/bin/bash") ? "/bin/bash" : "bash");
           child = spawnFn(shell, ["-c", command], {
@@ -635,46 +822,30 @@ export function createSandboxedBashOperations(
             stdio: ["ignore", "pipe", "pipe"],
           });
         }
-      } catch (error) {
-        rmSync(sandboxHome, { recursive: true, force: true });
-        throw error;
-      }
 
-      // container：杀 docker CLI 不等于杀容器（SIGKILL 的 CLI 不会转发信号）。停止时按 --name
-      // `docker kill`，并在 exec 返回前 `docker rm -f` 兜底，等它们结束（有上限）。
-      let cleanup: Promise<void> | undefined;
-      const stop = () => {
-        if (ctx.mode === "container" && !cleanup) {
-          cleanup = dockerKillAndRm(spawnFn, containerName);
+        if (!child) {
+          // stop 发生在命令启动之前（create 期间）：没有进程可等。
+          if (signal?.aborted) throw new Error("aborted");
+          if (timedOut) throw new Error(`timeout:${effectiveTimeoutSec}`);
+          throw new Error("tool-sandbox: stopped before the command started");
         }
-        killGroup(child);
-      };
-
-      let total = 0;
-      let overflow = false;
-      let timedOut = false;
-      const handle = (chunk: Buffer) => {
-        total += chunk.length;
-        if (total > ctx.maxOutputBytes) {
-          if (!overflow) {
-            overflow = true;
-            stop();
+        const running = child;
+        const handle = (chunk: Buffer) => {
+          total += chunk.length;
+          if (total > ctx.maxOutputBytes) {
+            if (!overflow) {
+              overflow = true;
+              stop();
+            }
+            return;
           }
-          return;
-        }
-        onData(chunk);
-      };
-      child.stdout?.on("data", handle);
-      child.stderr?.on("data", handle);
+          onData(chunk);
+        };
+        running.stdout?.on("data", handle);
+        running.stderr?.on("data", handle);
+        // stop() 在 child 出现之前被调过（例如 start 刚发出时超时）：补杀。
+        if (stopRequested) killGroup(running);
 
-      const onAbort = () => stop();
-      if (signal) signal.addEventListener("abort", onAbort, { once: true });
-      const timer = setTimeout(() => {
-        timedOut = true;
-        stop();
-      }, timeoutMs);
-
-      try {
         // 以 `exit` 为准而非 `close`：`cmd &` 会让后台进程攥着 stdout，`close` 迟迟不来。
         // exit 后给 stdio 短 grace 排空，之后清扫同进程组并销毁管道。
         // 清扫只覆盖同进程组：setsid/双 fork 脱离者存活（见文件头「已知上限」）。
@@ -682,33 +853,33 @@ export function createSandboxedBashOperations(
           (resolveRun, rejectRun) => {
             let exited: { code: number | null; signal: NodeJS.Signals | null } | undefined;
             let settled = false;
-            let outEnded = !child.stdout;
-            let errEnded = !child.stderr;
+            let outEnded = !running.stdout;
+            let errEnded = !running.stderr;
             let graceTimer: NodeJS.Timeout | undefined;
             const finish = () => {
               if (settled || !exited) return;
               settled = true;
               if (graceTimer) clearTimeout(graceTimer);
-              if (ctx.mode === "subprocess") killGroup(child);
-              child.stdout?.destroy?.();
-              child.stderr?.destroy?.();
+              if (ctx.mode === "subprocess") killGroup(running);
+              running.stdout?.destroy?.();
+              running.stderr?.destroy?.();
               resolveRun(exited);
             };
-            child.once("error", (err) => {
+            running.once("error", (err) => {
               if (settled) return;
               settled = true;
               if (graceTimer) clearTimeout(graceTimer);
               rejectRun(err);
             });
-            child.stdout?.once("end", () => {
+            running.stdout?.once("end", () => {
               outEnded = true;
               if (exited && errEnded) finish();
             });
-            child.stderr?.once("end", () => {
+            running.stderr?.once("end", () => {
               errEnded = true;
               if (exited && outEnded) finish();
             });
-            child.once("exit", (code, sig) => {
+            running.once("exit", (code, sig) => {
               exited = { code, signal: sig };
               if (outEnded && errEnded) finish();
               else graceTimer = setTimeout(finish, EXIT_STDIO_GRACE_MS);
@@ -720,15 +891,52 @@ export function createSandboxedBashOperations(
         if (overflow) throw new Error(`tool-sandbox: output exceeded ${ctx.maxOutputBytes} bytes (killed)`);
         return { exitCode: exitCodeOf(result.code, result.signal) };
       } finally {
-        if (timer) clearTimeout(timer);
+        clearTimeout(timer);
         if (signal) signal.removeEventListener("abort", onAbort);
-        // 异常路径（超时/中止/超限/spawn 报错）也保证容器被收掉。
-        if (ctx.mode === "container" && (timedOut || overflow || signal?.aborted)) stop();
-        if (cleanup) await cleanup;
+        if (ctx.mode === "container") {
+          // 任何出口（正常 / 超时 / 中止 / 超限 / 报错）都收尾：必要时 kill，然后 rm -f 到容器不存在为止（上限 ~10s）。
+          if (stopRequested || timedOut || overflow || signal?.aborted) stop();
+          if (cleanup) await cleanup;
+          await dockerEnsureGone(spawnFn, containerName);
+        }
         rmSync(sandboxHome, { recursive: true, force: true });
       }
     },
   };
+}
+
+/** `docker create`：发出后一定等它结束（上限 120s）；失败抛带 stderr 的错。 */
+async function dockerCreate(spawnFn: SpawnFn, args: string[]): Promise<void> {
+  await new Promise<void>((resolveCreate, rejectCreate) => {
+    let child: ChildProcess;
+    try {
+      child = spawnFn("docker", args, { env: dockerClientEnv(), stdio: ["ignore", "ignore", "pipe"] });
+    } catch (error) {
+      rejectCreate(error);
+      return;
+    }
+    let stderr = "";
+    child.stderr?.on("data", (c: Buffer) => {
+      if (stderr.length < 2000) stderr += c.toString("utf8");
+    });
+    const timer = setTimeout(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // gone
+      }
+      rejectCreate(new Error("tool-sandbox: docker create timed out after 120s"));
+    }, 120_000);
+    child.once("error", (err) => {
+      clearTimeout(timer);
+      rejectCreate(err);
+    });
+    child.once("close", (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolveCreate();
+      else rejectCreate(new Error(`tool-sandbox: docker create failed (exit ${code}): ${stderr.trim().slice(0, 400)}`));
+    });
+  });
 }
 
 
@@ -761,12 +969,24 @@ export interface ToolSandboxReadyDeps {
   probeImageShell?: (image: string) => Promise<string | undefined>;
 }
 
-/** 镜像必须有 bash（工具用 `bash -c`）。用与真实执行相同的隔离旗标跑一次 `bash -c true`。 */
+/**
+ * 镜像必须有 bash（工具用 `bash -c`）。探测与真实运行用同一组关键旗标：`--entrypoint bash`、`--user`、PATH、
+ * `--read-only` + tmpfs、网络 none、cap-drop；带 ENTRYPOINT 的镜像因此不会「探测过了、真实命令却被当参数吞掉」。
+ */
 async function dockerImageShellProbe(image: string): Promise<string | undefined> {
-  return await new Promise((resolveProbe) => {
+  const name = `dw-tool-probe-${randomUUID()}`;
+  const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
+  const gid = typeof process.getgid === "function" ? process.getgid() : undefined;
+  const result = await new Promise<string | undefined>((resolveProbe) => {
     const child = nodeSpawn(
       "docker",
-      ["run", "--rm", "--network", "none", "--pull=never", "--cap-drop", "ALL", "--read-only", image, "bash", "-c", "true"],
+      [
+        "run", "--rm", "--name", name, "--network", "none", "--pull=never", "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp:rw,nosuid,size=16m",
+        ...(uid !== undefined && gid !== undefined ? ["--user", `${uid}:${gid}`] : []),
+        "-e", "HOME=/tmp", "-e", "PATH=/usr/local/bin:/usr/bin:/bin",
+        "--entrypoint", "bash", image, "-c", "true",
+      ],
       { stdio: ["ignore", "ignore", "pipe"], env: dockerClientEnv() },
     );
     let stderr = "";
@@ -786,6 +1006,9 @@ async function dockerImageShellProbe(image: string): Promise<string | undefined>
       resolveProbe(code === 0 ? undefined : `exit ${code}: ${stderr.trim().slice(0, 300)}`);
     });
   });
+  // 超时被杀的是 CLI；容器按名收掉。
+  await dockerEnsureGone(nodeSpawn as never, name, 5000);
+  return result;
 }
 
 async function dockerImageExists(image: string): Promise<boolean> {

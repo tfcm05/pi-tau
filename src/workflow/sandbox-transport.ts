@@ -261,13 +261,45 @@ export async function launchSubprocessSandbox(
  * 调用方须先 `onMessage` 再发 init（与 subprocess 同序）。
  */
 export async function launchContainerSandbox(spec: ContainerLaunchSpec): Promise<SandboxHandle> {
-  const child = spawn(spec.command, spec.args, {
+  // create → start -a 两步：create 一旦发出就等它结束，不留「CLI 被杀、守护进程随后才建出容器」的孤儿；
+  // create 失败（缺镜像等）直接带 stderr 报错，不等握手超时。
+  const reap = () => dockerKillAndRm(spawn as never, spec.name);
+  await new Promise<void>((resolveCreate, rejectCreate) => {
+    const creator = spawn(spec.command, ["create", ...spec.args.slice(1)], {
+      env: dockerClientEnv(),
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    let createErr = "";
+    creator.stderr?.on("data", (c: Buffer) => {
+      if (createErr.length < 2000) createErr += c.toString("utf8");
+    });
+    const timer = setTimeout(() => {
+      creator.kill("SIGKILL");
+      rejectCreate(new Error("docker create timed out after 120s"));
+    }, 120_000);
+    creator.once("error", (err) => {
+      clearTimeout(timer);
+      rejectCreate(err);
+    });
+    creator.once("close", (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolveCreate();
+      else rejectCreate(new Error(`docker create failed (exit ${code}): ${createErr.trim().slice(0, 400)}`));
+    });
+  }).catch(async (error: unknown) => {
+    await reap();
+    throw new WorkflowError(
+      `provable dispatch P2.1: container sandbox failed to become ready: ${error instanceof Error ? error.message : String(error)}`,
+      WorkflowErrorCode.AGENT_EXECUTION_ERROR,
+      { recoverable: false },
+    );
+  });
+
+  const child = spawn(spec.command, ["start", "-a", "-i", spec.name], {
     env: dockerClientEnv(),
     stdio: ["pipe", "pipe", "pipe"],
   });
   const bridge = attachStdioBridge(child);
-  // 杀 docker CLI（SIGTERM 会被 --sig-proxy 转发，SIGKILL 不会）不等于杀容器：按 --name 兜底。
-  const reap = () => dockerKillAndRm(spawn as never, spec.name);
   // Surface docker stderr on failure if handshake times out.
   let stderr = "";
   child.stderr?.on("data", (c: Buffer) => {

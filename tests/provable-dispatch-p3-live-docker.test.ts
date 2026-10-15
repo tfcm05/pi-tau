@@ -465,6 +465,95 @@ live("外部 docker kill：exec 以 137 返回；docker CLI 被 SIGKILL 时容�
   assert.deepEqual(dwContainers(), []);
 });
 
+/** 最多等 10s，直到本文件起的容器（含 Created / Removal In Progress）全部消失。 */
+async function settleNoContainers(label: string): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  let left = dwContainers();
+  while (left.length > 0 && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 250));
+    left = dwContainers();
+  }
+  assert.deepEqual(left, [], `${label}: leftover containers (含 Created 孤儿)`);
+}
+
+const slowLive = (name: string, fn: () => Promise<void>) =>
+  test(`live docker: ${name}`, { skip: SKIP, timeout: 900_000 }, fn);
+
+slowLive("R3 M-1：串行 15 次「很早就超时」（常落在 create 期间）后无任何残留容器（含 Created）", async () => {
+  const root = tmpDir("live-early-timeout-");
+  const ctx = containerCtx(root);
+  for (let i = 0; i < 15; i++) {
+    const r = await run(ctx, "sleep 303", { timeout: 1 });
+    assert.match(String(r.error?.message), /timeout:1/, `iter ${i}: ${r.error?.message}`);
+    assert.deepEqual(dwContainers(), [], `iter ${i}: exec 返回时就该已清干净`);
+  }
+  await settleNoContainers("early timeout x15");
+});
+
+slowLive("R3 M-1：串行 10 次「很早 abort」（0~600ms，常落在 create 期间）后无残留", async () => {
+  const root = tmpDir("live-early-abort-");
+  const ctx = containerCtx(root);
+  for (let i = 0; i < 10; i++) {
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), (i * 67) % 600);
+    const r = await run(ctx, "sleep 304", { signal: ac.signal });
+    assert.match(String(r.error?.message), /aborted/, `iter ${i}: ${r.error?.message}`);
+    assert.deepEqual(dwContainers(), [], `iter ${i}`);
+  }
+  await settleNoContainers("early abort x10");
+});
+
+slowLive("R3 M-1：并发 40 个 abort（时间点打散）后 10s 内无任何带本镜像的容器", async () => {
+  const root = tmpDir("live-abort40-");
+  const n = Number(process.env.DW_LIVE_ABORT_CONCURRENCY ?? 40);
+  const results = await Promise.all(
+    Array.from({ length: n }, (_, i) => {
+      const ac = new AbortController();
+      setTimeout(() => ac.abort(), (i * 53) % 2500);
+      return run(containerCtx(root), "sleep 305", { signal: ac.signal });
+    }),
+  );
+  for (const [i, r] of results.entries()) assert.match(String(r.error?.message), /aborted/, `#${i}: ${r.error?.message}`);
+  await settleNoContainers("concurrent abort");
+  // 同样按 label 扫一遍（label 来自 buildToolContainerArgs）：不应有带本镜像的残留
+  const byLabel = execFileSync("docker", ["ps", "-a", "--filter", "label=dw-tool-sandbox", "--format", "{{.Image}}"], { encoding: "utf8" });
+  assert.ok(!byLabel.split("\n").includes(IMAGE));
+});
+
+live("R3 L-4：带 ENTRYPOINT 的镜像——探测与真实运行同用 --entrypoint bash，命令真的被执行", async () => {
+  const derived = `dw-live-ep-${process.pid}:test`;
+  const c = execFileSync("docker", ["create", "--entrypoint", "/bin/echo", IMAGE, "x"], { encoding: "utf8" }).trim();
+  try {
+    execFileSync("docker", ["commit", "--change", 'ENTRYPOINT ["/bin/echo","EP-RAN"]', "--change", 'CMD ["z"]', c, derived], { stdio: "ignore" });
+  } finally {
+    spawnSync("docker", ["rm", "-f", c], { stdio: "ignore" });
+  }
+  cleanups.push(() => spawnSync("docker", ["rmi", "-f", derived], { stdio: "ignore" }));
+  // 镜像自身的 ENTRYPOINT 确实会吞掉 `bash -c ...`（证明这个场景有意义）
+  const naive = spawnSync("docker", ["run", "--rm", "--pull=never", derived, "bash", "-c", "echo REAL"], { encoding: "utf8" });
+  assert.match(naive.stdout, /^EP-RAN bash -c/, `ENTRYPOINT 应把 bash 当参数吞掉: ${naive.stdout}`);
+  await assertToolSandboxReady("container", { image: derived });
+  const root = tmpDir("live-ep-");
+  const ctx = containerCtx(root, { image: derived });
+  const r = await run(ctx, "echo REAL-$((1+1)); touch made-by-bash", { timeout: 60 });
+  assert.equal(r.exitCode, 0, String(r.error ?? r.out));
+  assert.match(r.out, /REAL-2/);
+  assert.doesNotMatch(r.out, /EP-RAN/);
+  assert.ok(existsSync(join(root, "made-by-bash")));
+});
+
+live("R3 nit：mount 根不存在 → 装配/执行前清楚拒绝，宿主上不会被 docker 以 root 建出目录", async () => {
+  const parent = tmpDir("live-noroot-");
+  const missing = join(parent, "not-created");
+  const policy = makePolicy([missing], [missing]);
+  assert.throws(
+    () => createToolSandboxContext({ mode: "container", binding: makeBinding(parent, policy), image: IMAGE }),
+    /container mount root does not exist/,
+  );
+  assert.equal(existsSync(missing), false);
+  assert.deepEqual(dwContainers(), []);
+});
+
 // ---------------------------------------------------------------------------
 // 资源 / 权限
 // ---------------------------------------------------------------------------

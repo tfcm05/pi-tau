@@ -4,10 +4,11 @@
  * - `worker`（默认）：host 内 `worker_threads` + vm（既有路径）。
  * - `subprocess`：`child_process.fork(script-subprocess)`，剥敏感环境；
  *   子进程内再开 Worker + 本地 SAB。跨进程 sync 走 IPC（非共享 SAB）。
- * - `container`：docker run + NDJSON stdio（需 docker CLI；`--pull=never`，
+ * - `container`：`docker create` + `docker start -a -i` + NDJSON stdio（需 docker CLI；`--pull=never`，
  *   镜像缺失 fail-closed）。带 `--network none --cap-drop ALL --read-only --security-opt no-new-privileges
  *   --pids-limit/--memory/--cpus --ipc none --user <host uid:gid>` 与 `--name`（按名 kill）；仓库根只读挂入。
  *   已在 docker 26.1.5（rootful、vfs）上实测（tests/provable-dispatch-p2.1-live-docker.test.ts），其它运行时未验证。
+ *   create 先 await 完成；终止时按名 kill，再用 `dockerEnsureGone`（inspect → `rm -f`，短退避，上限 10s）确认容器消失。
  *   镜像由 `DW_ORCHESTRATOR_DOCKER_IMAGE` 指定，默认 `node:20-bookworm-slim`（须本地已有）。
  *
  * SharedArrayBuffer 不能跨 `child_process` / 容器边界共享——这是架构硬上限；
@@ -98,63 +99,56 @@ export function dockerClientEnv(parent: NodeJS.ProcessEnv = process.env): NodeJS
   return out;
 }
 
-/** `docker kill <name>` 然后 `docker rm -f <name>`；各自有上限，错误吞掉（尽力而为，但不无限等）。 */
-export async function dockerKillAndRm(
-  spawnFn: (command: string, args: string[], options: Record<string, unknown>) => ChildProcess,
-  name: string,
-  perStepMs = 8000,
-): Promise<void> {
-  const run = (args: string[]) =>
-    new Promise<void>((done) => {
-      let child: ChildProcess;
-      try {
-        child = spawnFn("docker", args, { stdio: "ignore", env: dockerClientEnv() });
-      } catch {
-        done();
-        return;
-      }
-      const timer = setTimeout(done, perStepMs);
-      const end = () => {
-        clearTimeout(timer);
-        done();
-      };
-      if (typeof child?.once === "function") {
-        child.once("error", end);
-        child.once("close", end);
-      } else {
-        end();
-      }
+type SpawnLike = (command: string, args: string[], options: Record<string, unknown>) => ChildProcess;
+
+/** 跑一条 docker 子命令并等它结束，返回退出码（spawn 抛错 / error → 1；超时 → null）。 */
+function runDocker(spawnFn: SpawnLike, args: string[], timeoutMs: number): Promise<number | null> {
+  return new Promise((done) => {
+    let child: ChildProcess;
+    try {
+      child = spawnFn("docker", args, { stdio: "ignore", env: dockerClientEnv() });
+    } catch {
+      done(1);
+      return;
+    }
+    if (typeof child?.once !== "function") {
+      done(1);
+      return;
+    }
+    const timer = setTimeout(() => done(null), timeoutMs);
+    child.once("error", () => {
+      clearTimeout(timer);
+      done(1);
     });
-  await run(["kill", name]);
-  await run(["rm", "-f", name]);
-  // `--rm` 的后台删除可能仍「Removal In Progress」；轮询到容器不存在（有上限），调用方返回时才真干净。
-  const deadline = Date.now() + perStepMs;
-  while (Date.now() < deadline) {
-    const code = await new Promise<number | null>((done) => {
-      let child: ChildProcess;
-      try {
-        child = spawnFn("docker", ["container", "inspect", name], { stdio: "ignore", env: dockerClientEnv() });
-      } catch {
-        done(1);
-        return;
-      }
-      if (typeof child?.once !== "function") {
-        done(1);
-        return;
-      }
-      const timer = setTimeout(() => done(null), 3000);
-      child.once("error", () => {
-        clearTimeout(timer);
-        done(1);
-      });
-      child.once("close", (c) => {
-        clearTimeout(timer);
-        done(c);
-      });
+    child.once("close", (code) => {
+      clearTimeout(timer);
+      done(code);
     });
-    if (code !== 0) return; // 1=不存在；null=探测超时，不再等
-    await new Promise((r) => setTimeout(r, 100));
+  });
+}
+
+/**
+ * 反复 `docker rm -f <name>` 并用 `docker container inspect` 确认，直到容器不存在（短退避，总上限 `capMs`，缺省 10s）。
+ * 容器可能正处于 `--rm` 的「Removal In Progress」；调用方保证 `docker create` 已经结束（见 tool-sandbox），
+ * 所以这里不会遇到「守护进程随后才建出容器」的竞态。上限内仍存在 → 返回（不抛）。
+ */
+export async function dockerEnsureGone(spawnFn: SpawnLike, name: string, capMs = 10_000): Promise<void> {
+  const deadline = Date.now() + capMs;
+  let delay = 50;
+  for (;;) {
+    const inspect = await runDocker(spawnFn, ["container", "inspect", name], 3000);
+    if (inspect !== 0) return; // 1=不存在；null=探测超时，不再等
+    if (Date.now() >= deadline) return;
+    await runDocker(spawnFn, ["rm", "-f", name], 5000);
+    await new Promise((r) => setTimeout(r, delay));
+    delay = Math.min(delay * 2, 500);
   }
+}
+
+/** `docker kill <name>` 然后 `dockerEnsureGone`。 */
+export async function dockerKillAndRm(spawnFn: SpawnLike, name: string, capMs = 10_000): Promise<void> {
+  await runDocker(spawnFn, ["kill", name], 8000);
+  await dockerEnsureGone(spawnFn, name, capMs);
 }
 
 export async function dockerImageExistsLocally(image: string, timeoutMs = 5000): Promise<boolean> {
@@ -333,7 +327,7 @@ export async function runSubprocessIsolationProbe(): Promise<{
 }
 
 /**
- * 构造 docker run 参数。带 `--pull=never`：镜像必须本地已有，否则 docker 失败（不隐式 pull）。
+ * 构造 docker run 风格的参数（实际执行时第一个词换成 `create`，见 sandbox-transport）。带 `--pull=never`：镜像必须本地已有，否则 docker 失败（不隐式 pull）。
  * 将仓库根只读挂进容器；协议走 stdout NDJSON，日志走 stderr。
  */
 export function buildContainerLaunchSpec(options: {
