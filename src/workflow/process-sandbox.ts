@@ -4,9 +4,9 @@
  * - `worker`（默认）：host 内 `worker_threads` + vm（既有路径）。
  * - `subprocess`：`child_process.fork(script-subprocess)`，剥敏感环境；
  *   子进程内再开 Worker + 本地 SAB。跨进程 sync 走 IPC（非共享 SAB）。
- * - `container`：docker run + NDJSON stdio（需 docker CLI；无隐式 pull 失败则
- *   fail-closed）。镜像由 `DW_ORCHESTRATOR_DOCKER_IMAGE` 指定，默认
- *   `node:20-bookworm-slim`（需本地已有，不拉取）。
+ * - `container`：docker run + NDJSON stdio（需 docker CLI；`--pull=never`，
+ *   镜像缺失 fail-closed）。镜像由 `DW_ORCHESTRATOR_DOCKER_IMAGE` 指定，默认
+ *   `node:20-bookworm-slim`（须本地已有）。
  *
  * SharedArrayBuffer 不能跨 `child_process` / 容器边界共享——这是架构硬上限；
  * 脚本侧 `budget.spent()` 同步语义由「子进程内 SAB + 宿主 sync-result」保持。
@@ -45,7 +45,7 @@ const HONEST_LIMITS = [
   "worker_threads + vm is not OS process isolation",
   "agent() still reaches host-allocated tools",
   "SharedArrayBuffer sync cannot cross process/container boundaries; subprocess/container use IPC sync-result into a child-local SAB",
-  "container mode requires a working docker CLI and a local image (DW_ORCHESTRATOR_DOCKER_IMAGE); no implicit pull",
+  "container mode requires docker CLI + local image; docker run uses --pull=never (missing image fails closed, no implicit pull)",
   "subprocess/container strip host secrets from child env; host still executes agent() RPCs",
 ] as const;
 
@@ -230,8 +230,8 @@ export async function runSubprocessIsolationProbe(): Promise<{
 }
 
 /**
- * 构造 docker run 参数。不隐式 pull；镜像必须本地存在（由调用方或 assert 检查）。
- * 将仓库根只读挂进容器，用 stdio NDJSON 与 script-subprocess 通信。
+ * 构造 docker run 参数。带 `--pull=never`：镜像必须本地已有，否则 docker 失败（不隐式 pull）。
+ * 将仓库根只读挂进容器；协议走 stdout NDJSON，日志走 stderr。
  */
 export function buildContainerLaunchSpec(options: {
   image?: string;
@@ -249,6 +249,7 @@ export function buildContainerLaunchSpec(options: {
     "-i",
     "--network",
     "none",
+    "--pull=never",
     "-v",
     `${options.repoRoot}:${options.repoRoot}:ro`,
     "-w",

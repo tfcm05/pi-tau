@@ -3,6 +3,8 @@
  *
  * SharedArrayBuffer 不能跨进程；subprocess/container 的 sync 走
  * sync-request → sync-result，由子进程写入其本地 SAB。
+ * 启动顺序：hello→ready 返回句柄 → 宿主挂业务 onMessage → 再发 init。
+ * container stdio：协议在 stdout（NDJSON），非协议行丢到宿主 stderr。
  */
 import { fork, spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
@@ -88,6 +90,21 @@ function attachForkIpc(child: ChildProcess): Multiplex {
   };
 }
 
+/** NDJSON 协议消息 type；非此类写 stderr，不升格为 child-error（防 console 混流）。 */
+const STDIO_PROTOCOL_TYPES = new Set([
+  "ready",
+  "hello",
+  "call",
+  "fanout-close",
+  "sync-request",
+  "execute-done",
+  "observed-globals",
+  "child-error",
+  "call-result",
+  "sync-result",
+  "init",
+]);
+
 function attachStdioBridge(child: ChildProcess): Multiplex {
   const messageHandlers: Array<(m: unknown) => void> = [];
   if (!child.stdout || !child.stdin) {
@@ -102,12 +119,20 @@ function attachStdioBridge(child: ChildProcess): Multiplex {
     const trimmed = line.trim();
     if (!trimmed) return;
     try {
-      const parsed = JSON.parse(trimmed) as unknown;
+      const parsed = JSON.parse(trimmed) as { type?: unknown };
+      if (
+        !parsed ||
+        typeof parsed !== "object" ||
+        typeof parsed.type !== "string" ||
+        !STDIO_PROTOCOL_TYPES.has(parsed.type)
+      ) {
+        process.stderr.write(`[sandbox-stdio] non-protocol stdout: ${trimmed.slice(0, 200)}\n`);
+        return;
+      }
       for (const h of [...messageHandlers]) h(parsed);
     } catch {
-      for (const h of [...messageHandlers]) {
-        h({ type: "child-error", message: "host failed to parse child stdout line" });
-      }
+      // 非 JSON：当作日志噪音（stderr 分流失败时的兜底），不杀子进程。
+      process.stderr.write(`[sandbox-stdio] non-json stdout: ${trimmed.slice(0, 200)}\n`);
     }
   });
   return {
@@ -144,11 +169,11 @@ function attachStdioBridge(child: ChildProcess): Multiplex {
   };
 }
 
-async function handshakeAndInit(
-  transport: Multiplex,
-  initPayload: Omit<ScriptWorkerData, "syncBuffer">,
-  timeoutMs: number,
-): Promise<void> {
+/**
+ * 只做 hello→ready。不在此处发 init：业务 onMessage 须先挂上，再由调用方发 init，
+ * 否则早期 call/execute-done/sync-request 会被 handshake handler 丢弃。
+ */
+async function handshakeReady(transport: Multiplex, timeoutMs: number): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
       reject(
@@ -168,7 +193,6 @@ async function handshakeAndInit(
     });
     transport.postMessage({ type: "hello" });
   });
-  transport.postMessage({ type: "init", payload: initPayload });
 }
 
 export async function launchWorkerSandbox(data: ScriptWorkerData): Promise<SandboxHandle> {
@@ -195,8 +219,10 @@ export async function launchWorkerSandbox(data: ScriptWorkerData): Promise<Sandb
   };
 }
 
+/**
+ * fork 子进程并完成 hello→ready。调用方须先 `onMessage` 再 `postMessage({type:"init",...})`。
+ */
 export async function launchSubprocessSandbox(
-  initPayload: Omit<ScriptWorkerData, "syncBuffer">,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<SandboxHandle> {
   const jsEntry = fileURLToPath(resolveScriptSubprocessEntry());
@@ -215,26 +241,27 @@ export async function launchSubprocessSandbox(
     execArgv: process.execArgv,
   });
   const ipc = attachForkIpc(child);
-  await handshakeAndInit(ipc, initPayload, 15_000);
+  await handshakeReady(ipc, 15_000);
   return { mode: "subprocess", ...ipc };
 }
 
-export async function launchContainerSandbox(
-  initPayload: Omit<ScriptWorkerData, "syncBuffer">,
-  spec: ContainerLaunchSpec,
-): Promise<SandboxHandle> {
+/**
+ * docker 子进程 + NDJSON bridge，完成 hello→ready。
+ * 调用方须先 `onMessage` 再发 init（与 subprocess 同序）。
+ */
+export async function launchContainerSandbox(spec: ContainerLaunchSpec): Promise<SandboxHandle> {
   const child = spawn(spec.command, spec.args, {
     env: { PATH: process.env.PATH ?? "/usr/bin:/bin" },
     stdio: ["pipe", "pipe", "pipe"],
   });
   const bridge = attachStdioBridge(child);
-  // Surface docker stderr on failure via child-error if handshake times out.
+  // Surface docker stderr on failure if handshake times out.
   let stderr = "";
   child.stderr?.on("data", (c: Buffer) => {
     stderr += c.toString("utf8");
   });
   try {
-    await handshakeAndInit(bridge, initPayload, 60_000);
+    await handshakeReady(bridge, 60_000);
   } catch (error) {
     await bridge.terminate();
     const detail = stderr.trim().slice(0, 400);

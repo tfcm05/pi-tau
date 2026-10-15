@@ -20,7 +20,9 @@
 | `types.ts` | 379 | 公开类型：`WorkflowMeta`/`WorkflowRunOptions`/`WorkflowRunResult`/`AgentOptions`/`JournalEntry`/`SharedRuntime` 等 |
 | `events.ts` | 209 | `WorkflowManager` 事件词汇表唯一来源：名字、载荷、订阅分组（`satisfies` 锁死），并对 `WorkflowManager` 做声明合并按键收窄 emit/on/off |
 | `signal.ts` | 210 | DW 进程内 `waitForSignal` 总线（按 runId）；**不是** Pi `waitForEvent`；slash/`workflow_control` signal 投递；仅 running/paused，未知 id 不建 bus |
-| `process-sandbox.ts` | — | P2 编排沙箱**骨架**：`DW_ORCHESTRATOR_SANDBOX` 解析、subprocess env 剥离探针、docker 能力探测；非 worker **fail-closed**（拒静默降级）。**不是**全量进程/容器编排（P2.1） |
+| `process-sandbox.ts` | — | P2.1 编排沙箱：模式解析、subprocess env 剥离探针、docker 能力探测、`buildContainerLaunchSpec`（含 `--pull=never`）；非 worker 能力不足 **fail-closed** |
+| `sandbox-transport.ts` | — | 宿主侧传输：Worker / fork IPC / docker NDJSON；hello→ready 后由 `run.ts` 挂 listener 再发 init |
+| `script-subprocess.ts` | — | 子进程入口：内嵌 Worker + 本地 SAB；stdio 时协议走 stdout、console/日志走 stderr |
 | `sandbox-limits.ts` | — | worker/vm 资源上限（和 process-sandbox 各管各的：本文件管 heap/超时，不声称 OS 隔离） |
 | `scopes.ts` | 25 | `fanoutScope`/`workflowNestingScope` 两个 AsyncLocalStorage 单例：必须共享同一实例，扇出级取消才能跨 `run.ts` 与 `agent-call/impl.ts` 生效 |
 | `index.ts` | 44 | 执行器对外汇总（有跨模块消费者） |
@@ -37,14 +39,14 @@ runWorkflow：组装 runtimeImplementations（agent/parallel/…/checkpoint/budg
   │  WORKFLOW_CAPABILITY_CONTRACT.assembleRuntimeBindings 校验实现齐备；
   │  RPC 白名单 = 契约 rpcDispatchNames（transport 声明派生，不手抄）
   ▼
-Worker(script-worker.ts)：DETERMINISM_PRELUDE + async IIFE 投入 vm context
+沙箱（默认 Worker；`subprocess`/`container` 见上节）：DETERMINISM_PRELUDE + async IIFE 投入 vm context
   │  Object.create(null) 全局 + 1000ms 同步超时；无 fs/env/require/网络
   │  Date.now / Math.random / new Date() 被 prelude 改为抛错（重放确定性）
   ▼
 脚本可见全局分三类：
   ├─ RPC 桩：agent/phase/checkpoint/waitForSignal/workflow/verify/judgePanel/completenessCheck/log
   ├─ 本地组合子：parallel/pipeline/retry/gate/loopUntilDry（函数不能跨线程）
-  └─ budget.spent/remaining：SharedArrayBuffer + Atomics 同步 RPC（保同步语义）
+  └─ budget.spent/remaining：SAB + Atomics（worker 宿主共享；subprocess/container 为子进程本地 SAB + IPC sync-result）
   ▼
 agent() → prepareCall（词法 callIndex、sha256 callHash、deltaKey=`${runId}:${callIndex}`；有 capsule 时经 `../policy` prepareAgentPolicyGate fail-closed）
        → replayFromJournal：prefix 在 callIndex < firstMiss 时重放；replay-completed 在编辑之前、且没被更早的缺口挡住时重放
@@ -53,21 +55,21 @@ agent() → prepareCall（词法 callIndex、sha256 callHash、deltaKey=`${runId
 resume：缺省 prefix，首个未命中（firstMiss）后全部实时。replay-completed 只在编辑（firstEdit）处截断，同一次 parallel()/pipeline() 窗口里已完成的兄弟仍可跨过没跑完的缺口
 ```
 
-## P2 编排沙箱骨架（`process-sandbox.ts`）
+## P2.1 编排沙箱（`process-sandbox.ts` / `sandbox-transport.ts`）
 
 默认编排仍是 `worker_threads` + vm（见 `script-worker.ts` / `sandbox-limits.ts`）。
 环境变量 `DW_ORCHESTRATOR_SANDBOX`（`worker`｜`subprocess`｜`container`，别名 `process`/`fork`、`docker`）
-在 `runWorkflow` 拉起 Worker **之前**经 `assertOrchestratorSandboxMode` 断言：
+在 `runWorkflow` 经 `assertOrchestratorSandboxMode` 断言后选传输：
 
 | 请求 | 行为 |
 | --- | --- |
-| `worker`（默认） | 通过；目前只有这条真正接上了 |
-| `subprocess` | 先跑真实 env 剥离探针，再 **抛错**（未接线；拒静默当 worker） |
-| `container` | docker 不可用 → 抛错；可用仍抛「not wired」（不隐式拉镜像、不降级） |
+| `worker`（默认） | 宿主 Worker + 宿主 SAB；既有路径 |
+| `subprocess` | env 剥离探针通过后 `fork(script-subprocess)`；子进程内 Worker + **本地** SAB；跨进程 `sync-result`；失败不降回 worker |
+| `container` | 需 docker CLI；`docker run --network none --pull=never` + stdout NDJSON / stderr 日志；缺 docker 或入口 → fail-closed，不降回 worker |
 
-**诚实上限：** SharedArrayBuffer 同步预算通道不能跨 `child_process` 共享，故全量编排进
-subprocess/container 属 **P2.1**。本骨架只证明「能探测，并且拒绝假安全感」，**不**声称 OS 进程/
-容器隔离已经交付。
+**启动顺序：** hello→ready 返回句柄 → 宿主挂业务 `onMessage` → 再发 `init`（避免早期 RPC 被 handshake 丢弃）。
+
+**诚实上限：** SharedArrayBuffer **不能**跨进程/容器；`agent()` 仍在宿主执行（不是完整工具沙箱）；subprocess 同 UID、共享宿主网络；`--pull=never` 只作用于本次 `docker run`，**不**声称任意进程隔离 / 任意工具沙箱 / 已禁一切 pull。容器把整仓只读挂进去——隔离的是 env/网络，不是「仓内无密」。
 
 ## 对外接口与依赖
 

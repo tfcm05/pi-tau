@@ -696,7 +696,7 @@ export async function runWorkflow<T = unknown>(
 
   let sandbox: SandboxHandle;
   if (sandboxPlan.effectiveWired === "subprocess") {
-    sandbox = await launchSubprocessSandbox(initPayload);
+    sandbox = await launchSubprocessSandbox();
   } else if (sandboxPlan.effectiveWired === "container") {
     const repoRoot = resolveRepoRootFromModule();
     const distEntry = join(repoRoot, "dist", "script-subprocess.js");
@@ -711,7 +711,6 @@ export async function runWorkflow<T = unknown>(
       );
     }
     sandbox = await launchContainerSandbox(
-      initPayload,
       buildContainerLaunchSpec({
         hostEntry: entry,
         hostCwd: options.cwd ?? process.cwd(),
@@ -724,6 +723,7 @@ export async function runWorkflow<T = unknown>(
   }
 
   // 宿主端 RPC 分发：沙箱的每条消息都走这一个入口。
+  // subprocess/container：先挂 onMessage，再发 init（避免早期消息被 handshake 丢弃）。
   let settled = false;
   const fanoutBatches = new Map<number, FanoutBatch>();
   const fanoutBatch = (id: number): FanoutBatch => {
@@ -831,6 +831,10 @@ export async function runWorkflow<T = unknown>(
         );
       }
     });
+    // worker 已通过 workerData 拿到脚本；subprocess/container 在业务 listener 就绪后再 init。
+    if (sandbox.mode === "subprocess" || sandbox.mode === "container") {
+      sandbox.postMessage({ type: "init", payload: initPayload });
+    }
   });
 
   try {

@@ -299,13 +299,19 @@ function parseOrFlag(text, requiredKeys) {
 
 **E2 loader：** `prepareAgentPolicyGate` 在工厂断言之后仍经宿主 `discoverAndLoadExtensions` 加载真 gate，并要求注册 `tool_call`；缺路径 / 无 handler → fail-closed。工厂 mock **不等于**「子会话已加载」；带真 LLM 的完整 `agent()` 回合仍 defer。
 
-**P2 编排沙箱（骨架）：** 环境变量 `DW_ORCHESTRATOR_SANDBOX`（`worker`｜`subprocess`｜`container`）在 `runWorkflow` 入口断言。默认 `worker`；非 worker 先跑探针，再直接拒绝启动，不会悄悄降回 worker（全量编排还没接上）。这**不表示**进程/容器级的 OS 隔离已经交付——全量接线属 P2.1。
+**P2.1 编排沙箱（已接线）：** 环境变量 `DW_ORCHESTRATOR_SANDBOX`（`worker`｜`subprocess`｜`container`）在 `runWorkflow` 入口断言并选传输。
 
-模块说明与对抗边界见 [`src/policy/README.md`](./src/policy/README.md)；沙箱骨架见 [`src/workflow/process-sandbox.ts`](./src/workflow/process-sandbox.ts)。
+| 模式 | 实际行为 |
+| --- | --- |
+| `worker`（默认） | 宿主内 `worker_threads` + vm + 宿主 SAB |
+| `subprocess` | 真 `fork(script-subprocess)` + 子进程 env allowlist 剥离；子进程内再开 Worker + **本地** SAB；跨进程预算经 IPC `sync-result` |
+| `container` | `docker run --network none --pull=never` + stdout NDJSON / stderr 日志；需本机 docker 与**本地已有**镜像；缺 docker / 缺镜像 → fail-closed，**不**降回 worker |
+
+**诚实上限（勿夸大）：** SharedArrayBuffer **不能**跨进程；`agent()` RPC 仍在**宿主**执行（不是完整工具沙箱）；subprocess 仍同 UID、共享宿主网络命名空间；`--pull=never` 只禁止这次 `docker run` 的隐式 pull，**不**声称「任意进程隔离 / 任意工具沙箱 / 已禁一切 pull」。细节见 [`src/workflow/README.md`](./src/workflow/README.md) 与 [`src/workflow/process-sandbox.ts`](./src/workflow/process-sandbox.ts)；策略边界见 [`src/policy/README.md`](./src/policy/README.md)。
 
 ## 确定性与限制
 
-工作流脚本在独立的 `worker_threads` Worker 里跑 Node `vm`（带堆内存 `resourceLimits`，同步执行最多 1000ms）。这保证编排确定、同步死循环不拖垮主线程，但**不是**进程级隔离，也不是防恶意脚本的安全沙箱——脚本仍可通过 `agent()` 用到宿主分配的工具。`Date.now()`、`Math.random()`、无参 `new Date()`、`require`、`import`、文件系统和网络在编排脚本里都不可用。子代理使用分配给它们的工具；编排器保持确定，日志重放才可靠。可选的 `DW_ORCHESTRATOR_SANDBOX=subprocess|container` 目前只做能力探针 + fail-closed，**不会**把编排改到 OS 进程或容器里跑（见上「P2」）。
+工作流脚本默认在独立的 `worker_threads` Worker 里跑 Node `vm`（带堆内存 `resourceLimits`，同步执行最多 1000ms）。这保证编排确定、同步死循环不拖垮主线程，但**不是**进程级隔离，也不是防恶意脚本的安全沙箱——脚本仍可通过 `agent()` 用到宿主分配的工具。`Date.now()`、`Math.random()`、无参 `new Date()`、`require`、`import`、文件系统和网络在编排脚本里都不可用。子代理使用分配给它们的工具；编排器保持确定，日志重放才可靠。可选 `DW_ORCHESTRATOR_SANDBOX=subprocess|container` 会把**编排脚本**改到 OS 子进程或容器里跑（见上「P2.1」）；`agent()` 工具调用仍回宿主，**不要**理解成完整工具沙箱。
 
 journal 侧文件写失败时运行照常继续，但会打进运行日志；只有 `journalStatus: complete` 时，resume 才保证不必重花已付费 agent 的 token。
 

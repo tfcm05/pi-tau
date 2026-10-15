@@ -6,12 +6,13 @@
  * 只存在于**本进程**（子进程 main ↔ Worker），跨进程无法共享 SAB。
  *
  * 宿主 ↔ 子进程：IPC（fork）或 NDJSON stdio（`DW_SANDBOX_TRANSPORT=stdio`，
- * 供 docker 使用）。`sync-request` 转发宿主，宿主回 `sync-result` 后本进程
- * 写入本地 SAB 并 Atomics.notify，保持脚本侧 `budget.spent()` 同步语义。
+ * 供 docker 使用）。stdio 模式下协议只写 stdout，日志/`console` 走 stderr；
+ * Worker 的 stdout 丢弃，避免与 NDJSON 混流。`sync-request` 转发宿主，宿主回
+ * `sync-result` 后本进程写入本地 SAB 并 Atomics.notify。
  */
 import { Worker } from "node:worker_threads";
 import { createInterface } from "node:readline";
-import { buildScriptWorkerOptions } from "./sandbox-limits.js";
+import { buildScriptWorkerOptions, SCRIPT_WORKER_RESOURCE_LIMITS } from "./sandbox-limits.js";
 import {
   encodeSyncValue,
   SYNC_CHANNEL_BYTES,
@@ -38,6 +39,19 @@ type ChildToHost =
   | { type: "child-error"; message: string };
 
 const useStdio = process.env.DW_SANDBOX_TRANSPORT === "stdio";
+
+// stdio 传输：协议独占 stdout；把 console 指到 stderr，避免脚本 console.log 污染 NDJSON。
+if (useStdio) {
+  const writeErr = (...args: unknown[]) => {
+    process.stderr.write(`${args.map((a) => (typeof a === "string" ? a : String(a))).join(" ")}\n`);
+  };
+  console.log = writeErr;
+  console.info = writeErr;
+  console.warn = writeErr;
+  console.error = writeErr;
+  console.debug = writeErr;
+}
+
 
 function sendToHost(message: ChildToHost): void {
   if (useStdio) {
@@ -71,11 +85,19 @@ function startWorker(payload: InitPayload): void {
 
   worker = new Worker(
     new URL("./script-worker.js", import.meta.url),
-    buildScriptWorkerOptions({
-      ...payload,
-      syncBuffer,
-    } satisfies ScriptWorkerData),
+    buildScriptWorkerOptions(
+      {
+        ...payload,
+        syncBuffer,
+      } satisfies ScriptWorkerData,
+      SCRIPT_WORKER_RESOURCE_LIMITS,
+      { isolateStdout: useStdio },
+    ),
   );
+  // stdio：丢弃 Worker stdout，协议只由本进程 sendToHost 写 stdout。
+  if (useStdio) {
+    worker.stdout?.resume();
+  }
 
   worker.on("message", (message: unknown) => {
     const msg = message as { type?: string; id?: number; fn?: "spent" | "remaining" };

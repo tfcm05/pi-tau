@@ -71,6 +71,7 @@ test("P2.1: container launch spec uses stdio transport and no network", () => {
   assert.equal(spec.command, "docker");
   assert.ok(spec.args.includes("--network"));
   assert.ok(spec.args.includes("none"));
+  assert.ok(spec.args.includes("--pull=never"));
   assert.ok(spec.args.includes("DW_SANDBOX_TRANSPORT=stdio"));
   assert.ok(spec.args.includes(entry));
   assert.equal(resolveOrchestratorSandboxMode({ DW_ORCHESTRATOR_SANDBOX: "docker" }), "container");
