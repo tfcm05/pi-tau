@@ -93,19 +93,34 @@ test("P2: worker mode assert passes; subprocess wires (P2.1)", async () => {
   assert.equal(sub.effectiveWired, "subprocess");
 });
 
+
+/** 测试要的是「docker 不可用」：把 daemon 指到不存在的 socket，机器上装没装 docker 都成立。 */
+async function withUnreachableDocker<T>(fn: () => Promise<T>): Promise<T> {
+  const saved = process.env.DOCKER_HOST;
+  process.env.DOCKER_HOST = "unix:///nonexistent/dw-test-docker.sock";
+  try {
+    return await fn();
+  } finally {
+    if (saved === undefined) delete process.env.DOCKER_HOST;
+    else process.env.DOCKER_HOST = saved;
+  }
+}
+
 test("P2: container mode assert refuses without docker (no silent worker)", async () => {
-  await assert.rejects(
-    async () => assertOrchestratorSandboxMode({ DW_ORCHESTRATOR_SANDBOX: "container" }),
-    (err: unknown) =>
-      err instanceof WorkflowError &&
-      /docker unavailable|Refusing silent downgrade/i.test(err.message),
-  );
-  await assert.rejects(
-    async () => assertOrchestratorSandboxMode({ DW_ORCHESTRATOR_SANDBOX: "docker" }),
-    (err: unknown) =>
-      err instanceof WorkflowError &&
-      /docker unavailable|Refusing silent downgrade/i.test(err.message),
-  );
+  await withUnreachableDocker(async () => {
+    await assert.rejects(
+      async () => assertOrchestratorSandboxMode({ DW_ORCHESTRATOR_SANDBOX: "container" }),
+      (err: unknown) =>
+        err instanceof WorkflowError &&
+        /docker unavailable|Refusing silent downgrade/i.test(err.message),
+    );
+    await assert.rejects(
+      async () => assertOrchestratorSandboxMode({ DW_ORCHESTRATOR_SANDBOX: "docker" }),
+      (err: unknown) =>
+        err instanceof WorkflowError &&
+        /docker unavailable|Refusing silent downgrade/i.test(err.message),
+    );
+  });
 });
 
 test("P2: buildOrchestratorSandboxPlan exposes capabilities", async () => {

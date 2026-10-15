@@ -17,6 +17,8 @@ import type { ScriptWorkerData } from "./script-worker.js";
 import type { ContainerLaunchSpec, OrchestratorSandboxMode } from "./process-sandbox.js";
 import {
   buildOrchestratorChildEnv,
+  dockerClientEnv,
+  dockerKillAndRm,
   resolveScriptSubprocessEntry,
 } from "./process-sandbox.js";
 
@@ -173,8 +175,17 @@ function attachStdioBridge(child: ChildProcess): Multiplex {
  * 只做 hello→ready。不在此处发 init：业务 onMessage 须先挂上，再由调用方发 init，
  * 否则早期 call/execute-done/sync-request 会被 handshake handler 丢弃。
  */
-async function handshakeReady(transport: Multiplex, timeoutMs: number): Promise<void> {
+async function handshakeReady(
+  transport: Multiplex,
+  timeoutMs: number,
+  /** 子进程在 ready 前就退出/起不来时立即失败（不等满超时）。 */
+  earlyFail?: (fail: (error: Error) => void) => void,
+): Promise<void> {
   await new Promise<void>((resolve, reject) => {
+    earlyFail?.((error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
     const timer = setTimeout(() => {
       reject(
         new WorkflowError(
@@ -250,8 +261,42 @@ export async function launchSubprocessSandbox(
  * 调用方须先 `onMessage` 再发 init（与 subprocess 同序）。
  */
 export async function launchContainerSandbox(spec: ContainerLaunchSpec): Promise<SandboxHandle> {
-  const child = spawn(spec.command, spec.args, {
-    env: { PATH: process.env.PATH ?? "/usr/bin:/bin" },
+  // create → start -a 两步：create 一旦发出就等它结束，不留「CLI 被杀、守护进程随后才建出容器」的孤儿；
+  // create 失败（缺镜像等）直接带 stderr 报错，不等握手超时。
+  const reap = () => dockerKillAndRm(spawn as never, spec.name);
+  await new Promise<void>((resolveCreate, rejectCreate) => {
+    const creator = spawn(spec.command, ["create", ...spec.args.slice(1)], {
+      env: dockerClientEnv(),
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    let createErr = "";
+    creator.stderr?.on("data", (c: Buffer) => {
+      if (createErr.length < 2000) createErr += c.toString("utf8");
+    });
+    const timer = setTimeout(() => {
+      creator.kill("SIGKILL");
+      rejectCreate(new Error("docker create timed out after 120s"));
+    }, 120_000);
+    creator.once("error", (err) => {
+      clearTimeout(timer);
+      rejectCreate(err);
+    });
+    creator.once("close", (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolveCreate();
+      else rejectCreate(new Error(`docker create failed (exit ${code}): ${createErr.trim().slice(0, 400)}`));
+    });
+  }).catch(async (error: unknown) => {
+    await reap();
+    throw new WorkflowError(
+      `provable dispatch P2.1: container sandbox failed to become ready: ${error instanceof Error ? error.message : String(error)}`,
+      WorkflowErrorCode.AGENT_EXECUTION_ERROR,
+      { recoverable: false },
+    );
+  });
+
+  const child = spawn(spec.command, ["start", "-a", "-i", spec.name], {
+    env: dockerClientEnv(),
     stdio: ["pipe", "pipe", "pipe"],
   });
   const bridge = attachStdioBridge(child);
@@ -261,9 +306,15 @@ export async function launchContainerSandbox(spec: ContainerLaunchSpec): Promise
     stderr += c.toString("utf8");
   });
   try {
-    await handshakeReady(bridge, 60_000);
+    await handshakeReady(bridge, 60_000, (fail) => {
+      child.once("error", (err) => fail(err));
+      child.once("exit", (code, sig) =>
+        fail(new Error(`docker exited before ready (code=${code ?? "null"} signal=${sig ?? "none"})`)),
+      );
+    });
   } catch (error) {
     await bridge.terminate();
+    await reap();
     const detail = stderr.trim().slice(0, 400);
     throw new WorkflowError(
       `provable dispatch P2.1: container sandbox failed to become ready${detail ? `: ${detail}` : ""}`,
@@ -271,5 +322,12 @@ export async function launchContainerSandbox(spec: ContainerLaunchSpec): Promise
       { recoverable: false, details: error instanceof Error ? error.message : String(error) },
     );
   }
-  return { mode: "container", ...bridge };
+  return {
+    mode: "container",
+    ...bridge,
+    terminate: async () => {
+      await bridge.terminate();
+      await reap();
+    },
+  };
 }
