@@ -26,7 +26,12 @@ export function prepareAgentPolicyGate(options: {
   projectRoot: string;
   /** 将进入 loader 的路径；必须已含（或经 ensure 后含）真 gate。 */
   subagentExtensionPaths?: string[];
-  /** 若提供，则必须与 extensionPaths 一样含真 gate（防 prepared 列表与 loader 脱节）。 */
+  /**
+   * 若提供，则必须与 extensionPaths 一样含真 gate（防 prepared 列表与 loader 脱节）。
+   * **undefined = 不校验 loader 列表**，仅断言 ensure 后的 extensionPaths（返回值）。
+   * 受管路径 execute/impl 总会传入与 subagent 同源的列表；直接 API 只传 capsule 时
+   * 仍只靠 ensure 后的路径——与「runner 只读 prepared 列表」叙事一致。
+   */
   loaderExtensionPaths?: string[];
 }): { binding: PolicySealBinding; extensionPaths: string[] } {
   const policy = assertTaskPolicy(options.capsule, options.taskKey);

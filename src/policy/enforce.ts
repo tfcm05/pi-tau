@@ -73,6 +73,22 @@ export function pathUnderRoots(filePath: string, roots: string[], cwd: string): 
 /** 敏感路径：即使在 readRoot 内也拒（E1 读向量）。 */
 export function isSensitivePath(filePath: string, cwd: string): boolean {
   if (!filePath) return false;
+  // git blob 风格：HEAD:.env / origin/main:path/.env —— 评估冒号右侧
+  const colon = filePath.lastIndexOf(":");
+  if (colon >= 0) {
+    const left = filePath.slice(0, colon);
+    const right = filePath.slice(colon + 1);
+    // left 像 git ref（不含绝对路径前缀）；右侧再走敏感判定
+    if (
+      right &&
+      left.length > 0 &&
+      !left.startsWith("/") &&
+      !left.startsWith("~") &&
+      /^[A-Za-z0-9._\/-]+$/.test(left)
+    ) {
+      if (isSensitivePath(right, cwd)) return true;
+    }
+  }
   const expanded = filePath.startsWith("~/") ? `${homedir()}/${filePath.slice(2)}` : filePath;
   const abs = isAbsolute(expanded) ? normalize(expanded) : resolve(cwd, expanded);
   const home = homedir();
@@ -116,14 +132,26 @@ function looksLikePathToken(token: string): boolean {
   return false;
 }
 
+/** 剥引号与命令替换粘连的尾部 )/` —— 否则 `$(cat .env)` 抽成 `.env)` 漏检。 */
+function stripBashTokenNoise(raw: string): string {
+  let t = raw.replace(/^['"]+|['"]+$/g, "");
+  // 反复剥尾部 )/`'" ，覆盖 nested / 粘连
+  while (/[)"'`]$/.test(t)) t = t.slice(0, -1);
+  while (t.startsWith("(")) t = t.slice(1);
+  return t;
+}
+
 function pushPath(out: string[], raw: string): void {
-  const cleaned = expandEnvPath(raw.replace(/^['"]|['"]$/g, ""));
+  const cleaned = expandEnvPath(stripBashTokenNoise(raw));
   if (cleaned) out.push(cleaned);
 }
 
 /**
  * 从 bash 命令抽取路径候选（含相对 basename，如 `.env` / `.ssh/id_rsa`）。
  * 一律交由调用方 resolve 后走 isSensitivePath + roots。
+ *
+ * P1：剥 token 尾部 `)`（`export $(cat .env)`）；抽出 `HEAD:.env` / `:*:.env`
+ * 类 git blob 路径的冒号右侧。仍是字面量/token 级闸——不解析 shell AST。
  */
 export function extractBashPaths(command: string): string[] {
   const out: string[] = [];
@@ -136,12 +164,58 @@ export function extractBashPaths(command: string): string[] {
   for (const m of command.matchAll(/(?:^|[\s"'=`])(~?(?:\/[\w.@%+=:,-]+)+)/g)) {
     if (m[1]) pushPath(out, m[1]);
   }
+  // git show HEAD:.env / branch:path/.env / :.env —— 冒号右侧当地盘路径候选
+  for (const m of command.matchAll(/\b(?:HEAD|[A-Za-z0-9._\/-]+):([^\s|;|&><"']+)/g)) {
+    pushPath(out, m[1]!);
+  }
   for (const raw of command.split(/[\s|;|&><]+/)) {
     if (!raw) continue;
-    const cleaned = raw.replace(/^['"]|['"]$/g, "");
+    const cleaned = stripBashTokenNoise(raw);
     if (looksLikePathToken(cleaned)) pushPath(out, cleaned);
+    // 整 token 是 ref:path 时也抽右侧
+    const colon = cleaned.indexOf(":");
+    if (colon > 0 && looksLikePathToken(cleaned.slice(colon + 1))) {
+      pushPath(out, cleaned.slice(colon + 1));
+    }
   }
   return [...new Set(out)];
+}
+
+/**
+ * 命令替换 `$(...)` / `` `...` `` 内若点名敏感路径 → 整命令拒（fail-closed）。
+ * 例：`export $(cat .env)`、`x=$(head .ssh/id_rsa)`。
+ */
+export function commandSubstTouchesSensitive(command: string, cwd: string): boolean {
+  for (const m of command.matchAll(/\$\(([^)]*)\)|`([^`]*)`/g)) {
+    const inner = (m[1] ?? m[2] ?? "").trim();
+    if (!inner) continue;
+    for (const p of extractBashPaths(inner)) {
+      if (isSensitivePath(p, cwd)) return true;
+    }
+    // 内层再含替换时仍靠字面量；嵌套上限见静态闸文档
+  }
+  return false;
+}
+
+/**
+ * 未解析的 `$var` / `${var}` 路径间接（除 $HOME / ${HOME}）。
+ * worktree-only / readonly-probe 下故意 fail-closed：字面量闸看不到间接目标。
+ * 不挡 `echo $PATH` 这类明显非路径 builtin 的纯文本变量——仅当与路径向工具/
+ * 重定向 / of= 同现时拒绝。
+ */
+export function hasUnresolvedPathIndirection(command: string): boolean {
+  // $'...' ANSI-C 引号：字面量闸看不到展开，一律当间接风险
+  if (/\$'/.test(command)) return true;
+  const varRe = /\$\{?(?!HOME\b)([A-Za-z_][A-Za-z0-9_]*)\}?/g;
+  if (!varRe.test(command)) return false;
+  // 路径向：读写工具、重定向、dd of=、source/.
+  if (/(?:^|[\s;|&])(?:cat|head|tail|tee|cp|mv|rm|dd|chmod|chown|source|\.)\b/.test(command)) {
+    return /\$\{?(?!HOME\b)[A-Za-z_]/.test(command);
+  }
+  if (/(?:>>?)\s*\$\{?(?!HOME\b)/.test(command)) return true;
+  if (/\bof=\$\{?(?!HOME\b)/i.test(command)) return true;
+  if (/\bgit\s+show\b/i.test(command) && /\$\{?(?!HOME\b)/.test(command)) return true;
+  return false;
 }
 
 /**
@@ -164,7 +238,7 @@ export function extractBashWriteTargets(command: string): string[] {
   for (const m of command.matchAll(/\b(?:cp|mv)\b([^|;&]*)/gi)) {
     const args = (m[1] ?? "")
       .split(/\s+/)
-      .map((t) => t.replace(/^['"]|['"]$/g, ""))
+      .map((t) => stripBashTokenNoise(t))
       .filter((t) => t && !t.startsWith("-"));
     if (args.length >= 2) pushPath(out, args[args.length - 1]!);
   }
@@ -230,6 +304,9 @@ function netAllowed(policy: TaskPolicy, text: string): PolicyDecision {
 }
 
 function bashFsDecision(policy: TaskPolicy, command: string, cwd: string): PolicyDecision {
+  if (commandSubstTouchesSensitive(command, cwd)) {
+    return { allow: false, reason: `bash: command substitution touches sensitive path` };
+  }
   const paths = extractBashPaths(command);
   for (const p of paths) {
     if (isSensitivePath(p, cwd)) {
@@ -267,6 +344,17 @@ function bashFsDecision(policy: TaskPolicy, command: string, cwd: string): Polic
 function bashDecision(policy: TaskPolicy, command: string, cwd: string): PolicyDecision {
   if (policy.bash === "deny") {
     return { allow: false, reason: `bash=deny` };
+  }
+  // P1 fail-closed：worktree-only / readonly-probe 下未解析 $var / ANSI-C 路径间接一律拒。
+  // 字面量闸看不到 `$f` / `$'\x2eenv'` 的真实目标；放行即洞。deny 模式本身已全拒。
+  if (
+    (policy.bash === "worktree-only" || policy.bash === "readonly-probe") &&
+    hasUnresolvedPathIndirection(command)
+  ) {
+    return {
+      allow: false,
+      reason: `bash=${policy.bash}: unresolved path indirection ($var / ANSI-C) denied (fail-closed)`,
+    };
   }
   if (policy.bash === "readonly-probe") {
     if (READONLY_PROBE_BAD.some((re) => re.test(command))) {

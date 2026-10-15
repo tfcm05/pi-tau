@@ -16,6 +16,8 @@ export {
   isSensitivePath,
   extractBashPaths,
   extractBashWriteTargets,
+  commandSubstTouchesSensitive,
+  hasUnresolvedPathIndirection,
   type PolicyDecision,
 } from "./enforce.js";
 export {
@@ -76,3 +78,15 @@ export {
   scriptPinFromArgs,
   type ScriptRevCheckInput,
 } from "./script-rev.js";
+
+export {
+  journalHmacKeyPath,
+  loadOrCreateJournalHmacKey,
+  macJournalLine,
+  verifyJournalMac,
+  signPolicyDenied,
+  verifyPolicyDenied,
+  canonicalDeniedLine,
+  type DeniedVerifyStatus,
+} from "./hmac.js";
+
