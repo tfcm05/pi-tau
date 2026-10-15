@@ -1,5 +1,6 @@
 /**
  * 策略拒绝侧文件：`<runId>.policy.jsonl`（与 agent journal 并列，不进重放键）。
+ * P1：事件亦可写入主运行 snapshot.logs / 可选 HMAC；本 sidecar 仍保留作审计副本。
  */
 
 import { join } from "node:path";

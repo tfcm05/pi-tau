@@ -29,6 +29,7 @@ import {
   capsulesDir,
   ensurePolicyGateOnPaths,
   loadCapsuleById,
+  signPolicyDenied,
   type DispatchCapsule,
   type PolicyDeniedEvent,
 } from "../policy/index.js";
@@ -162,17 +163,23 @@ export async function executeManagedRun(
         })(),
         capsule: resolveRunCapsule(exec, args),
         onPolicyDenied: (event: PolicyDeniedEvent) => {
+          // P1：HMAC 签名后写 sidecar，并把同一条写入主运行 snapshot.logs（可持久化）。
+          const signed = signPolicyDenied(host.config.cwd, event);
           const runsDir = workflowProjectPaths(host.config.cwd).runsDir;
           const wrote = appendPolicyDenied(
             { appendFileSync, existsSync, readFileSync } as Parameters<typeof appendPolicyDenied>[0],
             runsDir,
             managed.runId,
-            event,
+            signed,
           );
+          const mainLine = `policy.denied [${signed.cardId}] task=${signed.taskKey} ${signed.toolName}: ${signed.reason}`;
+          managed.snapshot.logs.push(sanitizeRenderText(mainLine));
           if (!wrote) {
+            const failMsg = `policy.denied WRITE FAILED [${signed.cardId}] ${signed.toolName}: ${signed.reason}`;
+            managed.snapshot.logs.push(sanitizeRenderText(failMsg));
             host.emitLive(managed, "log", {
               runId: managed.runId,
-              message: `policy.denied WRITE FAILED [${event.cardId}] ${event.toolName}: ${event.reason}`,
+              message: failMsg,
             });
             console.warn(
               `[workflow-manager] policy.denied sidecar write failed for run ${managed.runId}`,
@@ -180,17 +187,18 @@ export async function executeManagedRun(
           }
           host.emitLive(managed, "policyDenied", {
             runId: managed.runId,
-            capsuleId: event.capsuleId,
-            taskKey: event.taskKey,
-            cardId: event.cardId,
-            reason: event.reason,
-            toolName: event.toolName,
-            at: event.at,
+            capsuleId: signed.capsuleId,
+            taskKey: signed.taskKey,
+            cardId: signed.cardId,
+            reason: signed.reason,
+            toolName: signed.toolName,
+            at: signed.at,
           });
           host.emitLive(managed, "log", {
             runId: managed.runId,
-            message: `policy.denied [${event.cardId}] ${event.toolName}: ${event.reason}`,
+            message: mainLine,
           });
+          host.schedulePersist(managed);
         },
         parentSessionFile: managed.parentSessionFile,
         signal: managed.controller.signal,

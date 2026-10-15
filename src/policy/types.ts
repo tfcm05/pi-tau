@@ -66,6 +66,8 @@ export interface PolicyDeniedEvent {
   reason: string;
   toolName: string;
   at: string;
+  /** P1：HMAC-SHA256 hex（对无 hmac 字段的规范 JSON）；缺省 = 未签名/旧 sidecar。 */
+  hmac?: string;
 }
 
 export interface ToolCallInspection {

@@ -269,6 +269,11 @@ export interface WorkflowResumeOptions {
    * 这次恢复采用的重放策略。合法值盖过盘上的；缺省或无法识别则沿用盘上的（没有则是 prefix）。
    */
   resumeMode?: WorkflowResumeMode;
+  /**
+   * P1 scriptRev：有 UI 时传入（通常由 ExecOptions.confirm / ui.confirm 适配）。
+   * 省略 → 哈希漂移 fail-closed（headless / 测试）。
+   */
+  confirm?: (message: string) => Promise<boolean>;
 }
 
 export interface WorkflowManagerOptions {

@@ -690,8 +690,8 @@ export class WorkflowManager extends EventEmitter {
           runScript: script,
           expectedSha256: pin.scriptSha256,
           scriptRev: pin.scriptRev,
-          // 管理器级暂无 UI confirm 钩子时直接失败；有 ExecOptions.confirm 的路径另接。
-          confirm: undefined,
+          // P1：有 UI 时 opts.confirm（通常来自 ui.confirm）；headless 省略 → fail-closed。
+          confirm: opts?.confirm,
         });
       } catch (error) {
         this.persistence.releaseRunLease(lease);
