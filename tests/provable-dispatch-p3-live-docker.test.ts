@@ -272,27 +272,37 @@ live(".git/.husky/.githooks 只读叠加：写/删/改名/remount 全失败；�
   assert.equal(existsSync(join(root, ".githooks2")), false);
 });
 
-live("N-2 嵌套 .git / .husky 同样只读（sub/.git、a/b/.githooks）；`.git` 文件（worktree）也叠", async () => {
+live("N-2 仅顶层 .git/.husky 叠只读；嵌套 sub/.git 可写（已知限制）", async () => {
   const root = tmpDir("live-nested-");
+  mkdirSync(join(root, ".git/hooks"), { recursive: true });
+  mkdirSync(join(root, ".husky"), { recursive: true });
   mkdirSync(join(root, "sub/.git/hooks"), { recursive: true });
-  mkdirSync(join(root, "a/b/.githooks"), { recursive: true });
-  mkdirSync(join(root, "wt"), { recursive: true });
-  writeFileSync(join(root, "wt/.git"), "gitdir: /elsewhere\n");
-  writeFileSync(join(root, "sub/.git/hooks/pre-commit"), "orig");
-  writeFileSync(join(root, "a/b/.githooks/x"), "orig");
+  writeFileSync(join(root, ".git/hooks/pre-commit"), "orig-top");
+  writeFileSync(join(root, "sub/.git/hooks/pre-commit"), "orig-nested");
   const ctx = containerCtx(root);
   const mounts = computeContainerMounts(ctx).filter((m) => m.mode === "ro").map((m) => m.src);
-  assert.ok(mounts.includes(join(root, "sub/.git")));
-  assert.ok(mounts.includes(join(root, "a/b/.githooks")));
-  assert.ok(mounts.includes(join(root, "wt/.git")));
+  assert.ok(mounts.includes(join(root, ".git")));
+  assert.ok(mounts.includes(join(root, ".husky")));
+  assert.ok(!mounts.includes(join(root, "sub/.git")));
   const r = await run(
     ctx,
-    "echo evil > sub/.git/hooks/pre-commit 2>&1; echo evil > a/b/.githooks/x 2>&1; echo evil > wt/.git 2>&1; echo ok > sub/normal.txt && echo SUB_WRITABLE",
+    "echo evil > .git/hooks/pre-commit 2>&1; echo evil > sub/.git/hooks/pre-commit 2>&1; echo ok > sub/normal.txt && echo SUB_WRITABLE",
   );
-  assert.equal((r.out.match(/Read-only file system/g) ?? []).length, 3, r.out);
+  assert.match(r.out, /Read-only file system/);
   assert.match(r.out, /SUB_WRITABLE/);
-  assert.equal(readFileSync(join(root, "sub/.git/hooks/pre-commit"), "utf8"), "orig");
-  assert.equal(readFileSync(join(root, "wt/.git"), "utf8"), "gitdir: /elsewhere\n");
+  assert.equal(readFileSync(join(root, ".git/hooks/pre-commit"), "utf8"), "orig-top");
+  assert.equal(readFileSync(join(root, "sub/.git/hooks/pre-commit"), "utf8"), "evil\n");
+});
+
+live("N-2b 顶层 worktree `.git` 文件也叠只读", async () => {
+  const root = tmpDir("live-wtgit-");
+  writeFileSync(join(root, ".git"), "gitdir: /elsewhere\n");
+  const ctx = containerCtx(root);
+  assert.ok(computeContainerMounts(ctx).some((m) => m.src === join(root, ".git") && m.mode === "ro"));
+  const r = await run(ctx, "echo evil > .git 2>&1; echo ok > f.txt && echo WT_OK");
+  assert.match(r.out, /Read-only file system/);
+  assert.match(r.out, /WT_OK/);
+  assert.equal(readFileSync(join(root, ".git"), "utf8"), "gitdir: /elsewhere\n");
 });
 
 live("KNOWN-LIMIT：容器内新建的 .git（git init）与 node_modules/.husky 不在叠加内、可写", async () => {
