@@ -14,12 +14,16 @@
  *   docker 报错，而不是由 rootful daemon 以 root 建出目录；装配期先校验根已存在且是目录），
  *   rw 根下（含嵌套，深度≤6）的 `.git` / `.husky` / `.githooks` 叠只读。
  *   缺 docker / 缺本地镜像 / 镜像跑不了 `bash -c true` / 根路径不合格 → fail-closed，不降级。
- *   停止与收尾：`docker create` 先 await 到结束（避免出现「CLI 被杀、daemon 随后才建出容器」的 `Created` 孤儿），
+ *   停止与收尾：`docker create` 先 await 到结束（在 create 120s 内完成的前提下避免出现「CLI 被杀、daemon 随后才建出容器」的 `Created` 孤儿），
  *   再 `start -a`；超时/中止/输出超限按 `--name` `docker kill`，exec 返回前再对该名字做收尾扫荡
- *   （`docker container inspect` → `rm -f`，短退避重试，上限 10s；超过上限仍存在则放弃重试、不抛，此时可能残留容器）。
+ *   （`docker container inspect` → `rm -f`，短退避重试，上限 10s；超过上限仍存在或 daemon 连不上则放弃重试、不抛，
+ *   但对该容器名 `console.warn` 一次，此时可能残留容器）。启动前探测超时的收尾上限是 5s。
+ *   create 阶段不可中断：timeout/abort 要等 `docker create`（及叠加扫描）结束才生效，`timeout` 不等于 exec 的最大耗时；
+ *   create 自身上限 120s，超时杀 CLI 后 daemon 仍可能建出 `Created` 孤儿；宿主进程被强杀时运行中的容器会残留
+ *   （容器内无 wall-clock 上限）。`--label` 只用于观测，没有按标签的清扫。
  * - read/write/edit：宿主进程内 realpath 根约束 + O_NOFOLLOW|O_NONBLOCK 打开 + 常规文件检查
  *   （挡 symlink 逃逸、FIFO 挂起）；写/编辑额外拒 `nlink>1`（硬链接写穿）；
- *   写/编辑/mkdir 还拒绝路径里含 `.git` / `.husky` / `.githooks` 目录的目标，根以下任意深度都算
+ *   写/编辑/mkdir 还拒绝路径里含 `.git` / `.husky` / `.githooks` 目录的目标（大小写不敏感），根以下任意深度都算
  *   （含 `.git/modules/**`；宿主之后会执行/读取这些钩子与配置）。读不受此限。
  *   **不在子进程里执行**——这是约束，不是进程隔离。
  *
@@ -43,7 +47,9 @@
  *   `.git`（如 `git init` 写出 `.git/config` 的 fsmonitor/sshCommand）都不在保护内。深度 >6 的目录不扫描，
  *   只在每个根首次出现时 `console.warn` 一次（不 fail-closed，否则会拒绝常见的深层仓库）。
  *   扫描每次 exec 都重做（异步，不阻塞事件循环，不缓存）：遇到读不了的目录、目录数 >20000 或耗时 >5s、
- *   或嵌套的 `.git` 是 symlink，一律 fail-closed 抛错（需收窄根）；因此超大 writeRoot 会让每次 exec 先花最多 5s 后失败。
+ *   嵌套的 `.git` 是 symlink、或叠加路径含 `,` `"` 等字符，一律 fail-closed 抛错（报错点名路径并给修复提示）；
+ *   因此超大 writeRoot 会让每次 exec 先花最多 5s 后失败。自我 DoS 面：容器内命令能造出 `chmod 000` 目录、symlink `.git`、
+ *   含逗号的 `.git` 目录，之后该根上的容器 bash 持续失败，需在宿主上手工清理或收窄根。
  * - container 根校验：精确拒 `/`、`/home`、`/var`、`/opt`、`/srv`、tmpdir、HOME 及其祖先；前缀拒系统目录
  *   （`/etc`、`/usr`、`/proc`、`/sys`、`/var/lib` 等）与 HOME 下的凭据/配置目录（`~/.ssh`、`~/.aws`、`~/.config`…）；
  *   根本身是 symlink 拒（中间段 symlink 经 realpath 后再校验）。这仍是纵深防御的**有限名单**：
@@ -179,7 +185,7 @@ export interface ToolSandboxContext {
   maxOutputBytes: number;
   /** 调用方未给 timeout 时的上限（秒）。 */
   defaultTimeoutSec: number;
-  /** 本 ctx 起的容器统一带 `--label dw-tool-sandbox=<sandboxId>`（便于观测 / 按标签清扫）。 */
+  /** 本 ctx 起的容器统一带 `--label dw-tool-sandbox=<sandboxId>`（只用于观测，没有按标签的清扫）。 */
   sandboxId: string;
   /** container 资源限制（缺省 pids 512 / memory 1g / cpus 2）。 */
   pidsLimit?: number;
@@ -316,7 +322,8 @@ function assertNotHostExecutedDir(ctx: ToolSandboxContext, toolName: string, rea
   const root = ctx.writeRoots.find((r) => underAny(real, [r]));
   const segs = (root ? relative(root, real) : real).split(sep);
   for (const seg of segs) {
-    if ((PROTECTED_ENTRIES as readonly string[]).includes(seg)) {
+    // 大小写不敏感（macOS APFS / Windows 上 `.GIT` 与 `.git` 是同一目录）；Linux 上多拒 `.GIT` 无害。
+    if ((PROTECTED_ENTRIES as readonly string[]).includes(seg.toLowerCase())) {
       deny(ctx, toolName, `write into host-executed hook/config dir (${seg}) is not allowed (${real})`);
     }
   }
@@ -455,7 +462,8 @@ function realOrSelf(p: string): string {
 }
 
 function assertMountRoot(root: string): void {
-  // `-v src:dst:mode` 以 `:` 分段、以 `,` 分选项；换行/NUL/引号不可能是合法工作目录。
+  // `--mount type=bind,src=…,dst=…` 以 `,` 分字段（CSV 引号规则），所以 `,` / `"` 必须拒；`:` 在 --mount 下已不必须拒，拒了更严；
+  // 换行/NUL 不可能是合法工作目录。
   if (!isAbsolute(root) || /[:,\0\r\n"]/.test(root)) {
     throw modeError(`container mount root not allowed (must be absolute without ':' ',' quotes/newlines): ${JSON.stringify(root)}`);
   }
@@ -510,16 +518,20 @@ function warnScanTruncated(root: string, count: number): void {
   );
 }
 
+/** 扫描类 fail-closed 的修复提示（宿主侧 write/edit 改不了这些路径，需在宿主 shell 里处理）。 */
+const SCAN_FIX_HINT =
+  "Fix: on the host, remove or fix the offending path (restore permissions with `chmod -R u+rwx`, delete the bad symlink or the directory whose name contains ',' '\"' ':' or newlines) or narrow writeRoot; the sandboxed bash stays unavailable on this root until then.";
+
 function scanUnreadable(path: string, error: unknown): WorkflowError {
   const code = (error as NodeJS.ErrnoException)?.code ?? String(error);
   return modeError(
-    `container: cannot read ${path} (${code}); cannot prove there is no nested .git/.husky/.githooks under it (fail-closed)`,
+    `container: cannot read ${path} (${code}); cannot prove there is no nested .git/.husky/.githooks under it (fail-closed). ${SCAN_FIX_HINT}`,
   );
 }
 
 function tooManyDirs(root: string): WorkflowError {
   return modeError(
-    `container: writeRoot too large to scan for nested .git/.husky/.githooks (>${NESTED_SCAN_MAX_DIRS} dirs or >${NESTED_SCAN_DEADLINE_MS}ms under ${root}); narrow the root (fail-closed)`,
+    `container: writeRoot too large to scan for nested .git/.husky/.githooks (>${NESTED_SCAN_MAX_DIRS} dirs or >${NESTED_SCAN_DEADLINE_MS}ms under ${root}); narrow the root (fail-closed). ${SCAN_FIX_HINT}`,
   );
 }
 
@@ -545,7 +557,7 @@ export function findProtectedEntries(root: string): string[] {
         throw scanUnreadable(p, error);
       }
       if (st.isSymbolicLink()) {
-        throw modeError(`container: protected entry is a symlink (${p}); refusing to mount`);
+        throw modeError(`container: protected entry is a symlink (${p}); refusing to mount. ${SCAN_FIX_HINT}`);
       }
       found.push(p);
     }
@@ -595,7 +607,7 @@ export async function findProtectedEntriesAsync(root: string): Promise<string[]>
         throw scanUnreadable(p, error);
       }
       if (st.isSymbolicLink()) {
-        throw modeError(`container: protected entry is a symlink (${p}); refusing to mount`);
+        throw modeError(`container: protected entry is a symlink (${p}); refusing to mount. ${SCAN_FIX_HINT}`);
       }
       found.push(p);
     }
@@ -666,7 +678,13 @@ export function computeContainerMounts(ctx: ToolSandboxContext, protectedEntries
   for (const p of overlays) {
     if (seen.has(p)) continue;
     seen.add(p);
-    assertMountRoot(p);
+    try {
+      assertMountRoot(p);
+    } catch (error) {
+      throw modeError(
+        `container: protected entry ${JSON.stringify(p)} cannot be mounted read-only (${error instanceof Error ? error.message : String(error)}). ${SCAN_FIX_HINT}`,
+      );
+    }
     mounts.push({ src: p, dst: p, mode: "ro" });
   }
   return mounts;

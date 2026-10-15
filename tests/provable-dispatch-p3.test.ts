@@ -1255,6 +1255,18 @@ test("isSensitivePath：.git/config、.git/hooks、.npmrc、id_rsa*、.aws/crede
     "keys/id_rsa.old",
     "id_rsa.pem",
     "id_rsa-backup",
+    "keys/id_ed25519_github",
+    "id_ed25519_work",
+    "id_ed25519-prod",
+    "id_rsa_github",
+    "id_rsa2",
+    "id_rsa_2",
+    "id_ecdsa_sk",
+    "id_ed25519_sk",
+    "id_dsa",
+    "id_rsa~",
+    "id_rsa_test.go",
+    "ID_RSA",
     "id_ed25519",
     "~/.aws/credentials",
     "/home/u/.aws/credentials",
@@ -1266,7 +1278,7 @@ test("isSensitivePath：.git/config、.git/hooks、.npmrc、id_rsa*、.aws/crede
   ]) {
     assert.equal(isSensitivePath(p, cwd), true, p);
   }
-  for (const p of ["src/index.ts", ".gitignore", ".github/workflows/ci.yml", "docs/git/config.md", "my.git/configure", "id_rsa.pub", "keys/id_ed25519.pub", "id_rsa_test.go", "README.md"]) {
+  for (const p of ["src/index.ts", ".gitignore", ".github/workflows/ci.yml", "docs/git/config.md", "my.git/configure", "id_rsa.pub", "keys/id_ed25519.pub", "id_ed25519_github.pub", "id_ecdsa_sk.pub", "idea.txt", "ids.ts", "README.md"]) {
     assert.equal(isSensitivePath(p, cwd), false, p);
   }
 });
@@ -1312,6 +1324,10 @@ test("编排容器启动规格带隔离旗标与 --name（可按名 kill）", ()
     assert.match(joined, re);
   }
   assert.ok(!spec.args.some((a) => /:rw$/.test(a)));
+  // N-3：覆盖镜像 ENTRYPOINT，入口是 node 本身，镜像名之后只剩脚本路径
+  const ei = spec.args.indexOf("--entrypoint");
+  assert.ok(ei > 0 && spec.args[ei + 1] === "node");
+  assert.deepEqual(spec.args.slice(spec.args.indexOf("img:1")), ["img:1", "/r/dist/script-subprocess.js"]);
 });
 
 test("R3 L-1：宿主 write/edit/mkdir 不得进 .git/.husky/.githooks（任意深度，含 .git/modules/**）；普通路径与根本身带这些段不受影响", async () => {
@@ -1368,5 +1384,89 @@ test("R3 L-2：扫描遇到读不了的目录 fail-closed（同步/异步一致�
       chmodSync(locked, 0o755);
     } catch {}
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("R4 L-8：段匹配大小写不敏感（.GIT / .Husky / .GitHooks）", async () => {
+  const root = tmpRoot("p3-l8-");
+  try {
+    const ctx = createToolSandboxContext({ mode: "subprocess", binding: makeBinding(root, makePolicy(root)) });
+    const write = createConfinedWriteOperations(ctx);
+    for (const rel of ["sub/.GIT/x", "a/.Husky/pre-commit", "b/.GitHooks/h"]) {
+      mkdirSync(join(root, rel, ".."), { recursive: true });
+      await assert.rejects(() => write.writeFile(join(root, rel), "x"), /host-executed hook\/config dir|sensitive path/, rel);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("R4 L-5：扫描/叠加 fail-closed 的报错点名路径并带修复提示", async () => {
+  const root = tmpRoot("p3-l5-");
+  const locked = join(root, "locked");
+  try {
+    mkdirSync(join(root, "s"), { recursive: true });
+    symlinkSync("/nonexistent", join(root, "s", ".git"));
+    assert.throws(() => findProtectedEntries(root), (e: Error) => e.message.includes(join(root, "s", ".git")) && /Fix:/.test(e.message));
+    await assert.rejects(() => findProtectedEntriesAsync(root), (e: Error) => e.message.includes(join(root, "s", ".git")) && /Fix:/.test(e.message));
+    rmSync(join(root, "s"), { recursive: true });
+
+    mkdirSync(join(locked, "inner"), { recursive: true });
+    chmodSync(locked, 0o000);
+    if (process.getuid?.() !== 0) {
+      await assert.rejects(() => findProtectedEntriesAsync(root), (e: Error) => e.message.includes(locked) && /Fix:/.test(e.message));
+    }
+    chmodSync(locked, 0o755);
+
+    const ctx = createToolSandboxContext({ mode: "container", binding: makeBinding(root, makePolicy(root)), image: "img:1" });
+    const bad = join(root, "a,b", ".git");
+    mkdirSync(bad, { recursive: true });
+    assert.throws(
+      () => computeContainerMounts(ctx, [bad]),
+      (e: Error) => e.message.includes("a,b") && /Fix:/.test(e.message),
+    );
+  } finally {
+    try {
+      chmodSync(locked, 0o755);
+    } catch {}
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("R4 L-9：清理放弃 / daemon 不可用时 console.warn（同名只一次），而不是静默", async () => {
+  const warns: string[] = [];
+  const origWarn = console.warn;
+  console.warn = (...a: unknown[]) => {
+    warns.push(a.join(" "));
+  };
+  try {
+    // 容器一直在 → 超限放弃，告警一次（两轮收尾同名也只一次）
+    const stuck = ((_c: string, _args: string[]) => {
+      const ee = new EventEmitter();
+      setImmediate(() => ee.emit("close", 0));
+      return ee;
+    }) as never;
+    await dockerEnsureGone(stuck, "dw-warn-a", 300);
+    await dockerEnsureGone(stuck, "dw-warn-a", 300);
+    assert.equal(warns.filter((w) => w.includes("dw-warn-a")).length, 1, warns.join("|"));
+    assert.match(warns[0]!, /可能残留容器/);
+
+    // daemon 连不上（inspect 非 0 且 stderr 不是 No such）→ 告警；No such → 静默
+    const mkSpawn = (stderrText: string) =>
+      ((_c: string, _args: string[]) => {
+        const ee = new EventEmitter() as EventEmitter & { stderr: EventEmitter };
+        ee.stderr = new EventEmitter();
+        setImmediate(() => {
+          ee.stderr.emit("data", Buffer.from(stderrText));
+          ee.emit("close", 1);
+        });
+        return ee;
+      }) as never;
+    await dockerEnsureGone(mkSpawn("Cannot connect to the Docker daemon at unix:///x"), "dw-warn-b", 300);
+    assert.equal(warns.filter((w) => w.includes("dw-warn-b")).length, 1);
+    await dockerEnsureGone(mkSpawn("Error: No such container: dw-warn-c"), "dw-warn-c", 300);
+    assert.equal(warns.filter((w) => w.includes("dw-warn-c")).length, 0);
+  } finally {
+    console.warn = origWarn;
   }
 });

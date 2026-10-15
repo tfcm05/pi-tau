@@ -6,9 +6,9 @@
  *   子进程内再开 Worker + 本地 SAB。跨进程 sync 走 IPC（非共享 SAB）。
  * - `container`：`docker create` + `docker start -a -i` + NDJSON stdio（需 docker CLI；`--pull=never`，
  *   镜像缺失 fail-closed）。带 `--network none --cap-drop ALL --read-only --security-opt no-new-privileges
- *   --pids-limit/--memory/--cpus --ipc none --user <host uid:gid>` 与 `--name`（按名 kill）；仓库根只读挂入。
+ *   --pids-limit/--memory/--cpus --ipc none --user <host uid:gid> --entrypoint node`（覆盖镜像 ENTRYPOINT）与 `--name`（按名 kill）；仓库根只读挂入。
  *   已在 docker 26.1.5（rootful、vfs）上实测（tests/provable-dispatch-p2.1-live-docker.test.ts），其它运行时未验证。
- *   create 先 await 完成；终止时按名 kill，再用 `dockerEnsureGone`（inspect → `rm -f`，短退避，上限 10s）尽量等到容器消失；超过上限仍在则放弃重试、不抛错，此时可能残留容器。
+ *   create 先 await 完成；终止时按名 kill，再用 `dockerEnsureGone`（inspect → `rm -f`，短退避，上限 10s）尽量等到容器消失；超过上限仍在或 daemon 连不上则放弃重试、不抛错，但对该容器名 `console.warn` 一次，此时可能残留容器。
  *   镜像由 `DW_ORCHESTRATOR_DOCKER_IMAGE` 指定，默认 `node:20-bookworm-slim`（须本地已有）。
  *
  * SharedArrayBuffer 不能跨 `child_process` / 容器边界共享——这是架构硬上限；
@@ -101,44 +101,76 @@ export function dockerClientEnv(parent: NodeJS.ProcessEnv = process.env): NodeJS
 
 type SpawnLike = (command: string, args: string[], options: Record<string, unknown>) => ChildProcess;
 
-/** 跑一条 docker 子命令并等它结束，返回退出码（spawn 抛错 / error → 1；超时 → null）。 */
-function runDocker(spawnFn: SpawnLike, args: string[], timeoutMs: number): Promise<number | null> {
+/** 跑一条 docker 子命令并等它结束（spawn 抛错 / error → exitCode 1；超时 → null），并带回 stderr 的前 500 字节。 */
+function runDocker(
+  spawnFn: SpawnLike,
+  args: string[],
+  timeoutMs: number,
+): Promise<{ code: number | null; stderr: string }> {
   return new Promise((done) => {
     let child: ChildProcess;
     try {
-      child = spawnFn("docker", args, { stdio: "ignore", env: dockerClientEnv() });
-    } catch {
-      done(1);
+      child = spawnFn("docker", args, { stdio: ["ignore", "ignore", "pipe"], env: dockerClientEnv() });
+    } catch (error) {
+      done({ code: 1, stderr: error instanceof Error ? error.message : String(error) });
       return;
     }
     if (typeof child?.once !== "function") {
-      done(1);
+      done({ code: 1, stderr: "" });
       return;
     }
-    const timer = setTimeout(() => done(null), timeoutMs);
-    child.once("error", () => {
+    let stderr = "";
+    child.stderr?.on?.("data", (c: Buffer) => {
+      if (stderr.length < 500) stderr += c.toString("utf8");
+    });
+    const timer = setTimeout(() => done({ code: null, stderr }), timeoutMs);
+    child.once("error", (err) => {
       clearTimeout(timer);
-      done(1);
+      done({ code: 1, stderr: err.message });
     });
     child.once("close", (code) => {
       clearTimeout(timer);
-      done(code);
+      done({ code, stderr });
     });
   });
+}
+
+/** 同一容器名的清理告警只发一次（一次 exec / 一次 terminate 内会收两轮）。 */
+const cleanupWarned = new Set<string>();
+function warnCleanup(name: string, reason: string): void {
+  if (cleanupWarned.has(name)) return;
+  cleanupWarned.add(name);
+  if (cleanupWarned.size > 1000) cleanupWarned.clear();
+  console.warn(`[workflow] 容器 ${name} 清理未完成：${reason}；可能残留容器，请用 \`docker ps -a\` 检查并手工 \`docker rm -f ${name}\``);
 }
 
 /**
  * 反复 `docker rm -f <name>` 并用 `docker container inspect` 确认，直到容器不存在（短退避，总上限 `capMs`，缺省 10s）。
  * 容器可能正处于 `--rm` 的「Removal In Progress」；调用方保证 `docker create` 已经结束（见 tool-sandbox），
- * 所以这里不会遇到「守护进程随后才建出容器」的竞态。上限内仍存在 → 返回（不抛）。
+ * 所以这里不会遇到「守护进程随后才建出容器」的竞态。
+ * 不抛错，但放弃时（超过上限仍在 / 探测超时 / daemon 连不上）会对该容器名 `console.warn` 一次。
+ * inspect 报「No such object/container」才算已清掉；其它非 0（daemon 不可用等）视为未能确认，告警后返回。
  */
 export async function dockerEnsureGone(spawnFn: SpawnLike, name: string, capMs = 10_000): Promise<void> {
   const deadline = Date.now() + capMs;
   let delay = 50;
   for (;;) {
     const inspect = await runDocker(spawnFn, ["container", "inspect", name], 3000);
-    if (inspect !== 0) return; // 1=不存在；null=探测超时，不再等
-    if (Date.now() >= deadline) return;
+    if (inspect.code === 0) {
+      if (Date.now() >= deadline) {
+        warnCleanup(name, `${Math.round(capMs / 1000)}s 内仍存在`);
+        return;
+      }
+    } else if (inspect.code === null) {
+      warnCleanup(name, "docker inspect 超时");
+      return;
+    } else {
+      // 没有 stderr（测试替身）或明确的 No such → 已不存在；否则是 daemon 连不上等，无法确认。
+      if (inspect.stderr && !/no such (?:object|container)/i.test(inspect.stderr)) {
+        warnCleanup(name, `docker inspect 失败：${inspect.stderr.trim().slice(0, 200)}`);
+      }
+      return;
+    }
     await runDocker(spawnFn, ["rm", "-f", name], 5000);
     await new Promise((r) => setTimeout(r, delay));
     delay = Math.min(delay * 2, 500);
@@ -371,6 +403,9 @@ export function buildContainerLaunchSpec(options: {
     "--tmpfs",
     "/tmp:rw,nosuid,size=256m",
     ...(uid !== undefined && gid !== undefined ? ["--user", `${uid}:${gid}`] : []),
+    // 覆盖镜像自带的 ENTRYPOINT：否则带 ENTRYPOINT 的镜像会把 `node` 当作参数吞掉。
+    "--entrypoint",
+    nodeBin,
     "-v",
     `${options.repoRoot}:${options.repoRoot}:ro`,
     "-w",
@@ -380,7 +415,6 @@ export function buildContainerLaunchSpec(options: {
     "-e",
     "DW_SANDBOX_TRANSPORT=stdio",
     image,
-    nodeBin,
     entryInContainer,
   ];
   return { command: "docker", args, image, entryInContainer, name };

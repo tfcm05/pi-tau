@@ -146,6 +146,27 @@ test("P2.1 live R3 M-1：launch 后立刻 terminate（串行 6 次 + 并发 10 �
   assert.deepEqual(dwContainers(), []);
 });
 
+test("P2.1 live R4 N-3：带自定义 ENTRYPOINT 的镜像也能起编排容器（--entrypoint node 覆盖）", { skip: SKIP, timeout: 120_000 }, async () => {
+  const derived = `dw-live-orch-ep-${process.pid}:test`;
+  const c = execFileSync("docker", ["create", "--entrypoint", "/bin/echo", IMAGE, "x"], { encoding: "utf8" }).trim();
+  try {
+    execFileSync("docker", ["commit", "--change", 'ENTRYPOINT ["/bin/echo","EP-RAN"]', "--change", 'CMD ["z"]', c, derived], { stdio: "ignore" });
+  } finally {
+    spawnSync("docker", ["rm", "-f", c], { stdio: "ignore" });
+  }
+  try {
+    const spec = buildContainerLaunchSpec({ hostEntry: distEntry, hostCwd: repoRoot, repoRoot, image: derived });
+    const handle = await launchContainerSandbox(spec);
+    await handle.terminate();
+    const left = execFileSync("docker", ["ps", "-a", "--format", "{{.Names}} {{.Image}}"], { encoding: "utf8" })
+      .split("\n")
+      .filter((l) => l.endsWith(` ${derived}`));
+    assert.deepEqual(left, []);
+  } finally {
+    spawnSync("docker", ["rmi", "-f", derived], { stdio: "ignore" });
+  }
+});
+
 test("P2.1 live: 缺镜像 → assert 阶段就明确失败（不等 60s 握手超时），无容器残留", { skip: SKIP, timeout: 60_000 }, async () => {
   const t0 = Date.now();
   await assert.rejects(
