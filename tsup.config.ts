@@ -28,6 +28,11 @@ export default defineConfig([
   },
   {
     ...base,
+    entry: ["src/workflow/script-subprocess.ts"],
+    clean: false,
+  },
+  {
+    ...base,
     entry: { "policy-gate": "src/policy/gate-extension.ts" },
     clean: false,
   },

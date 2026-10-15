@@ -18,15 +18,26 @@ export const SCRIPT_WORKER_RESOURCE_LIMITS: ResourceLimits = Object.freeze({
   maxYoungGenerationSizeMb: 64,
 });
 
+export type BuildScriptWorkerOptionsExtras = {
+  /**
+   * container/stdio 传输时：`stdout: true` 让 Worker 不再继承父 stdout，
+   * 调用方须 `worker.stdout.resume()` 丢弃，避免 vm/`console.log` 混入 NDJSON。
+   * fork/IPC 路径不需要（协议走 IPC）。
+   */
+  isolateStdout?: boolean;
+};
+
 /**
  * `new Worker(...)` 的选项。集中在此，便于启动处、文档与测试共用同一约定。
  */
 export function buildScriptWorkerOptions(
   workerData: unknown,
   resourceLimits: ResourceLimits = SCRIPT_WORKER_RESOURCE_LIMITS,
+  extras: BuildScriptWorkerOptionsExtras = {},
 ): WorkerOptions {
   return {
     workerData,
     resourceLimits: { ...resourceLimits },
+    ...(extras.isolateStdout ? { stdout: true } : {}),
   };
 }
