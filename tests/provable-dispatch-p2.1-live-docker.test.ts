@@ -1,5 +1,5 @@
 /**
- * P2.1 编排沙箱 worker / subprocess / container 的真实运行对照；container 用真 docker。
+ * P2.1 编排沙箱 worker / subprocess / container 的真实运行对照；container 用本机 docker。
  * 没有 docker / 镜像 / dist 入口时 container 相关用例自动 skip（worker/subprocess 照跑）。
  */
 import assert from "node:assert/strict";
@@ -122,7 +122,7 @@ test("P2.1 live: 编排容器：docker CLI 被 SIGKILL 后无残留容器（stdi
   const spec = buildContainerLaunchSpec({ hostEntry: distEntry, hostCwd: repoRoot, repoRoot, image: IMAGE });
   const handle = await launchContainerSandbox(spec);
   assert.equal(dwContainers().length, 1);
-  // 实测：SIGKILL 掉 docker CLI 后 stdin 断开，容器内编排进程随 stdin EOF 自行退出（不依赖 CLI 转发信号）。
+  // SIGKILL 掉 docker CLI 后 stdin 断开，容器内编排进程随 stdin EOF 自行退出（不依赖 CLI 转发信号）。
   const pids = spawnSync("pgrep", ["-f", `docker start -a -i ${spec.name}`], { encoding: "utf8" }).stdout.split("\n").filter(Boolean);
   assert.ok(pids.length >= 1, "docker CLI process not found");
   for (const pid of pids) process.kill(Number(pid), "SIGKILL");

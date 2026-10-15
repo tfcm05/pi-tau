@@ -27,7 +27,7 @@
  *   （含 `.git/modules/**`；宿主之后会执行/读取这些钩子与配置）。读不受此限。
  *   **不在子进程里执行**——这是约束，不是进程隔离。
  *
- * 已知上限：
+ * 限制：
  * - subprocess 没有 OS 级文件系统/网络隔离：同 uid 的命令仍能访问 cwd 之外的路径、发起网络；
  *   拦截靠 Path A/B 的词法判定 + 本文件的 cwd/env/HOME 约束。需要更强的隔离请选 container，但它也有下面列出的缺口。
  * - subprocess 清扫只覆盖**同进程组**：`setsid` / `setsid -f` / 双 fork 脱离的后台进程会存活
@@ -514,7 +514,7 @@ function warnScanTruncated(root: string, count: number): void {
   if (count === 0 || truncationWarned.has(root)) return;
   truncationWarned.add(root);
   console.warn(
-    `[workflow] 容器工具沙箱：${root} 下有 ${count} 个目录深度超过 ${NESTED_SCAN_MAX_DEPTH}，其中的 .git/.husky/.githooks 不会叠只读（已知上限）`,
+    `[workflow] 容器工具沙箱：${root} 下有 ${count} 个目录深度超过 ${NESTED_SCAN_MAX_DEPTH}，其中的 .git/.husky/.githooks 不会叠只读（深度上限）`,
   );
 }
 
@@ -867,7 +867,7 @@ export function createSandboxedBashOperations(
 
         // 以 `exit` 为准而非 `close`：`cmd &` 会让后台进程攥着 stdout，`close` 迟迟不来。
         // exit 后给 stdio 短 grace 排空，之后清扫同进程组并销毁管道。
-        // 清扫只覆盖同进程组：setsid/双 fork 脱离者存活（见文件头「已知上限」）。
+        // 清扫只覆盖同进程组：setsid/双 fork 脱离者存活（见文件头「限制」）。
         const result = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
           (resolveRun, rejectRun) => {
             let exited: { code: number | null; signal: NodeJS.Signals | null } | undefined;

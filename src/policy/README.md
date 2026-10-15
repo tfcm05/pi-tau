@@ -27,7 +27,7 @@ P3：agent 循环 `beforeToolCall` 守卫挡住包装面之外的工具；opt-in
 
 主会话放开 ≠ 子代理放开。详见 [`../plan/README.md`](../plan/README.md)。
 
-## 路径闸：字面量 / token 级（已知上限）
+## 路径闸：字面量 / token 级（限制）
 
 闸门对 bash 命令串做**静态 token** 抽取与模式匹配，**不是** bash AST / 完整 shell 求值。
 
@@ -39,7 +39,7 @@ P3：agent 循环 `beforeToolCall` 守卫挡住包装面之外的工具；opt-in
 - shell `-c` 包装（P1.1）：短名与绝对路径的 `bash|sh|zsh|dash`（含 `env`、`-lc` / `-cl`、`--noprofile` / `--norc` 等非取值 flag）→ 整段 `-c` 进不良模式；`-c` 串内含 `$` 等 → deny
 - shell `-c` 包装（P1.2）：取值 flag `-o`/`-O`/`+o`/`+O`/`--rcfile`/`--init-file`；`ash`/`ksh`/`busybox`；相对 `./bash`/`../bin/sh`；空格分隔的 `command|builtin|exec`（含 `command -p`）前缀
 
-因此路径闸不能理解成「任意 bash 间接 / 任意 `-c` / 任意 argv / 任意解释器都已证明」。已知仍可能 **ALLOW** 的缺口：
+因此路径闸拦不住任意 bash 间接、任意 `-c`、任意 argv、任意解释器。已知仍可能 **ALLOW** 的缺口：
 
 | 形态 | 说明 |
 | --- | --- |
@@ -89,11 +89,11 @@ createCodingTools 的 read/bash/…、options.tools、systemTools、structured_o
 
 ## P3 — Path B 旁路守卫（`tool-surface.ts`）
 
-1. **钉死绑定：** `maybeWrapToolsForActiveSeal` 把 ALS 绑定放进包装闭包，`execute` 期优先用它；离开 ALS 或 AgentTool 没有 ctx 时不再落到「无绑定放行」。
+1. **固定绑定：** `maybeWrapToolsForActiveSeal` 把 ALS 绑定放进包装闭包，`execute` 期优先用它；离开 ALS 或 AgentTool 没有 ctx 时不再落到「无绑定放行」。
 2. **工具面守卫：** `createAgentSession` 返回后、首次 `prompt` 前，经 accessor 在 `session.agent.beforeToolCall` 最前面装守卫：调用名不在「已包装 customTools」集合里 → `block` + `policy.denied`，并尽量从已启用列表里摘掉。之后对 `agent.beforeToolCall` 的赋值只换内层 hook，摘不掉守卫。缺 `session.agent` / 装失败 / 重复安装 → 抛错（fail-closed）。
 3. **已包装的定义：** 集合只认通过 `isPathBWrapped` 的 customTools；会话能给出注册表定义（`getToolDefinition`）时，还要求注册表里那个名字对应的定义本身带包装标记，否则剔除。会话缺该方法或该名字未注册 → 跳过复核并 `console.warn`（报告里 `registryUnconfirmed`），退回仅按已包装 customTools 名字信任。
 4. **会被挡住的有：** `registerTool` 注册的工具、宿主 MCP 工具、未被 customTools 覆盖的内置工具（customTools 缺 `bash` 时内置 `bash/edit/write` 仍可能 active，守卫会摘除并拒绝）。同名的 `registerTool` 不会覆盖已包装的 customTools（SDK 1.2.0 的注册顺序）。
-5. **`baseToolsOverride`：** pi SDK 1.2.0 的 `createAgentSession` **不转发**该字段，等于无效；它的键**不计入**已覆盖集合，同名内置工具照样被守卫拒绝。`sealBaseToolsOverride` 只对会转发该字段的宿主工厂有意义（按 record key 钉名并包 `execute`）；`runner` 会对「不在已包装面内」的 override 键 `console.warn`。
+5. **`baseToolsOverride`：** pi SDK 1.2.0 的 `createAgentSession` **不转发**该字段，等于无效；它的键**不计入**已覆盖集合，同名内置工具照样被守卫拒绝。`sealBaseToolsOverride` 只对会转发该字段的宿主工厂有意义（按 record key 固定名字并包 `execute`）；`runner` 会对「不在已包装面内」的 override 键 `console.warn`。
 
 **限制：** 嵌套 `ctx.executeTool` 不经守卫（目标是 `registerTool` / 宿主 MCP 工具时拦不住）；宿主直接持有的原始工具引用不受约束；守卫只判「是否在已包装面内」，内容判定仍由 Path A/B 的 `evaluateSealedToolCall` 负责；`isSensitivePath` 是词法名单（覆盖 `.env*`、`.ssh`、`.gnupg`、`.git/config`、`.git/hooks`、`.npmrc`、`.netrc`、`.git-credentials`、`id_rsa` / `id_dsa` / `id_ecdsa` / `id_ed25519` 开头的私钥名（任意后缀，只放行 `.pub`；`id_rsa_test.go` 一类也会被拒）、`.aws/credentials`），名单外的凭据文件不算敏感；这份名单对所有密封运行生效（Path A/B 的默认非沙箱路径也一样），不只是工具沙箱。
 
@@ -115,7 +115,7 @@ createCodingTools 的 read/bash/…、options.tools、systemTools、structured_o
 
 **`read` / `write` / `edit`：** 宿主进程内 realpath 限根（读：读写根；写 / 编辑：写根），realpath 或原路径命中敏感判定即拒；写 / 编辑 / mkdir 还拒绝根以下任意深度含 `.git` / `.husky` / `.githooks` 路径段的目标（大小写不敏感；含 `.git/modules/**`；读不受此限）；打开用 `O_NOFOLLOW | O_NONBLOCK`，非常规文件（FIFO 等）拒；写 / 编辑先不截断、`fstat` 通过且 `nlink==1` 才截断写入。拒绝时 emit `policy.denied`。
 
-**上限：**
+**限制：**
 - `subprocess` 没有 OS 级文件系统 / 网络隔离，同 UID 命令可读 cwd 之外的路径、发起网络；它只是受限 env 的子进程，**不是**隔离边界。
 - 清扫只覆盖同进程组：`setsid` / `setsid -f` / 双 fork 脱离的后台进程会存活；exit 后超过 grace 才产生的后台输出会丢。
 - `container` 的写根是 rw 挂载，容器内写入**落在宿主磁盘上**；只读叠加只覆盖已存在、深度 ≤ 6 的 `.git`/`.husky`/`.githooks`（深度 > 6 只告警、不保护），更深的嵌套、`node_modules/.husky`、容器内新建的 `.git`（如 `git init` 写出 `.git/config`）不在其内；`package.json` scripts、`Makefile`、`.vscode`、`.envrc`、CI 配置仍可写；根内 `.env` 在容器里可见。`.git` 叠只读后，容器内 `git commit` 等写操作会失败。

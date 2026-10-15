@@ -289,15 +289,15 @@ function parseOrFlag(text, requiredKeys) {
 - **信号：** 脚本里 `waitForSignal(name)`；用 `/workflows signal` 或 `workflow_control` 的 `signal` 投递。DW **进程内**总线，不是 Pi `waitForEvent`，也不是跨机器 durable sleep。
 - **Fork-from-journal：** 导航器 `f` = DW `resumeFromRunId` + `prefix` 重放，明确不是会话/`ctx.fork`。
 
-**路径闸上限（字面量 / token 级）：** 静态抽取命令里的路径与模式，**不是** bash AST，**不**声称任意间接引用 / 任意 `-c` 已证明。在 `worktree-only` / `readonly-probe` 下，命令串里未解析的 `$var` / `$''` / `$(…)` / 反引号会 deny。
+**路径闸限制（字面量 / token 级）：** 静态抽取命令里的路径与模式，**不是** bash AST，拦不住任意间接引用。在 `worktree-only` / `readonly-probe` 下，命令串里未解析的 `$var` / `$''` / `$(…)` / 反引号会 deny。
 
 **已覆盖要点（P1.1/P1.2）：** shell `-c` 包装——短名与绝对/相对路径的 `bash|sh|zsh|dash|ash|ksh`（含 `env`/`busybox`、`command|builtin|exec` 空格前缀、`-lc`、`--noprofile`、取值 flag `-o`/`-O`/`+o`/`+O`/`--rcfile`/`--init-file`；串内 `$` → deny）。
 
 **仍可能漏网：** shell **别名**、名单外的解释器（如 `mksh`/`yash`）、命令粘在一起中间没空格的写法（常见空格分隔的 `command bash -c` 已命中）。
 
-**Path B（P1.5）：** ALS 密封下，WorkflowAgent 组装并交给 session 的 `customTools` 表会包装 `execute`，与 Path A `tool_call` 共用同一 `evaluateSealedToolCall`。覆盖面 = 该表内工具；`registerTool` / 宿主 MCP / 表外内置工具由下面的 P3 守卫另行拦截；任意 `execute` 入口和包装前泄漏的原引用，**不**声称已证明。
+**Path B（P1.5）：** ALS 密封下，WorkflowAgent 组装并交给 session 的 `customTools` 表会包装 `execute`，与 Path A `tool_call` 共用同一 `evaluateSealedToolCall`。覆盖面 = 该表内工具；`registerTool` / 宿主 MCP / 表外内置工具由下面的 P3 守卫另行拦截；任意 `execute` 入口和包装前泄漏的原引用不在覆盖范围内。
 
-**Path B 旁路守卫（P3）：** 密封下，包装时把密封绑定钉进闭包（离开 ALS 或没有 ctx 也不会掉回「无绑定放行」）；会话创建后、首次 prompt 前，在 agent 循环的 `beforeToolCall` 上装一道守卫：**不在已包装 customTools 里的工具名一律拒绝**，并发 `policy.denied`，同时尽量把它从已启用列表里摘掉。因此 `registerTool` 注册的工具、宿主 MCP 工具、未被 customTools 覆盖的内置工具（如 agentType 过滤掉 `bash` 后仍 active 的内置 `bash`）都会被拒。守卫装不上（会话没有 `agent`）→ 抛错，不启动。`baseToolsOverride` 在 pi SDK 1.2.0 上**不起作用**（SDK 不转发该字段），所以它的键**不**计入已覆盖集合。限制：嵌套 `ctx.executeTool` 不经此守卫（目标是 `registerTool` / 宿主 MCP 工具时拦不住，目标是已包装工具时才会被拦）；宿主代码直接持有的原始工具引用不在约束内；守卫只判「是否在已包装面内」，内容判定仍由 Path A/B 负责。
+**Path B 旁路守卫（P3）：** 密封下，包装时把密封绑定固定进闭包（离开 ALS 或没有 ctx 也不会掉回「无绑定放行」）；会话创建后、首次 prompt 前，在 agent 循环的 `beforeToolCall` 上装一道守卫：**不在已包装 customTools 里的工具名一律拒绝**，并发 `policy.denied`，同时尽量把它从已启用列表里摘掉。因此 `registerTool` 注册的工具、宿主 MCP 工具、未被 customTools 覆盖的内置工具（如 agentType 过滤掉 `bash` 后仍 active 的内置 `bash`）都会被拒。守卫装不上（会话没有 `agent`）→ 抛错，不启动。`baseToolsOverride` 在 pi SDK 1.2.0 上**不起作用**（SDK 不转发该字段），所以它的键**不**计入已覆盖集合。限制：嵌套 `ctx.executeTool` 不经此守卫（目标是 `registerTool` / 宿主 MCP 工具时拦不住，目标是已包装工具时才会被拦）；宿主代码直接持有的原始工具引用不在约束内；守卫只判「是否在已包装面内」，内容判定仍由 Path A/B 负责。
 
 **工具沙箱（P3，opt-in）：** `DW_TOOL_SANDBOX=subprocess|container`，或 `WorkflowAgentOptions.toolSandbox`（只有宿主能设，工作流脚本改不了）。默认 `off`。只对带密封的受管 `agent()` 生效；开了却没有密封、模式写错、缺 docker / 缺本地镜像、容器根路径不合格、或注入的工具与 `read`/`bash`/`write`/`edit` 同名 → 抛错，**不**悄悄回到宿主直跑。
 
@@ -330,7 +330,7 @@ function parseOrFlag(text, requiredKeys) {
 | `subprocess` | 真 `fork(script-subprocess)` + 子进程 env allowlist 剥离；子进程内再开 Worker + **本地** SAB；跨进程预算经 IPC `sync-result` |
 | `container` | `docker create` + `docker start -a -i`：`--network none --pull=never --cap-drop ALL --read-only --security-opt no-new-privileges`（另带 pids / memory / cpus 上限）+ stdout NDJSON / stderr 日志；需本机 docker 与**本地已有**镜像；缺 docker / 缺镜像 / 缺入口 → fail-closed，**不**降回 worker |
 
-**上限：** SharedArrayBuffer **不能**跨进程；`agent()` RPC 仍在**宿主**执行（不是完整工具沙箱）；subprocess 仍同 UID，并和宿主共用网络命名空间；`--pull=never` 只禁止这次容器创建时的隐式 pull，**不**声称「任意进程隔离 / 任意工具沙箱 / 已禁一切 pull」。细节见 [`src/workflow/README.md`](./src/workflow/README.md) 与 [`src/workflow/process-sandbox.ts`](./src/workflow/process-sandbox.ts)；策略边界见 [`src/policy/README.md`](./src/policy/README.md)。
+**限制：** SharedArrayBuffer **不能**跨进程；`agent()` RPC 仍在**宿主**执行（不是完整工具沙箱）；subprocess 仍同 UID，并和宿主共用网络命名空间；`--pull=never` 只禁止这次容器创建时的隐式 pull，不等于任意进程隔离、任意工具沙箱，也不等于已经禁掉一切 pull。细节见 [`src/workflow/README.md`](./src/workflow/README.md) 与 [`src/workflow/process-sandbox.ts`](./src/workflow/process-sandbox.ts)；策略边界见 [`src/policy/README.md`](./src/policy/README.md)。
 
 ## 确定性与限制
 

@@ -23,7 +23,7 @@
 | `process-sandbox.ts` | — | P2.1 编排沙箱：模式解析、subprocess env 剥离探针、docker 能力探测、`buildContainerLaunchSpec`（含 `--pull=never`）、`dockerClientEnv`（docker 客户端 env）；非 worker 能力不足 **fail-closed** |
 | `sandbox-transport.ts` | — | 宿主侧传输：Worker / fork IPC / docker NDJSON；hello→ready 后由 `run.ts` 挂 listener 再发 init |
 | `script-subprocess.ts` | — | 子进程入口：内嵌 Worker + 本地 SAB；stdio 时协议走 stdout、console/日志走 stderr |
-| `sandbox-limits.ts` | — | worker/vm 资源上限（和 process-sandbox 各管各的：本文件管 heap/超时，不声称 OS 隔离） |
+| `sandbox-limits.ts` | — | worker/vm 资源上限（和 process-sandbox 各管各的：本文件管 heap/超时，不是 OS 隔离） |
 | `scopes.ts` | 25 | `fanoutScope`/`workflowNestingScope` 两个 AsyncLocalStorage 单例：必须共享同一实例，扇出级取消才能跨 `run.ts` 与 `agent-call/impl.ts` 生效 |
 | `index.ts` | 44 | 执行器对外汇总（有跨模块消费者） |
 | `contract/` | 1153 合计 | 能力契约（唯一真源）、运行时绑定组装与漂移诊断、参考文档生成 |
@@ -69,7 +69,7 @@ resume：缺省 prefix，首个未命中（firstMiss）后全部实时。replay-
 
 **启动顺序：** hello→ready 返回句柄 → 宿主挂业务 `onMessage` → 再发 `init`（避免早期 RPC 被 handshake 丢弃）。
 
-**上限：** SharedArrayBuffer **不能**跨进程/容器；`agent()` 仍在宿主执行（不是完整工具沙箱）；subprocess 同 UID，并和宿主共用网络命名空间；`--pull=never` 只作用于本次 `docker create`，**不**声称任意进程隔离 / 任意工具沙箱 / 已禁一切 pull。容器把整仓只读挂进去——隔离的是 env/网络，不是「仓内无密」。
+**限制：** SharedArrayBuffer **不能**跨进程/容器；`agent()` 仍在宿主执行（不是完整工具沙箱）；subprocess 同 UID，并和宿主共用网络命名空间；`--pull=never` 只作用于本次 `docker create`，不等于任意进程隔离、任意工具沙箱，也不等于已经禁掉一切 pull。容器把整仓只读挂进去——隔离的是 env/网络，不是「仓内无密」。
 
 ## 工具沙箱与编排沙箱的区别
 

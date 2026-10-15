@@ -58,11 +58,11 @@ function deniedToolResult(reason: string) {
 
 export interface WrapToolOptions {
   /**
-   * 包装时钉死的密封绑定（P3）。有值则 execute 期**优先**用它，不依赖 ALS/session map，
+   * 包装时固定的密封绑定（P3）。有值则 execute 期**优先**用它，不依赖 ALS/session map，
    * 因而 ALS 未传播或 ctx 缺 sessionManager（AgentTool 无 ctx）时也不会掉到「无 binding 放行」。
    */
   pinnedBinding?: PolicySealBinding;
-  /** 钉死判定用的注册名（baseToolsOverride 的 key）；缺省取 tool.name。 */
+  /** 固定判定用的注册名（baseToolsOverride 的 key）；缺省取 tool.name。 */
   toolName?: string;
 }
 
@@ -72,7 +72,7 @@ export function wrapToolWithTaskPolicy<T extends AnyTool>(tool: T, options: Wrap
   if (flagged[PATH_B_WRAP_MARKER]) return tool;
 
   const originalExecute = tool.execute.bind(tool);
-  // 钉死包装时名字：执行期篡改原对象的 `.name` 不得改判。
+  // 包装时固定名字：执行期篡改原对象的 `.name` 不得改判。
   const toolName = options.toolName ?? tool.name;
   const pinned = options.pinnedBinding;
 
@@ -120,7 +120,7 @@ export function wrapToolsWithTaskPolicy<T extends AnyTool>(
 export function maybeWrapToolsForActiveSeal<T extends AnyTool>(tools: T[]): T[] {
   const active = getActivePolicySeal();
   if (!active) return tools;
-  // P3：包装时把 ALS 绑定钉进闭包。
+  // P3：包装时把 ALS 绑定固定进闭包。
   return wrapToolsWithTaskPolicy(tools, { pinnedBinding: active });
 }
 
