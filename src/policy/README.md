@@ -14,8 +14,8 @@ policy-gate 扩展在 `tool_call` 上执行。
 | **policy.denied** | 权威拒绝写入 sidecar（`<runId>.policy.jsonl`，可选本地 HMAC）；主 logs 若出现同名前缀只算 claim（log-only），不升格 |
 | **scriptRev confirm** | resume / Fork 时脚本哈希相对批准时漂移 → 有 UI 则 `ui.confirm`，无 UI 则失败 |
 
-路径 A（本里程碑）：`subagentExtensionPaths` + policy-gate。  
-路径 B（`customTools` 双轨）见 `path-b-todo.ts`，标为 **TODO(P1.5)**，刻意未做。
+路径 A：`subagentExtensionPaths` + policy-gate（`tool_call`）。  
+路径 B（P1.5，已落地）：ALS 密封时包装 WorkflowAgent → session 的 `customTools.execute`；与 Path A 共用 `evaluateSealedToolCall`（`decide.ts`）。覆盖面见下方「Path B」。
 
 ## 与 `/plan unlock` 的双轨
 
@@ -60,8 +60,26 @@ HMAC 与 Studio 红条：**本地同权**防手滑/无钥篡改，**不是**跨�
 | `gate-extension.ts` | 子会话 `tool_call` 钩子 |
 | `journal.ts` / `hmac.ts` | denied sidecar；本地 HMAC 签验 |
 | `script-rev.ts` | 脚本哈希漂移确认 |
-| `path-b-todo.ts` | Path B 占位（P1.5） |
+| `path-b.ts` | Path B：`customTools.execute` 包装（ALS 才 wrap） |
+| `decide.ts` | Path A/B 共用密封判定入口 |
 | `assert.ts` / `paths.ts` / `hash.ts` / `types.ts` | 断言、gate 路径、哈希、类型 |
+
+## Path B（P1.5）— customTools 双轨
+
+密封（ALS）下，`WorkflowAgent` 组装完 base/options/system/structured_output 后调用
+`maybeWrapToolsForActiveSeal`，再把表交给 `createAgentSession({ customTools })`。
+包装后的 `execute` 走 `evaluateSealedToolCall`（与 gate-extension 同源），deny 时
+emit `policy.denied` 且不调用原工具。无密封 → 不包装、不误伤无 capsule 路径。
+
+**已覆盖：** 经 WorkflowAgent 组装并成功交给 session 的 customTools 表（含
+createCodingTools 的 read/bash/…、options.tools、systemTools、structured_output）。
+`sessionOptions.customTools` 不能盖掉该包装表（钉在 spread 之后）。
+
+**未覆盖（勿理解为已证明）：**
+- 仅经扩展 `registerTool`、未进本包 customTools 的工具（仍只靠 Path A）
+- 宿主 MCP / `baseToolsOverride` 若未进本包列表
+- 包装前泄漏的原始 `ToolDefinition` 引用（调用方责任）
+- 任意 `execute` 入口 / 任意绕过 session customTools 的旁路
 
 ## 依赖
 
