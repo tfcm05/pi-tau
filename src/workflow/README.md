@@ -13,7 +13,7 @@
 | `agent-call/impl.ts` | 525 | `agent()` 实现体，三段同层闭包：`prepareCall`（校验/门禁/恢复键）→ `replayFromJournal`（最长未变更前缀回放）→ `runLiveCall`（限流器→worktree→重试→用量→journal）。值层依赖 `agents/`，不能脱离 SDK 单测 |
 | `quality.ts` | 239 | 六个内置质量 helper（verify / judgePanel / loopUntilDry / completenessCheck / retry / gate）；经 `QualityHelperContext`（5 项）反向取运行时能力，不碰 agents/SDK，可用假 agent 单测 |
 | `parse.ts` | 173 | acorn 解析脚本、剥离并校验 `export const meta`（必须首语句、纯字面量）；`DETERMINISM_BLOCKLIST` 快检 + `DETERMINISM_PRELUDE` 运行时加固 |
-| `script-worker.ts` | 沙箱 worker 端：vm context（`Object.create(null)` 全局 + 1000ms 同步超时）内建桩——await 型 RPC、void 型 log、本地组合子、SAB 同步预算查询；回报实测注入面喂 `diagnoseAlignment` |
+| `script-worker.ts` | 沙箱 worker 端：vm context（`Object.create(null)` 全局 + 1000ms 同步超时）内建桩——await 型 RPC、void 型 log、本地组合子、SAB 同步预算查询；回报注入面喂 `diagnoseAlignment` |
 | `error-wire.ts` | 宿主↔worker 错误载荷的线格式单源：`SerializedWorkerError` 形状 + 两端各一对序列化/还原（宿主侧重建成 `WorkflowError`/`WorkflowCheckpointSuspensionError` 实例供分类；worker 侧只还原带附加字段的裸 Error，vm 里的脚本拿不到宿主的类） |
 | `sync-protocol.ts` | 宿主↔worker 同步 RPC 通道（`budget.spent/remaining`）的字段布局与编解码单源；Infinity 走显式哨兵 |
 | `value.ts` | 322 | 值层工具：限流器、调用/检查点 sha256 哈希、无损 JSON 克隆、并发/重试/超时归一化、退避、`withTimeout` |
@@ -69,14 +69,14 @@ resume：缺省 prefix，首个未命中（firstMiss）后全部实时。replay-
 
 **启动顺序：** hello→ready 返回句柄 → 宿主挂业务 `onMessage` → 再发 `init`（避免早期 RPC 被 handshake 丢弃）。
 
-**诚实上限：** SharedArrayBuffer **不能**跨进程/容器；`agent()` 仍在宿主执行（不是完整工具沙箱）；subprocess 同 UID，并和宿主共用网络命名空间；`--pull=never` 只作用于本次 `docker create`，**不**声称任意进程隔离 / 任意工具沙箱 / 已禁一切 pull。容器把整仓只读挂进去——隔离的是 env/网络，不是「仓内无密」。
+**上限：** SharedArrayBuffer **不能**跨进程/容器；`agent()` 仍在宿主执行（不是完整工具沙箱）；subprocess 同 UID，并和宿主共用网络命名空间；`--pull=never` 只作用于本次 `docker create`，**不**声称任意进程隔离 / 任意工具沙箱 / 已禁一切 pull。容器把整仓只读挂进去——隔离的是 env/网络，不是「仓内无密」。
 
-## 工具沙箱与编排沙箱的区别（P3 补充）
+## 工具沙箱与编排沙箱的区别
 
 P2.1 的 `DW_ORCHESTRATOR_SANDBOX` 只把**编排脚本**放进沙箱；`agent()` 里的 `bash`/`read`/`write`/`edit` 仍在宿主执行。P3 另有 opt-in 的 `DW_TOOL_SANDBOX=subprocess|container`（或 `WorkflowAgentOptions.toolSandbox`），由 `agents/agent/runner.ts` 在受管 `agent()` 装配工具时接入，实现与限制见 [`../policy/README.md`](../policy/README.md) 的「P3」两节。两个开关互相独立，开了一个，另一个不会跟着开。
 
 - 工具沙箱只对带密封的受管 `agent()` 生效；没有密封、缺 docker / 缺本地镜像、模式写错 → 抛错，不降回宿主直跑。
-- `subprocess` 工具沙箱是受限 env 的子进程，没有 OS 级文件系统 / 网络隔离；`container` 的写根是 rw 挂载，容器内写入落在宿主磁盘上；容器路径只在 docker 26.1.5（rootful、vfs）上实测过。
+- `subprocess` 工具沙箱是受限 env 的子进程，没有 OS 级文件系统 / 网络隔离；`container` 的写根是 rw 挂载，容器内写入落在宿主磁盘上；容器验证环境见 [`../policy/README.md`](../policy/README.md)。
 - 调用 docker CLI 时，进程 env 里会带上 `DOCKER_HOST` 等连接变量（`dockerClientEnv`）；P2.1 的 `docker info` 探针和容器编排启动用的是同一份。这些变量只给 docker 客户端，不会进容器。
 
 ## 对外接口与依赖

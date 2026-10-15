@@ -10,7 +10,7 @@
  * createCodingTools（read/bash/write/edit/grep/find/ls/…）+ options.tools +
  * systemTools + structured_output。有 ALS/session 密封时包装；无密封放行。
  *
- * ## 已知缺口（诚实 defer，不写成已证明）
+ * ## 已知缺口
  * - 直接调用未包装的原始 ToolDefinition 引用（包装前闭包泄漏）：调用方责任；模型发起的调用
  *   一律经 tool-surface 守卫（P3），宿主代码直调原引用不在此列。
  * - registerTool / MCP / baseToolsOverride：见 tool-surface.ts（P3 包装或 fail-closed）。
@@ -72,7 +72,7 @@ export function wrapToolWithTaskPolicy<T extends AnyTool>(tool: T, options: Wrap
   if (flagged[PATH_B_WRAP_MARKER]) return tool;
 
   const originalExecute = tool.execute.bind(tool);
-  // 钉死包装时名字：执行期篡改原对象的 `.name` 不得改判（见审查 Low）。
+  // 钉死包装时名字：执行期篡改原对象的 `.name` 不得改判。
   const toolName = options.toolName ?? tool.name;
   const pinned = options.pinnedBinding;
 

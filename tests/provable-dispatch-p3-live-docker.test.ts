@@ -2,8 +2,7 @@
  * P3 / P2.1 容器路径的**真 docker** 测试。没有可用 docker（或没有本地镜像）时整文件自动 skip。
  * 镜像：DW_LIVE_DOCKER_IMAGE（缺省 node:20-bookworm-slim，须本地已有；不会 pull）。
  *
- * 这些测试断言的是「实测到的行为」，其中标 KNOWN-LIMIT 的用例是把已文档化的缺口钉成回归
- * （一旦行为变了，测试会提醒同步文档），不是在宣称它们安全。
+ * 标 KNOWN-LIMIT 的用例锁定文档里写明的缺口（行为变了应同步文档），不是在宣称它们安全。
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";

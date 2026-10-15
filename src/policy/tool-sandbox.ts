@@ -27,11 +27,11 @@
  *   （含 `.git/modules/**`；宿主之后会执行/读取这些钩子与配置）。读不受此限。
  *   **不在子进程里执行**——这是约束，不是进程隔离。
  *
- * 已知上限（以下均未证明）：
+ * 已知上限：
  * - subprocess 没有 OS 级文件系统/网络隔离：同 uid 的命令仍能访问 cwd 之外的路径、发起网络；
  *   拦截靠 Path A/B 的词法判定 + 本文件的 cwd/env/HOME 约束。需要更强的隔离请选 container，但它也有下面列出的缺口。
  * - subprocess 清扫只覆盖**同进程组**：`setsid` / `setsid -f` / 双 fork 脱离的后台进程会存活
- *   （我们只销毁自己这端的管道，不再等它）。要杜绝残留，只能靠 container：容器退出时，`&` / `setsid -f` / 双 fork 的后台进程会随容器的 pid 命名空间一起消失（已实测）。
+ *   （我们只销毁自己这端的管道，不再等它）。要杜绝残留，只能靠 container：容器退出时，`&` / `setsid -f` / 双 fork 的后台进程会随容器的 pid 命名空间一起消失。
  * - container 把 writeRoot 以 rw 挂进去：容器内命令的写入**会落到宿主磁盘**。即使 `.git`、
  *   `.husky`、`.githooks` 叠了只读，仍可写 `package.json` scripts、`Makefile`、`.vscode`、
  *   `.envrc`、CI 配置等宿主之后会执行的文件；`.env` 等根内敏感文件在容器内也可见。
@@ -39,13 +39,13 @@
  *   `.git` 叠只读意味着容器内 `git commit` 等写操作会失败。
  * - container 网络一律是 none；TaskPolicy 写了 public-http/allowlist 也放不开（无代理实现），实际比策略更严。
  *   DOCKER_HOST 指向远端 daemon 时，挂载路径按远端主机解析。
- * - container 路径的实测范围：docker 26.1.5（rootful dockerd、vfs、cgroup v2、`--iptables=false`），
- *   `tests/provable-dispatch-p3-live-docker.test.ts`。**未验证**：rootless docker / podman / Docker Desktop /
- *   远端 daemon / 其它内核与 seccomp 配置；网络只验证了「容器内无外部网卡」，没有在有外网的宿主上做对照。
+ * - container 路径的验证环境：docker 26.1.5（rootful dockerd、vfs、cgroup v2、`--iptables=false`），
+ *   `tests/provable-dispatch-p3-live-docker.test.ts`。未验证：rootless / podman / Docker Desktop /
+ *   远端 daemon / 其它内核与 seccomp；网络只验证了「容器内无外部网卡」。
  * - container 的只读叠加只覆盖 rw 根下**已存在**、深度 ≤ 6、且不在 `node_modules` / `.git` 内的 `.git` / `.husky` /
  *   `.githooks`（含 worktree 的 `.git` 文件）：更深的嵌套、`node_modules/.husky`、以及容器内之后新建的
  *   `.git`（如 `git init` 写出 `.git/config` 的 fsmonitor/sshCommand）都不在保护内。深度 >6 的目录不扫描，
- *   每个根只在第一次遇到时用 `console.warn` 告警一次（不 fail-closed，否则会拒绝常见的深层仓库）。
+ *   每个根只在第一次遇到时用 `console.warn` 告警一次。
  *   扫描每次 exec 都重做（异步，不阻塞事件循环，不缓存）：遇到读不了的目录、目录数 >20000 或耗时 >5s、
  *   嵌套的 `.git` 是 symlink、或叠加路径含 `,` `"` 等字符，一律 fail-closed 抛错（报错点名路径并给修复提示）；
  *   因此超大 writeRoot 会让每次 exec 先花最多 5s 后失败。副作用：容器内命令能造出 `chmod 000` 目录、symlink `.git`、

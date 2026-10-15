@@ -11,7 +11,7 @@
  *   该字段的宿主工厂有意义（包装 + 钉名）；这类宿主上同名工具若不在已包装 customTools 里，
  *   仍会被守卫拒绝（fail-closed，宁可误拒）。
  *
- * 已知上限（以下均未证明）：
+ * 已知上限：
  * - 注册表复核在会话缺 `getToolDefinition` 或该名字未注册时被跳过（`console.warn` + 报告
  *   `registryUnconfirmed`），此时退回「仅按已包装 customTools 名字信任」。
  * - 守卫挂在 `session.agent.beforeToolCall`；`ctx.executeTool` 嵌套调用走 session 私有
