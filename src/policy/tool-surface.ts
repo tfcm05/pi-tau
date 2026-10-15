@@ -17,6 +17,7 @@
  * - 注册表复核在会话缺 `getToolDefinition` 或该名字未注册时被跳过（`console.warn` + 报告
  *   `registryUnconfirmed`），此时退回「仅按已包装 customTools 名字信任」。
  * - 宿主代码直接持有的原始 ToolDefinition 引用不受约束（非模型 / 非 ctx.executeTool 路径）。
+ * - 已覆盖工具的 Path B 挂在 **definition.execute** 链上；注册表里的 AgentTool 本身无包装标记。宿主若替换 registry 同名 `execute`，表面守卫仍放行该名（与热重载冲注册表同族）。
  * - 守卫只判「是否在已包装面内」；内容级判定仍由 Path A/B 的 evaluateSealedToolCall 负责。
  * - 扩展热重载若重建 `_toolRegistry`，注册表密封层会被冲掉；`_beforeToolCall` 钩子仍在。
  */
@@ -97,6 +98,9 @@ const guardedAgents = new WeakSet<object>();
 /** 注册表 AgentTool 上的表面密封标记（防双包）。 */
 export const SURFACE_REGISTRY_SEAL_MARKER = "__dwSurfaceRegistrySealed" as const;
 
+/** 已密封的 execute 函数身份（不只信标记位，防只贴标记不换 execute）。 */
+const sealedRegistryExecutes = new WeakSet<(...args: any[]) => any>();
+
 export function surfaceDeniedReason(binding: PolicySealBinding, toolName: string): string {
   return `policy.denied [${binding.cardId}]: tool "${toolName}" is outside the sealed customTools surface (registerTool/MCP/base override not wrapped; fail-closed)`;
 }
@@ -164,12 +168,30 @@ function installNestedBeforeToolCallHook(
     }
     return false;
   }
-  const bound = original.bind(session);
-  session._beforeToolCall = async (context: any, parentToolCallId?: string) => {
+  let inner: (context: any, parentToolCallId?: string) => Promise<unknown> = original.bind(session);
+  const guard = async (context: any, parentToolCallId?: string) => {
     const blocked = assertSurfaceAllowed(covered, binding, context?.toolCall?.name);
     if (blocked) return blocked;
-    return bound(context, parentToolCallId);
+    return inner(context, parentToolCallId);
   };
+  try {
+    Object.defineProperty(session, "_beforeToolCall", {
+      configurable: false,
+      enumerable: false,
+      get: () => guard,
+      set: (next: GuardableSession["_beforeToolCall"]) => {
+        if (typeof next === "function") {
+          inner = next.bind(session);
+        }
+      },
+    });
+  } catch (error) {
+    throw new WorkflowError(
+      `provable dispatch P4: cannot install nested _beforeToolCall accessor (${error instanceof Error ? error.message : String(error)}; fail-closed)`,
+      WorkflowErrorCode.AGENT_EXECUTION_ERROR,
+      { recoverable: false },
+    );
+  }
   return true;
 }
 
@@ -205,7 +227,7 @@ function sealUncoveredRegistryTools(
         { recoverable: false },
       );
     }
-    if (tool[SURFACE_REGISTRY_SEAL_MARKER] === true) {
+    if (tool[SURFACE_REGISTRY_SEAL_MARKER] === true && sealedRegistryExecutes.has(tool.execute)) {
       sealed.push(name);
       continue;
     }
@@ -213,6 +235,7 @@ function sealUncoveredRegistryTools(
       const reason = emitSurfaceDenied(binding, name);
       return surfaceDeniedToolResult(reason);
     };
+    sealedRegistryExecutes.add(deniedExecute);
     registry.set(name, {
       ...tool,
       [SURFACE_REGISTRY_SEAL_MARKER]: true,
@@ -226,7 +249,7 @@ function sealUncoveredRegistryTools(
 /**
  * 会话创建后、prompt 前调用。缺 `session.agent` 或装不上守卫 → 抛错（fail-closed）。
  * 守卫经 accessor 安装：之后任何人对 `agent.beforeToolCall` 的赋值只会替换内层 hook，
- * 不会摘掉守卫。正式 AgentSession 上还会钩 `_beforeToolCall` 并密封未覆盖注册表项。
+ * 不会摘掉守卫。正式 AgentSession 上还会用非 configurable accessor 钩 `_beforeToolCall` 并密封未覆盖注册表项。
  */
 export function installSealedToolSurfaceGuard(
   session: unknown,

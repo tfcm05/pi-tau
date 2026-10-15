@@ -880,7 +880,7 @@ async function dockerImageShellProbe(image: string): Promise<string | undefined>
       "docker",
       [
         "run", "--rm", "--name", name, "--network", "none", "--pull=never", "--cap-drop", "ALL",
-        "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp:rw,nosuid,size=16m",
+        "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=16m",
         ...(uid !== undefined && gid !== undefined ? ["--user", `${uid}:${gid}`] : []),
         "-e", "HOME=/tmp", "-e", "PATH=/usr/local/bin:/usr/bin:/bin",
         "--entrypoint", "bash", image, "-c", "true",

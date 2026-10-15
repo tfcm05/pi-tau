@@ -363,6 +363,18 @@ export async function runSubprocessIsolationProbe(): Promise<{
  * 构造 docker run 风格的参数（实际执行时第一个词换成 `create`，见 sandbox-transport）。带 `--pull=never`：镜像必须本地已有，否则 docker 失败（不隐式 pull）。
  * 将仓库根只读挂进容器；协议走 stdout NDJSON，日志走 stderr。
  */
+
+/** `--mount type=bind` CSV：路径不得含冒号/逗号/引号/换行（与工具沙箱 assertMountRoot 字符规则对齐）。 */
+function assertOrchestratorMountPath(path: string, label: string): void {
+  if (!path.startsWith("/") || /[:,\0\r\n"]/.test(path)) {
+    throw new WorkflowError(
+      `provable dispatch P2.1: ${label} not allowed for --mount (must be absolute without ':' ',' quotes/newlines): ${JSON.stringify(path)}`,
+      WorkflowErrorCode.SCRIPT_VALIDATION_ERROR,
+      { recoverable: false },
+    );
+  }
+}
+
 export function buildContainerLaunchSpec(options: {
   image?: string;
   hostEntry: string;
@@ -371,6 +383,8 @@ export function buildContainerLaunchSpec(options: {
   nodePathInContainer?: string;
   name?: string;
 }): ContainerLaunchSpec {
+  assertOrchestratorMountPath(options.repoRoot, "repoRoot");
+  assertOrchestratorMountPath(options.hostCwd, "hostCwd");
   const image = options.image ?? process.env.DW_ORCHESTRATOR_DOCKER_IMAGE ?? "node:20-bookworm-slim";
   const nodeBin = options.nodePathInContainer ?? "node";
   const entryInContainer = options.hostEntry;

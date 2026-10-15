@@ -1315,6 +1315,17 @@ test("dockerKillAndRm：先 kill，再 inspect→rm -f 退避重试到容器消�
   assert.ok(Date.now() - t0 < 3000);
 });
 
+test("编排容器 repoRoot/hostCwd 拒 --mount 非法字符", () => {
+  assert.throws(
+    () => buildContainerLaunchSpec({ hostEntry: "/r/e.js", hostCwd: "/r", repoRoot: "/r,evil", image: "img:1" }),
+    /repoRoot not allowed for --mount/,
+  );
+  assert.throws(
+    () => buildContainerLaunchSpec({ hostEntry: "/r/e.js", hostCwd: "/r:cwd", repoRoot: "/r", image: "img:1" }),
+    /hostCwd not allowed for --mount/,
+  );
+});
+
 test("编排容器启动规格带隔离旗标与 --name（可按名 kill）", () => {
   const spec = buildContainerLaunchSpec({ hostEntry: "/r/dist/script-subprocess.js", hostCwd: "/r", repoRoot: "/r", image: "img:1" });
   const joined = spec.args.join(" ");

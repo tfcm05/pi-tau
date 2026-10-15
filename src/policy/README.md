@@ -94,7 +94,7 @@ createCodingTools 的 read/bash/…、options.tools、systemTools、structured_o
 4. **会被挡住的有：** `registerTool` 注册的工具、宿主 MCP 工具、未被 customTools 覆盖的内置工具（customTools 缺 `bash` 时内置 `bash/edit/write` 仍可能 active，守卫会摘除并拒绝）。同名的 `registerTool` 不会覆盖已包装的 customTools（SDK 1.2.0 的注册顺序）。
 5. **`baseToolsOverride`：** pi SDK 1.2.0 的 `createAgentSession` **不转发**该字段，等于无效；它的键**不计入**已覆盖集合，同名内置工具照样被守卫拒绝。`sealBaseToolsOverride` 只对会转发该字段的宿主工厂有意义（按 record key 固定名字并包 `execute`）；`runner` 会对「不在已包装面内」的 override 键 `console.warn`。
 
-**限制：** 宿主直接持有的原始工具引用不受约束；扩展热重载若重建 `_toolRegistry` 会冲掉注册表密封层（`_beforeToolCall` 钩子仍在）；守卫只判「是否在已包装面内」，内容判定仍由 Path A/B 的 `evaluateSealedToolCall` 负责；`isSensitivePath` 是词法名单（覆盖 `.env*`、`.ssh`、`.gnupg`、`.git/config`、`.git/hooks`、`.npmrc`、`.netrc`、`.git-credentials`、`id_rsa` / `id_dsa` / `id_ecdsa` / `id_ed25519` 开头的私钥名（任意后缀，只放行 `.pub`；`id_rsa_test.go` 一类也会被拒）、`.aws/credentials`），名单外的凭据文件不算敏感；这份名单对所有密封运行生效（Path A/B 的默认非沙箱路径也一样），不只是工具沙箱。
+**限制：** 已覆盖工具的 Path B 挂在 definition.execute 链上（注册表 AgentTool 无包装标记；宿主替换 registry `execute` 时表面仍放行该名）；宿主直接持有的原始工具引用不受约束；扩展热重载若重建 `_toolRegistry` 会冲掉注册表密封层（`_beforeToolCall` 钩子仍在）；守卫只判「是否在已包装面内」，内容判定仍由 Path A/B 的 `evaluateSealedToolCall` 负责；`isSensitivePath` 是词法名单（覆盖 `.env*`、`.ssh`、`.gnupg`、`.git/config`、`.git/hooks`、`.npmrc`、`.netrc`、`.git-credentials`、`id_rsa` / `id_dsa` / `id_ecdsa` / `id_ed25519` 开头的私钥名（任意后缀，只放行 `.pub`；`id_rsa_test.go` 一类也会被拒）、`.aws/credentials`），名单外的凭据文件不算敏感；这份名单对所有密封运行生效（Path A/B 的默认非沙箱路径也一样），不只是工具沙箱。
 
 ## P3 — opt-in 工具沙箱（`tool-sandbox.ts`）
 

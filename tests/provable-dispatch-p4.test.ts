@@ -315,3 +315,39 @@ test("P4 假会话无嵌套能力：守卫仍装得上（nestedHooked=false，re
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("P4 L-1：_beforeToolCall 为非 configurable accessor；delete/覆盖摘不掉守卫", async () => {
+  const root = tmp("p4-l1-");
+  try {
+    const b = binding(root);
+    const agentDir = join(root, "agentdir");
+    mkdirSync(agentDir, { recursive: true });
+    const settingsManager = sdk.SettingsManager.inMemory();
+    const loader = new sdk.DefaultResourceLoader({ cwd: root, agentDir, settingsManager, noExtensions: true });
+    await loader.reload();
+    const wrappedRead = wrapToolWithTaskPolicy(sdk.createReadTool(root) as unknown as ToolDefinition, { pinnedBinding: b });
+    const { session } = await sdk.createAgentSession({
+      cwd: root,
+      agentDir,
+      sessionManager: sdk.SessionManager.inMemory(),
+      settingsManager,
+      resourceLoader: loader,
+      customTools: [wrappedRead],
+    });
+    installSealedToolSurfaceGuard(session, { binding: b, covered: coveredToolNames([wrappedRead]) });
+    const desc = Object.getOwnPropertyDescriptor(session, "_beforeToolCall");
+    assert.equal(desc?.configurable, false);
+    assert.equal(typeof desc?.get, "function");
+    assert.throws(() => {
+      "use strict";
+      delete (session as any)._beforeToolCall;
+    }, /Cannot delete property/);
+    assert.equal(typeof (session as any)._beforeToolCall, "function");
+    (session as any)._beforeToolCall = async () => undefined;
+    const r = await (session as any)._beforeToolCall({ toolCall: { name: "bash", id: "x" }, args: {} });
+    assert.equal(r?.block, true);
+    session.dispose();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
