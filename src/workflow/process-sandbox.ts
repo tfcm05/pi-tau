@@ -7,7 +7,7 @@
  * - `container`：`docker create` + `docker start -a -i` + NDJSON stdio（需 docker CLI；`--pull=never`，
  *   镜像缺失 fail-closed）。带 `--network none --cap-drop ALL --read-only --security-opt no-new-privileges
  *   --pids-limit/--memory/--cpus --ipc none --user <host uid:gid> --entrypoint node`（覆盖镜像 ENTRYPOINT）
- *   与 `--name`（按名 kill）；仓库根只读挂入。
+ *   与 `--name`（按名 kill）；仓库根 `--mount` 只读挂入；`/tmp` tmpfs（nosuid,nodev,noexec）。
  *   验证环境：docker 26.1.5（rootful、vfs），见 tests/provable-dispatch-p2.1-live-docker.test.ts；其它运行时未验证。
  *   create 先 await 完成；终止时按名 kill，再用 `dockerEnsureGone`（inspect → `rm -f`，短退避，上限 10s）尽量等到容器消失；超过上限仍在或 daemon 连不上则放弃重试、不抛错，但对该容器名 `console.warn` 一次，此时可能残留容器。
  *   镜像由 `DW_ORCHESTRATOR_DOCKER_IMAGE` 指定，默认 `node:20-bookworm-slim`（须本地已有）。
@@ -363,6 +363,18 @@ export async function runSubprocessIsolationProbe(): Promise<{
  * 构造 docker run 风格的参数（实际执行时第一个词换成 `create`，见 sandbox-transport）。带 `--pull=never`：镜像必须本地已有，否则 docker 失败（不隐式 pull）。
  * 将仓库根只读挂进容器；协议走 stdout NDJSON，日志走 stderr。
  */
+
+/** `--mount type=bind` CSV：路径不得含冒号/逗号/引号/换行（与工具沙箱 assertMountRoot 字符规则对齐）。 */
+function assertOrchestratorMountPath(path: string, label: string): void {
+  if (!path.startsWith("/") || /[:,\0\r\n"]/.test(path)) {
+    throw new WorkflowError(
+      `provable dispatch P2.1: ${label} not allowed for --mount (must be absolute without ':' ',' quotes/newlines): ${JSON.stringify(path)}`,
+      WorkflowErrorCode.SCRIPT_VALIDATION_ERROR,
+      { recoverable: false },
+    );
+  }
+}
+
 export function buildContainerLaunchSpec(options: {
   image?: string;
   hostEntry: string;
@@ -371,6 +383,8 @@ export function buildContainerLaunchSpec(options: {
   nodePathInContainer?: string;
   name?: string;
 }): ContainerLaunchSpec {
+  assertOrchestratorMountPath(options.repoRoot, "repoRoot");
+  assertOrchestratorMountPath(options.hostCwd, "hostCwd");
   const image = options.image ?? process.env.DW_ORCHESTRATOR_DOCKER_IMAGE ?? "node:20-bookworm-slim";
   const nodeBin = options.nodePathInContainer ?? "node";
   const entryInContainer = options.hostEntry;
@@ -402,13 +416,13 @@ export function buildContainerLaunchSpec(options: {
     "none",
     "--read-only",
     "--tmpfs",
-    "/tmp:rw,nosuid,size=256m",
+    "/tmp:rw,nosuid,nodev,noexec,size=256m",
     ...(uid !== undefined && gid !== undefined ? ["--user", `${uid}:${gid}`] : []),
     // 覆盖镜像自带的 ENTRYPOINT：否则带 ENTRYPOINT 的镜像会把 `node` 当作参数吞掉。
     "--entrypoint",
     nodeBin,
-    "-v",
-    `${options.repoRoot}:${options.repoRoot}:ro`,
+    "--mount",
+    `type=bind,src=${options.repoRoot},dst=${options.repoRoot},readonly`,
     "-w",
     options.hostCwd,
     "-e",

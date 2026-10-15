@@ -10,12 +10,10 @@
  * createCodingTools（read/bash/write/edit/grep/find/ls/…）+ options.tools +
  * systemTools + structured_output。有 ALS/session 密封时包装；无密封放行。
  *
- * ## 已知缺口
- * - 直接调用未包装的原始 ToolDefinition 引用（包装前闭包泄漏）：调用方责任；模型发起的调用
- *   一律经 tool-surface 守卫（P3），宿主代码直调原引用不在此列。
- * - registerTool / MCP / baseToolsOverride：见 tool-surface.ts（P3 包装或 fail-closed）。
- * - nested `ctx.executeTool` 仍走 agent beforeToolCall（Path A）；若 A 缺席，
- *   嵌套目标若已被 Path B 包装则仍拦，未包装则漏。
+ * ## 限制
+ * - 直接调用未包装的原始 ToolDefinition 引用（包装前闭包泄漏）：调用方责任；模型 / ctx.executeTool
+ *   路径经 tool-surface 守卫与注册表密封（P3/P4）；宿主代码直调原引用不在此列。
+ * - registerTool / MCP / baseToolsOverride / 嵌套 ctx.executeTool：见 tool-surface.ts。
  */
 
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";

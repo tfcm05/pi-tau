@@ -115,6 +115,7 @@ export {
   installSealedToolSurfaceGuard,
   isSurfaceGuarded,
   surfaceDeniedReason,
+  SURFACE_REGISTRY_SEAL_MARKER,
   type SealedBaseOverride,
   type SealedSurfaceReport,
   type LooseAgentTool,

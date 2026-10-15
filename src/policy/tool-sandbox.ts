@@ -1,76 +1,33 @@
 /**
- * P3 工具级沙箱（opt-in）：密封 TaskPolicy 下，bash/read/write/edit 的**执行体**可改走
- * 受限子进程 / 容器，而不是宿主进程内直接跑。经 SDK 的 `operations` 接缝接入
- * （`createCodingTools(cwd, { bash: { operations }, … })`），保留原工具的截断/渲染语义。
+ * 工具级沙箱（opt-in）：密封 TaskPolicy 下，bash/read/write/edit 的执行体可改走受限子进程或容器
+ * （经 SDK `operations` 接缝）。默认 off。
  *
- * - bash `subprocess`：**受限 env 的子进程，不是隔离边界**。独立进程组；env 走 allowlist
- *   （`buildOrchestratorChildEnv`，不带宿主密钥）；HOME/TMPDIR 指向一次性空目录；cwd 必须 realpath
- *   落在 sealed readRoot∪writeRoot 内；超时/中止/输出超限杀整组；缺省有限 wall timeout。
- *   命令 `exit` 后给 stdio 短 grace，再尽力清扫同进程组并销毁管道（所以 `cmd &` 不会拖住 exec）。
- * - bash `container`：`docker create` + `docker start -a`，旗标 `--network none --pull=never --cap-drop ALL --read-only
- *   --security-opt no-new-privileges --pids-limit/--memory/--cpus --ipc none --user <host uid:gid>`，
- *   `--entrypoint bash`（带 ENTRYPOINT 的镜像也直接跑 `bash -c`；启动前的 `bash -c true` 探测用同一组旗标），
- *   并带 `--label dw-tool-sandbox=<id>`。仅用 `--mount type=bind` 挂 sealed 根（writeRoot rw / readRoot ro；源目录不存在时
- *   docker 报错，而不是由 rootful daemon 以 root 建出目录；装配期先校验根已存在且是目录），
- *   rw 根下（含嵌套，深度≤6）的 `.git` / `.husky` / `.githooks` 叠只读。
- *   缺 docker / 缺本地镜像 / 镜像跑不了 `bash -c true` / 根路径不合格 → fail-closed，不降级。
- *   停止与收尾：`docker create` 先 await 到结束（在 create 120s 内完成的前提下避免出现「CLI 被杀、daemon 随后才建出容器」的 `Created` 孤儿），
- *   再 `start -a`；超时/中止/输出超限按 `--name` `docker kill`，exec 返回前再对该名字做收尾扫荡
- *   （`docker container inspect` → `rm -f`，短退避重试，上限 10s；超过上限仍存在或 daemon 连不上则放弃重试、不抛，
- *   但对该容器名 `console.warn` 一次，此时可能残留容器）。启动前探测超时的收尾上限是 5s。
- *   create 阶段不可中断：timeout/abort 要等 `docker create`（及叠加扫描）结束才生效，`timeout` 不等于 exec 的最大耗时；
- *   create 自身上限 120s，超时杀 CLI 后 daemon 仍可能建出 `Created` 孤儿；宿主进程被强杀时运行中的容器会残留
- *   （容器内没有自带的运行时长上限）。`--label` 只用于观测，没有按标签的清扫。
- * - read/write/edit：宿主进程内 realpath 根约束 + O_NOFOLLOW|O_NONBLOCK 打开 + 常规文件检查
- *   （挡 symlink 逃逸、FIFO 挂起）；写/编辑额外拒 `nlink>1`（硬链接写穿）；
- *   写/编辑/mkdir 还拒绝路径里含 `.git` / `.husky` / `.githooks` 目录的目标（大小写不敏感），根以下任意深度都算
- *   （含 `.git/modules/**`；宿主之后会执行/读取这些钩子与配置）。读不受此限。
- *   **不在子进程里执行**——这是约束，不是进程隔离。
+ * ## bash subprocess（轻量，不是隔离边界）
+ * 独立进程组；env 白名单（不带宿主密钥）；空 HOME/TMPDIR；cwd 必须落在 sealed 读写根内；
+ * 超时/中止/输出超限杀整组；缺省有超时（默认 600s）。exit 后短 grace 再清扫同组并关管道。
+ * 同 uid 仍可读根外路径、连网；`setsid -f` 脱离的进程会存活。要硬隔离用 container。
  *
- * 限制：
- * - subprocess 没有 OS 级文件系统/网络隔离：同 uid 的命令仍能访问 cwd 之外的路径、发起网络；
- *   拦截靠 Path A/B 的词法判定 + 本文件的 cwd/env/HOME 约束。需要更强的隔离请选 container，但它也有下面列出的缺口。
- * - subprocess 清扫只覆盖**同进程组**：`setsid` / `setsid -f` / 双 fork 脱离的后台进程会存活
- *   （我们只销毁自己这端的管道，不再等它）。要杜绝残留，只能靠 container：容器退出时，`&` / `setsid -f` / 双 fork 的后台进程会随容器的 pid 命名空间一起消失。
- * - container 把 writeRoot 以 rw 挂进去：容器内命令的写入**会落到宿主磁盘**。即使 `.git`、
- *   `.husky`、`.githooks` 叠了只读，仍可写 `package.json` scripts、`Makefile`、`.vscode`、
- *   `.envrc`、CI 配置等宿主之后会执行的文件；`.env` 等根内敏感文件在容器内也可见。
- *   容器隔离的是 env / 网络 / 根以外的宿主路径，不是「容器内写入对宿主无副作用」。
- *   `.git` 叠只读意味着容器内 `git commit` 等写操作会失败。
- * - container 网络一律是 none；TaskPolicy 写了 public-http/allowlist 也放不开（无代理实现），实际比策略更严。
- *   DOCKER_HOST 指向远端 daemon 时，挂载路径按远端主机解析。
- * - container 路径的验证环境：docker 26.1.5（rootful dockerd、vfs、cgroup v2、`--iptables=false`），
- *   `tests/provable-dispatch-p3-live-docker.test.ts`。未验证：rootless / podman / Docker Desktop /
- *   远端 daemon / 其它内核与 seccomp；网络只验证了「容器内无外部网卡」。
- * - container 的只读叠加只覆盖 rw 根下**已存在**、深度 ≤ 6、且不在 `node_modules` / `.git` 内的 `.git` / `.husky` /
- *   `.githooks`（含 worktree 的 `.git` 文件）：更深的嵌套、`node_modules/.husky`、以及容器内之后新建的
- *   `.git`（如 `git init` 写出 `.git/config` 的 fsmonitor/sshCommand）都不在保护内。深度 >6 的目录不扫描，
- *   每个根只在第一次遇到时用 `console.warn` 告警一次。
- *   扫描每次 exec 都重做（异步，不阻塞事件循环，不缓存）：遇到读不了的目录、目录数 >20000 或耗时 >5s、
- *   嵌套的 `.git` 是 symlink、或叠加路径含 `,` `"` 等字符，一律 fail-closed 抛错（报错点名路径并给修复提示）；
- *   因此超大 writeRoot 会让每次 exec 先花最多 5s 后失败。副作用：容器内命令能造出 `chmod 000` 目录、symlink `.git`、
- *   含逗号的 `.git` 目录，之后该根上的容器 bash 会一直失败，只能在宿主上手工清理或收窄根。
- * - container 根校验：精确拒 `/`、`/home`、`/var`、`/opt`、`/srv`、tmpdir、HOME 及其祖先；前缀拒系统目录
- *   （`/etc`、`/usr`、`/proc`、`/sys`、`/var/lib` 等）与 HOME 下的凭据/配置目录（`~/.ssh`、`~/.aws`、`~/.config`…）；
- *   根本身是 symlink 拒（中间段 symlink 经 realpath 后再校验）。这仍是纵深防御的**有限名单**：
- *   不在名单里的敏感目录（例如 `/mnt` 下的盘、`~/Documents`）不会被拦。
- * - rw 根内宿主预先创建的硬链接（指向根外同盘文件）在容器里可读、可写穿；容器内自己建不了指向根外的硬链接。
- * - container 不限制磁盘写入量（只限 /tmp tmpfs 256m）；rw 根里写满磁盘由宿主文件系统配额负责。
- * - 沙箱模式下宿主在构造期给的基础工具：`grep` / `find` / `ls`（宿主 rg/fd/readdir，无法 realpath 约束）
- *   会被直接拒绝；其它名字（非 bash/read/write/edit）仍在宿主进程内执行，**不**受本文件的 realpath / O_NOFOLLOW
- *   约束，只靠 Path B 的词法判定（symlink 可越根）。
- * - exit 后超过 grace（250ms）才产生的后台输出会丢（管道已销毁）。
- * - 调用方给的 timeout 不受 defaultTimeoutSec 约束（它只是缺省）；超大值会被钳到 setTimeout 上限。
- * - baseToolsOverride 不在本模块范围；pi SDK 1.2.0 不转发它（见 tool-surface.ts）。
- * - realpath 校验与 open 之间存在目录级竞态（O_NOFOLLOW 只管最后一段）。
- * - 读不拒 `nlink>1`（pnpm 等硬链接依赖树会误伤）；硬链接读可读到同盘根外文件内容。
- * - 同一目录下 bash 与 fs 工具共享磁盘；沙箱不提供事务/回滚。
+ * ## bash container
+ * `docker create` + `start -a`：`--network none --pull=never --cap-drop ALL --read-only
+ * --security-opt no-new-privileges --pids-limit/--memory/--cpus --ipc none --user uid:gid
+ * --entrypoint bash`，`--label dw-tool-sandbox=<id>`（仅观测）。`--mount type=bind` 挂 sealed 根
+ * （writeRoot rw / readRoot ro；源必须已存在）。writeRoot **顶层** `.git`/`.husky`/`.githooks` 叠只读。
+ * `/tmp` 为 `tmpfs`（nosuid,nodev,noexec,256m）。缺 docker/镜像/根不合格 → fail-closed，不降级。
+ * create 先 await；停后按名 kill + ensureGone（上限 10s，超限 warn，可能残留）。
+ *
+ * ## read/write/edit
+ * 宿主进程内 realpath 限根 + O_NOFOLLOW；写拒硬链接与 `.git`/`.husky`/`.githooks` 路径段。不是进程隔离。
+ *
+ * ## 限制
+ * - 容器 writeRoot 仍 rw：可写 `package.json` 等；新建的嵌套 `.git` 不叠加；写入落宿主盘。
+ * - 没有可写路径白名单（需策略字段）；网络固定 none。
+ * - 扩展热重载重建注册表会冲掉工具面注册表密封（见 tool-surface.ts）。
  */
 
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { constants as fsConstants, existsSync, lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
-import { access, lstat as lstatAsync, mkdir, open, readdir as readdirAsync } from "node:fs/promises";
+import { constants as fsConstants, existsSync, lstatSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import { access, lstat as lstatAsync, mkdir, open } from "node:fs/promises";
 import { constants as osConstants, homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import type { BashOperations, EditOperations, ReadOperations, WriteOperations } from "@earendil-works/pi-coding-agent";
@@ -315,7 +272,7 @@ function confine(
 /**
  * 宿主进程内的 write/edit/mkdir 不得落进 `.git` / `.husky` / `.githooks`（任意深度，含 `.git/modules/**` 的
  * hooks 与 config、`.git/worktrees/**`）：这些文件宿主之后会当配置/钩子执行。与容器内的只读叠加同口径，
- * 但这里按路径段匹配，不受「叠加只覆盖深度 ≤ 6、已存在」的限制。读不受此限（敏感文件另有判定）。
+ * 但这里按路径段匹配，不受「叠加只覆盖写根顶层已存在项」的限制。读不受此限（敏感文件另有判定）。
  */
 function assertNotHostExecutedDir(ctx: ToolSandboxContext, toolName: string, real: string): void {
   // 只看根以下的路径段：根本身恰好位于某个 `.git` 之类的目录里时不应让整个根不可写。
@@ -501,37 +458,16 @@ function assertMountRoot(root: string): void {
 }
 
 /**
- * 在 rw 根下找宿主会执行的目录（`.git` / `.husky` / `.githooks`），含嵌套（深度上限）。
- * 不下潜进 `.git` 与 `node_modules`。fail-closed：访问目录数超上限、超时、或遇到读不了的目录
- * （无法证明里面没有 `.git`）都抛错。深度 > 6 的部分**不扫**（不抛）：每个根首次遇到时 `console.warn` 一次。
+ * 在每个 writeRoot **顶层**找 `.git` / `.husky` / `.githooks`（文件或目录均可；worktree 的 `.git` 文件也算）。
+ * 不递归：嵌套 `sub/.git` 不叠加。symlink → fail-closed。
  */
-const NESTED_SCAN_MAX_DEPTH = 6;
-const NESTED_SCAN_MAX_DIRS = 20000;
-const NESTED_SCAN_DEADLINE_MS = 5000;
-const truncationWarned = new Set<string>();
-
-function warnScanTruncated(root: string, count: number): void {
-  if (count === 0 || truncationWarned.has(root)) return;
-  truncationWarned.add(root);
-  console.warn(
-    `[workflow] 容器工具沙箱：${root} 下有 ${count} 个目录深度超过 ${NESTED_SCAN_MAX_DEPTH}，其中的 .git/.husky/.githooks 不会叠只读（深度上限）`,
-  );
-}
-
-/** 扫描类 fail-closed 的修复提示（宿主侧 write/edit 改不了这些路径，需在宿主 shell 里处理）。 */
 const SCAN_FIX_HINT =
-  "Fix: on the host, remove or fix the offending path (restore permissions with `chmod -R u+rwx`, delete the bad symlink or the directory whose name contains ',' '\"' ':' or newlines) or narrow writeRoot; the sandboxed bash stays unavailable on this root until then.";
+  "Fix: on the host, remove or fix the offending path (delete the bad symlink, or the directory whose name contains ',' '\"' ':' or newlines) or narrow writeRoot.";
 
 function scanUnreadable(path: string, error: unknown): WorkflowError {
   const code = (error as NodeJS.ErrnoException)?.code ?? String(error);
   return modeError(
-    `container: cannot read ${path} (${code}); cannot prove there is no nested .git/.husky/.githooks under it (fail-closed). ${SCAN_FIX_HINT}`,
-  );
-}
-
-function tooManyDirs(root: string): WorkflowError {
-  return modeError(
-    `container: writeRoot too large to scan for nested .git/.husky/.githooks (>${NESTED_SCAN_MAX_DIRS} dirs or >${NESTED_SCAN_DEADLINE_MS}ms under ${root}); narrow the root (fail-closed). ${SCAN_FIX_HINT}`,
+    `container: cannot read ${path} (${code}); cannot overlay protected entry (fail-closed). ${SCAN_FIX_HINT}`,
   );
 }
 
@@ -540,103 +476,47 @@ function isScanSkippable(error: unknown): boolean {
   return code === "ENOENT" || code === "ENOTDIR";
 }
 
-/** 同步版：装配期用（一次）。每次 exec 走 `findProtectedEntriesAsync`。 */
-export function findProtectedEntries(root: string): string[] {
+function collectTopLevelProtected(root: string, stOf: (p: string) => { isSymbolicLink(): boolean }): string[] {
   const found: string[] = [];
-  let visited = 0;
-  let truncated = 0;
-  const started = Date.now();
-  const walk = (dir: string, depth: number): void => {
-    for (const entry of PROTECTED_ENTRIES) {
-      const p = join(dir, entry);
-      let st;
-      try {
-        st = lstatSync(p);
-      } catch (error) {
-        if (isScanSkippable(error)) continue;
-        throw scanUnreadable(p, error);
-      }
-      if (st.isSymbolicLink()) {
-        throw modeError(`container: protected entry is a symlink (${p}); refusing to mount. ${SCAN_FIX_HINT}`);
-      }
-      found.push(p);
-    }
-    let names: import("node:fs").Dirent[];
+  for (const entry of PROTECTED_ENTRIES) {
+    const p = join(root, entry);
+    let st;
     try {
-      names = readdirSync(dir, { withFileTypes: true });
+      st = stOf(p);
     } catch (error) {
-      if (isScanSkippable(error)) return;
-      throw scanUnreadable(dir, error);
+      if (isScanSkippable(error)) continue;
+      throw scanUnreadable(p, error);
     }
-    const subdirs = names.filter(
-      (d) =>
-        d.isDirectory() &&
-        d.name !== ".git" &&
-        d.name !== "node_modules" &&
-        !(PROTECTED_ENTRIES as readonly string[]).includes(d.name),
-    );
-    if (depth >= NESTED_SCAN_MAX_DEPTH) {
-      truncated += subdirs.length;
-      return;
+    if (st.isSymbolicLink()) {
+      throw modeError(`container: protected entry is a symlink (${p}); refusing to mount. ${SCAN_FIX_HINT}`);
     }
-    for (const d of subdirs) {
-      visited += 1;
-      if (visited > NESTED_SCAN_MAX_DIRS || Date.now() - started > NESTED_SCAN_DEADLINE_MS) throw tooManyDirs(root);
-      walk(join(dir, d.name), depth + 1);
-    }
-  };
-  walk(root, 0);
-  warnScanTruncated(root, truncated);
+    found.push(p);
+  }
   return found;
 }
 
-/** 异步版（每次容器 exec 前跑）：不阻塞事件循环；同样有目录数 / 时间上限，超限 fail-closed。 */
+/** 同步：顶层保护项。 */
+export function findProtectedEntries(root: string): string[] {
+  return collectTopLevelProtected(root, (p) => lstatSync(p));
+}
+
+/** 异步：与同步同语义（仅顶层 lstat）。 */
 export async function findProtectedEntriesAsync(root: string): Promise<string[]> {
   const found: string[] = [];
-  let visited = 0;
-  let truncated = 0;
-  const started = Date.now();
-  const walk = async (dir: string, depth: number): Promise<void> => {
-    for (const entry of PROTECTED_ENTRIES) {
-      const p = join(dir, entry);
-      let st;
-      try {
-        st = await lstatAsync(p);
-      } catch (error) {
-        if (isScanSkippable(error)) continue;
-        throw scanUnreadable(p, error);
-      }
-      if (st.isSymbolicLink()) {
-        throw modeError(`container: protected entry is a symlink (${p}); refusing to mount. ${SCAN_FIX_HINT}`);
-      }
-      found.push(p);
-    }
-    let names: import("node:fs").Dirent[];
+  for (const entry of PROTECTED_ENTRIES) {
+    const p = join(root, entry);
+    let st;
     try {
-      names = await readdirAsync(dir, { withFileTypes: true });
+      st = await lstatAsync(p);
     } catch (error) {
-      if (isScanSkippable(error)) return;
-      throw scanUnreadable(dir, error);
+      if (isScanSkippable(error)) continue;
+      throw scanUnreadable(p, error);
     }
-    const subdirs = names.filter(
-      (d) =>
-        d.isDirectory() &&
-        d.name !== ".git" &&
-        d.name !== "node_modules" &&
-        !(PROTECTED_ENTRIES as readonly string[]).includes(d.name),
-    );
-    if (depth >= NESTED_SCAN_MAX_DEPTH) {
-      truncated += subdirs.length;
-      return;
+    if (st.isSymbolicLink()) {
+      throw modeError(`container: protected entry is a symlink (${p}); refusing to mount. ${SCAN_FIX_HINT}`);
     }
-    for (const d of subdirs) {
-      visited += 1;
-      if (visited > NESTED_SCAN_MAX_DIRS || Date.now() - started > NESTED_SCAN_DEADLINE_MS) throw tooManyDirs(root);
-      await walk(join(dir, d.name), depth + 1);
-    }
-  };
-  await walk(root, 0);
-  warnScanTruncated(root, truncated);
+    found.push(p);
+  }
   return found;
 }
 
@@ -672,8 +552,7 @@ export function computeContainerMounts(ctx: ToolSandboxContext, protectedEntries
     seen.add(root);
     mounts.push({ src: root, dst: root, mode: "ro" });
   }
-  // 只对 rw 根叠加：容器内改这些会在宿主下次 git/husky 运行时变成宿主侧执行。
-  // 含嵌套（深度 ≤ 6）；不进 node_modules / .git。
+  // 只对 rw 根**顶层**叠加：容器内改这些会在宿主下次 git/husky 运行时变成宿主侧执行。
   const overlays = protectedEntries ?? ctx.writeRoots.flatMap((root) => findProtectedEntries(root));
   for (const p of overlays) {
     if (seen.has(p)) continue;
@@ -690,7 +569,7 @@ export function computeContainerMounts(ctx: ToolSandboxContext, protectedEntries
   return mounts;
 }
 
-/** 每次容器 exec 前用：异步扫描嵌套 `.git` 等，再算挂载（扫描不阻塞事件循环）。 */
+/** 每次容器 exec 前用：异步取顶层保护项，再算挂载。 */
 export async function computeContainerMountsAsync(ctx: ToolSandboxContext): Promise<ContainerMount[]> {
   const overlays: string[] = [];
   for (const root of ctx.writeRoots) overlays.push(...(await findProtectedEntriesAsync(root)));
@@ -735,7 +614,7 @@ export function buildToolContainerArgs(options: {
     "none",
     "--read-only",
     "--tmpfs",
-    "/tmp:rw,nosuid,size=256m",
+    "/tmp:rw,nosuid,nodev,noexec,size=256m",
   ];
   const uid = options.uid ?? (typeof process.getuid === "function" ? process.getuid() : undefined);
   const gid = options.gid ?? (typeof process.getgid === "function" ? process.getgid() : undefined);
@@ -1001,7 +880,7 @@ async function dockerImageShellProbe(image: string): Promise<string | undefined>
       "docker",
       [
         "run", "--rm", "--name", name, "--network", "none", "--pull=never", "--cap-drop", "ALL",
-        "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp:rw,nosuid,size=16m",
+        "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=16m",
         ...(uid !== undefined && gid !== undefined ? ["--user", `${uid}:${gid}`] : []),
         "-e", "HOME=/tmp", "-e", "PATH=/usr/local/bin:/usr/bin:/bin",
         "--entrypoint", "bash", image, "-c", "true",
