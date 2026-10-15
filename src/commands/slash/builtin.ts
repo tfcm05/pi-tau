@@ -32,12 +32,12 @@ const SHADOW_WHOLE_STRING_PRIMARY: Record<string, string> = {
   "deep-research": "question",
 };
 
-export type ShadowArgsContract = { kind: "whole-string"; primary: string };
+export type ShadowArgsContract = { primary: string };
 
 /** 内置命令的位置参数契约；不做位置映射时返回 undefined。 */
 export function parseArgsContractOf(name: string): ShadowArgsContract | undefined {
   const whole = SHADOW_WHOLE_STRING_PRIMARY[name];
-  if (whole) return { kind: "whole-string", primary: whole };
+  if (whole) return { primary: whole };
   return undefined;
 }
 

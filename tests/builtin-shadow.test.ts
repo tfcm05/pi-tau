@@ -14,7 +14,7 @@ import { parseArgsContractOf, applyShadowPositionalArgs } from "../src/commands/
 test("shadow 的位置参数契约：仅 deep-research 做整串映射", () => {
   assert.deepEqual(
     parseArgsContractOf("deep-research"),
-    { kind: "whole-string", primary: "question" },
+    { primary: "question" },
     "deep-research 的内置实现把 args.trim() 整体当 question",
   );
   assert.equal(parseArgsContractOf("plan"), undefined, "plan 走 /plan，不经斜杠 shadow 表");
