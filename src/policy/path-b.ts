@@ -11,16 +11,16 @@
  * systemTools + structured_output。有 ALS/session 密封时包装；无密封放行。
  *
  * ## 已知缺口（诚实 defer，不写成已证明）
- * - 仅经扩展 `registerTool`、未进 customTools 的工具：仍只靠 Path A tool_call。
- * - `baseToolsOverride` / 宿主 MCP 若未进本包 customTools 列表：同上。
- * - 直接调用未包装的原始 ToolDefinition 引用（包装前闭包泄漏）：调用方责任。
+ * - 直接调用未包装的原始 ToolDefinition 引用（包装前闭包泄漏）：调用方责任；模型发起的调用
+ *   一律经 tool-surface 守卫（P3），宿主代码直调原引用不在此列。
+ * - registerTool / MCP / baseToolsOverride：见 tool-surface.ts（P3 包装或 fail-closed）。
  * - nested `ctx.executeTool` 仍走 agent beforeToolCall（Path A）；若 A 缺席，
  *   嵌套目标若已被 Path B 包装则仍拦，未包装则漏。
  */
 
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { evaluateSealedToolCall } from "./decide.js";
-import { getActivePolicySeal, resolvePolicySeal } from "./bind.js";
+import { getActivePolicySeal, resolvePolicySeal, type PolicySealBinding } from "./bind.js";
 
 /** 探测标记：已 Path B 包装（防双包；测试可断言）。 */
 export const PATH_B_WRAP_MARKER = "__dwPathBWrapped" as const;
@@ -56,14 +56,25 @@ function deniedToolResult(reason: string) {
   };
 }
 
+export interface WrapToolOptions {
+  /**
+   * 包装时钉死的密封绑定（P3）。有值则 execute 期**优先**用它，不依赖 ALS/session map，
+   * 因而 ALS 未传播或 ctx 缺 sessionManager（AgentTool 无 ctx）时也不会掉到「无 binding 放行」。
+   */
+  pinnedBinding?: PolicySealBinding;
+  /** 钉死判定用的注册名（baseToolsOverride 的 key）；缺省取 tool.name。 */
+  toolName?: string;
+}
+
 /** 单工具：包装 execute；已包装则原样返回。 */
-export function wrapToolWithTaskPolicy<T extends AnyTool>(tool: T): T {
+export function wrapToolWithTaskPolicy<T extends AnyTool>(tool: T, options: WrapToolOptions = {}): T {
   const flagged = tool as T & { [PATH_B_WRAP_MARKER]?: boolean };
   if (flagged[PATH_B_WRAP_MARKER]) return tool;
 
   const originalExecute = tool.execute.bind(tool);
   // 钉死包装时名字：执行期篡改原对象的 `.name` 不得改判（见审查 Low）。
-  const toolName = tool.name;
+  const toolName = options.toolName ?? tool.name;
+  const pinned = options.pinnedBinding;
 
   const wrapped = {
     ...tool,
@@ -75,7 +86,7 @@ export function wrapToolWithTaskPolicy<T extends AnyTool>(tool: T): T {
       onUpdate: unknown,
       ctx: unknown,
     ) {
-      const binding = resolvePolicySeal(sessionIdFromToolCtx(ctx));
+      const binding = pinned ?? resolvePolicySeal(sessionIdFromToolCtx(ctx));
       const decision = evaluateSealedToolCall({
         binding,
         toolName,
@@ -94,9 +105,12 @@ export function wrapToolWithTaskPolicy<T extends AnyTool>(tool: T): T {
 }
 
 /** 批量包装；空/缺省 → []。 */
-export function wrapToolsWithTaskPolicy<T extends AnyTool>(tools: readonly T[] | undefined): T[] {
+export function wrapToolsWithTaskPolicy<T extends AnyTool>(
+  tools: readonly T[] | undefined,
+  options: Pick<WrapToolOptions, "pinnedBinding"> = {},
+): T[] {
   if (!tools?.length) return [];
-  return tools.map((t) => wrapToolWithTaskPolicy(t));
+  return tools.map((t) => wrapToolWithTaskPolicy(t, options));
 }
 
 /**
@@ -104,8 +118,10 @@ export function wrapToolsWithTaskPolicy<T extends AnyTool>(tools: readonly T[] |
  * runner 在 `runWithPolicySeal` 内组装 customTools，故用 getActivePolicySeal 判定。
  */
 export function maybeWrapToolsForActiveSeal<T extends AnyTool>(tools: T[]): T[] {
-  if (!getActivePolicySeal()) return tools;
-  return wrapToolsWithTaskPolicy(tools);
+  const active = getActivePolicySeal();
+  if (!active) return tools;
+  // P3：包装时把 ALS 绑定钉进闭包。
+  return wrapToolsWithTaskPolicy(tools, { pinnedBinding: active });
 }
 
 /** 测试/诊断：工具是否已 Path B 包装。 */

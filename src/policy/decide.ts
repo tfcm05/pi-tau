@@ -7,11 +7,39 @@ import { evaluateToolCall } from "./enforce.js";
 import { readSealedPolicy } from "./seal.js";
 import { emitPolicyDenied, type PolicySealBinding } from "./bind.js";
 import { sha256Json } from "./hash.js";
-import type { PolicyDeniedEvent } from "./types.js";
+import type { PolicyDeniedEvent, SealedTaskPolicy } from "./types.js";
 
 export type SealedToolDecision =
   | { allow: true }
   | { allow: false; reason: string; denied?: PolicyDeniedEvent };
+
+export type VerifiedSealedPolicy =
+  | { ok: true; sealed: SealedTaskPolicy }
+  | { ok: false; reason: string };
+
+/** 读密封并钉扎身份 + 哈希（fail-closed）。decide 与 tool-sandbox 共用。 */
+export function loadVerifiedSealedPolicy(
+  binding: PolicySealBinding,
+  reasonPrefix: string,
+): VerifiedSealedPolicy {
+  let sealed: SealedTaskPolicy;
+  try {
+    sealed = readSealedPolicy(binding.sealPath);
+  } catch (error) {
+    return {
+      ok: false,
+      reason: `${reasonPrefix}: cannot read seal (${error instanceof Error ? error.message : error})`,
+    };
+  }
+  if (sealed.capsuleId !== binding.capsuleId || sealed.taskKey !== binding.taskKey) {
+    return { ok: false, reason: `${reasonPrefix}: seal identity mismatch (fail-closed)` };
+  }
+  const actualHash = sha256Json(sealed.policy);
+  if (actualHash !== binding.policySha256 || sealed.policySha256 !== binding.policySha256) {
+    return { ok: false, reason: `${reasonPrefix}: sealed policy hash drift (fail-closed)` };
+  }
+  return { ok: true, sealed };
+}
 
 export function evaluateSealedToolCall(options: {
   binding: PolicySealBinding | undefined;
@@ -37,30 +65,9 @@ export function evaluateSealedToolCall(options: {
     return { allow: true };
   }
 
-  let sealed;
-  try {
-    sealed = readSealedPolicy(binding.sealPath);
-  } catch (error) {
-    return {
-      allow: false,
-      reason: `${reasonPrefix}: cannot read seal (${error instanceof Error ? error.message : error})`,
-    };
-  }
-
-  if (sealed.capsuleId !== binding.capsuleId || sealed.taskKey !== binding.taskKey) {
-    return {
-      allow: false,
-      reason: `${reasonPrefix}: seal identity mismatch (fail-closed)`,
-    };
-  }
-
-  const actualHash = sha256Json(sealed.policy);
-  if (actualHash !== binding.policySha256 || sealed.policySha256 !== binding.policySha256) {
-    return {
-      allow: false,
-      reason: `${reasonPrefix}: sealed policy hash drift (fail-closed)`,
-    };
-  }
+  const loaded = loadVerifiedSealedPolicy(binding, reasonPrefix);
+  if (!loaded.ok) return { allow: false, reason: loaded.reason };
+  const sealed = loaded.sealed;
 
   const decision = evaluateToolCall(sealed.policy, {
     toolName,
