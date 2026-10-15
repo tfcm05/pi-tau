@@ -295,20 +295,20 @@ function parseOrFlag(text, requiredKeys) {
 
 **仍可能漏网：** shell **别名**、名单外的解释器（如 `mksh`/`yash`）、命令粘在一起中间没空格的写法（常见空格分隔的 `command bash -c` 已命中）。
 
-**Path B（P1.5，已落地）：** ALS 密封下，WorkflowAgent 组装并交给 session 的 `customTools` 表会包装 `execute`，与 Path A `tool_call` 共用同一 `evaluateSealedToolCall`。覆盖面 = 该表内工具；**不**声称任意 `execute` / `registerTool` / 表外 MCP / 包装前原引用已证明。
+**Path B（P1.5，已落地）：** ALS 密封下，WorkflowAgent 组装并交给 session 的 `customTools` 表会包装 `execute`，与 Path A `tool_call` 共用同一 `evaluateSealedToolCall`。覆盖面 = 该表内工具；`registerTool` / 宿主 MCP / 表外内置工具由下面的 P3 守卫另行拦截；任意 `execute` 入口和包装前泄漏的原引用，**不**声称已证明。
 
-**Path B 旁路守卫（P3）：** 密封下，包装时把密封绑定钉进闭包（离开 ALS 或没有 ctx 也不会掉回「无绑定放行」）；会话创建后、首次 prompt 前，在 agent 循环的 `beforeToolCall` 上装一道守卫：**不在已包装 customTools 里的工具名一律 block**，并发 `policy.denied`、尽力从 active 列表摘除。因此 `registerTool` 注册的工具、宿主 MCP 工具、未被 customTools 覆盖的内置工具（如 agentType 过滤掉 `bash` 后仍 active 的内置 `bash`）都会被拒。守卫装不上（会话没有 `agent`）→ 抛错，不启动。`baseToolsOverride` 在 pi SDK 1.2.0 上**不起作用**（SDK 不转发该字段），所以它的键**不**计入已覆盖集合。限制：嵌套 `ctx.executeTool` 不经此守卫；宿主代码直接持有的原始工具引用不在约束内；守卫只判「是否在已包装面内」，内容判定仍由 Path A/B 负责。
+**Path B 旁路守卫（P3）：** 密封下，包装时把密封绑定钉进闭包（离开 ALS 或没有 ctx 也不会掉回「无绑定放行」）；会话创建后、首次 prompt 前，在 agent 循环的 `beforeToolCall` 上装一道守卫：**不在已包装 customTools 里的工具名一律拒绝**，并发 `policy.denied`，同时尽量把它从已启用列表里摘掉。因此 `registerTool` 注册的工具、宿主 MCP 工具、未被 customTools 覆盖的内置工具（如 agentType 过滤掉 `bash` 后仍 active 的内置 `bash`）都会被拒。守卫装不上（会话没有 `agent`）→ 抛错，不启动。`baseToolsOverride` 在 pi SDK 1.2.0 上**不起作用**（SDK 不转发该字段），所以它的键**不**计入已覆盖集合。限制：嵌套 `ctx.executeTool` 不经此守卫（目标是 `registerTool` / 宿主 MCP 工具时拦不住，目标是已包装工具时才会被拦）；宿主代码直接持有的原始工具引用不在约束内；守卫只判「是否在已包装面内」，内容判定仍由 Path A/B 负责。
 
 **工具沙箱（P3，opt-in）：** `DW_TOOL_SANDBOX=subprocess|container`，或 `WorkflowAgentOptions.toolSandbox`（只有宿主能设，工作流脚本改不了）。默认 `off`。只对带密封的受管 `agent()` 生效；开了却没有密封、模式写错、缺 docker / 缺本地镜像、容器根路径不合格、或注入的工具与 `read`/`bash`/`write`/`edit` 同名 → 抛错，**不**悄悄回到宿主直跑。
 
 | 工具 | `subprocess` | `container` |
 | --- | --- | --- |
-| `bash` | 受限 env 的子进程：env 白名单（不带宿主密钥）、`HOME`/`TMPDIR` 指向一次性空目录、cwd 必须落在密封的读写根内；超时 / abort / 输出超限杀整个进程组；没给 timeout 时默认 600 秒上限 | `docker run --network none --pull=never --cap-drop ALL --read-only`，只挂密封根（写根 rw、读根 ro），`.git` / `.husky` / `.githooks` 叠只读 |
-| `read` / `write` / `edit` | 宿主进程内按 realpath 限根，`O_NOFOLLOW` 打开；写 / 编辑拒 `nlink>1`；非常规文件（FIFO 等）拒 | 同左（这三个工具不进容器） |
+| `bash` | 受限 env 的子进程。env 用白名单（不带宿主密钥），`HOME`/`TMPDIR` 指向一次性空目录，cwd 必须落在密封的读写根内。超时、中止或输出超限时杀整个进程组；没给 timeout 时默认 600 秒上限 | `docker run --network none --pull=never --cap-drop ALL --read-only`，只挂密封根（写根 rw、读根 ro），`.git` / `.husky` / `.githooks` 叠只读 |
+| `read` / `write` / `edit` | 宿主进程内按 realpath 限根，`O_NOFOLLOW` 打开；写 / 编辑拒 `nlink>1`；非常规文件（FIFO 等）拒 | 同 `subprocess`（这三个工具不进容器） |
 
 **P3 诚实上限：**
 - `subprocess` **没有**操作系统级的文件系统 / 网络隔离，同 UID 的命令仍能读 cwd 之外的路径、发起网络；只靠 Path A/B 词法判定加 cwd / env / `HOME` 约束。命令退出后只会清扫**同一进程组**，`setsid` / 双 fork 脱离出去的后台进程会继续活着；退出 250ms 之后才产生的后台输出会丢。
-- `container` 把写根以 rw 挂进去：容器内的写入**会落在宿主磁盘上**。`.git` 等只读叠加只覆盖写根下**已存在**的一级目录，嵌套仓库或容器内新建的 `.git` 不在保护内；`package.json` scripts、`Makefile`、`.envrc`、CI 配置等仍可写；根内 `.env` 在容器里也看得见。根路径黑名单只做**精确匹配**，`/etc/ssh`、`/var/lib`、`$HOME/.ssh` 这类更深的路径仍可能被挂进去。容器网络恒为 none，比 `public-http` / `allowlist` 更严。容器路径目前只测过参数与注入的 spawn，**没有在真实 docker 上跑过**。
+- `container` 把写根以 rw 挂进去：容器内的写入**会落在宿主磁盘上**。`.git` 等只读叠加只覆盖写根下**已存在**的一级目录，嵌套仓库或容器内新建的 `.git` 不在保护内；`package.json` scripts、`Makefile`、`.envrc`、CI 配置等仍可写；根内 `.env` 在容器里也看得见。根路径黑名单只做**精确匹配**，`/etc/ssh`、`/var/lib`、`$HOME/.ssh` 这类更深的路径仍可能被挂进去。容器网络一律是 `none`；TaskPolicy 里写了 `public-http` / `allowlist` 也放不开（没有代理实现），实际比策略更严。容器路径目前只测过参数与注入的 spawn，**没有在真实 docker 上跑过**。
 - 读写类工具只做 realpath 限根，**不是**在子进程里执行；realpath 检查与 open 之间有目录级竞态；读不拒硬链接（硬链接可能读到同盘根外文件的内容）。沙箱模式下保留的宿主构造期基础工具（如 `grep`/`find`/`ls`）不受 realpath 约束。
 - `isSensitivePath` 的词法表有缺口（`.git/*`、`.npmrc`、`id_rsa`、`.aws/credentials` 不算敏感），这是 P3 之前就有的，P3 的限根判定沿用它。
 
@@ -326,7 +326,7 @@ function parseOrFlag(text, requiredKeys) {
 
 ## 确定性与限制
 
-工作流脚本默认在独立的 `worker_threads` Worker 里跑 Node `vm`（带堆内存 `resourceLimits`，同步执行最多 1000ms）。这保证编排确定、同步死循环不拖垮主线程，但**不是**进程级隔离，也不是防恶意脚本的安全沙箱——脚本仍可通过 `agent()` 用到宿主分配的工具。`Date.now()`、`Math.random()`、无参 `new Date()`、`require`、`import`、文件系统和网络在编排脚本里都不可用。子代理使用分配给它们的工具；编排器保持确定，日志重放才可靠。可选 `DW_ORCHESTRATOR_SANDBOX=subprocess|container` 会把**编排脚本**改到 OS 子进程或容器里跑（见上「P2.1」）；`agent()` 工具调用仍回宿主。工具执行体另有 opt-in 的 `DW_TOOL_SANDBOX`（见上「P3」），同样不是进程隔离边界。
+工作流脚本默认在独立的 `worker_threads` Worker 里跑 Node `vm`（带堆内存 `resourceLimits`，同步执行最多 1000ms）。这保证编排确定、同步死循环不拖垮主线程，但**不是**进程级隔离，也不是防恶意脚本的安全沙箱——脚本仍可通过 `agent()` 用到宿主分配的工具。`Date.now()`、`Math.random()`、无参 `new Date()`、`require`、`import`、文件系统和网络在编排脚本里都不可用。子代理使用分配给它们的工具；编排器保持确定，日志重放才可靠。可选 `DW_ORCHESTRATOR_SANDBOX=subprocess|container` 会把**编排脚本**改到 OS 子进程或容器里跑（见上「P2.1」）；`agent()` 工具调用仍回宿主。工具执行体另有 opt-in 的 `DW_TOOL_SANDBOX`（见上「P3」）：`subprocess` 只是受限 env 的子进程，不是隔离边界；`container` 的写入仍会落到宿主磁盘，且还没有在真实 docker 上验证过。
 
 journal 侧文件写失败时运行照常继续，但会打进运行日志；只有 `journalStatus: complete` 时，resume 才保证不必重花已付费 agent 的 token。
 

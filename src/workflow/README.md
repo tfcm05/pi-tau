@@ -71,13 +71,13 @@ resume：缺省 prefix，首个未命中（firstMiss）后全部实时。replay-
 
 **诚实上限：** SharedArrayBuffer **不能**跨进程/容器；`agent()` 仍在宿主执行（不是完整工具沙箱）；subprocess 同 UID，并和宿主共用网络命名空间；`--pull=never` 只作用于本次 `docker run`，**不**声称任意进程隔离 / 任意工具沙箱 / 已禁一切 pull。容器把整仓只读挂进去——隔离的是 env/网络，不是「仓内无密」。
 
-## 工具沙箱 vs 编排沙箱（P3 补充）
+## 工具沙箱与编排沙箱的区别（P3 补充）
 
-P2.1 的 `DW_ORCHESTRATOR_SANDBOX` 只搬**编排脚本**；`agent()` 里的 `bash`/`read`/`write`/`edit` 仍在宿主执行。P3 另有 opt-in 的 `DW_TOOL_SANDBOX=subprocess|container`（或 `WorkflowAgentOptions.toolSandbox`），由 `agents/agent/runner.ts` 在受管 `agent()` 装配工具时接入，实现与限制见 [`../policy/README.md`](../policy/README.md) 的「P3」两节。两个开关互相独立：开其一不代表另一个也开了。
+P2.1 的 `DW_ORCHESTRATOR_SANDBOX` 只把**编排脚本**放进沙箱；`agent()` 里的 `bash`/`read`/`write`/`edit` 仍在宿主执行。P3 另有 opt-in 的 `DW_TOOL_SANDBOX=subprocess|container`（或 `WorkflowAgentOptions.toolSandbox`），由 `agents/agent/runner.ts` 在受管 `agent()` 装配工具时接入，实现与限制见 [`../policy/README.md`](../policy/README.md) 的「P3」两节。两个开关互相独立，开了一个，另一个不会跟着开。
 
 - 工具沙箱只对带密封的受管 `agent()` 生效；没有密封、缺 docker / 缺本地镜像、模式写错 → 抛错，不降回宿主直跑。
 - `subprocess` 工具沙箱是受限 env 的子进程，没有 OS 级文件系统 / 网络隔离；`container` 的写根是 rw 挂载，容器内写入落在宿主磁盘上；容器路径没有在真实 docker 上跑过。
-- docker CLI 进程的 env（`dockerClientEnv`）现在带 `DOCKER_HOST` 等连接变量，P2.1 的 `docker info` 探针与容器编排启动同样使用；这些变量只给 docker 客户端，不进容器。
+- 调用 docker CLI 时，进程 env 里会带上 `DOCKER_HOST` 等连接变量（`dockerClientEnv`）；P2.1 的 `docker info` 探针和容器编排启动用的是同一份。这些变量只给 docker 客户端，不会进容器。
 
 ## 对外接口与依赖
 
