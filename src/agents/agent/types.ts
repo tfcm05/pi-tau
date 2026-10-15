@@ -77,6 +77,12 @@ export interface WorkflowAgentOptions {
    * 宿主会话的加载器从不加载它们。未配置则子代理不加载任何扩展。
    */
   subagentExtensionPaths?: string[];
+  /**
+   * P3 工具沙箱（opt-in，仅限密封 TaskPolicy 的受管 agent()）：
+   * `off`（默认）| `subprocess` | `container`。缺省读 DW_TOOL_SANDBOX。
+   * 开了却无密封/缺 docker/缺镜像 → 抛错，不降级为宿主直跑。脚本不可覆盖。
+   */
+  toolSandbox?: "off" | "subprocess" | "container";
 }
 
 export interface AgentRunOptions<TSchemaDef extends TSchema | undefined = undefined> {
