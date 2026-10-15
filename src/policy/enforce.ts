@@ -13,6 +13,26 @@ export type PolicyDecision =
   | { allow: true }
   | { allow: false; reason: string };
 
+/** P1.1：shell 二进制（短名或 /…/bin/… 绝对路径；可前缀 env）。 */
+const SHELL_BIN = String.raw`(?:env\s+)?(?:/(?:[\w.-]+/)*)?(?:bash|sh|zsh|dash)`;
+/**
+ * -c 前可插 --long / 不含字母 c 的短选项簇（-l）；
+ * -c 可独立，或嵌在短选项簇（-lc / -cl）。
+ * 用 (?![a-zA-Z]*c) 而非 [a-bd-z]，以便整式带 i 时仍正确排除含 c 的簇。
+ */
+const SHELL_FLAGS_BEFORE_C = String.raw`(?:\s+(?:--[\w-]+|-(?![a-zA-Z]*c)[a-zA-Z]+))*`;
+const SHELL_C_CARRIER = String.raw`\s+(?:-c\b|-[a-zA-Z]*c[a-zA-Z]*)\b`;
+/** 检测 shell … -c（含包装）；用于 WORKTREE_BASH_BAD 与间接引用 fail-closed。 */
+const SHELL_DASH_C_DETECT = new RegExp(
+  String.raw`(?:^|[\s;|&])${SHELL_BIN}${SHELL_FLAGS_BEFORE_C}${SHELL_C_CARRIER}`,
+  "i",
+);
+/** 抽出 -c 参数串（单/双/无引号）。 */
+const SHELL_DASH_C_EXTRACT = new RegExp(
+  String.raw`(?:^|[\s;|&])${SHELL_BIN}${SHELL_FLAGS_BEFORE_C}${SHELL_C_CARRIER}\s+(?:'([^']*)'|"([^"]*)"|(\S+))`,
+  "gi",
+);
+
 /** 极窄只读探测：与「可写 / 网络发数」明确分开。 */
 const READONLY_PROBE_OK = [
   /^\s*(ls|pwd|printf|echo|true|false|test|\[)\b/,
@@ -31,20 +51,20 @@ const READONLY_PROBE_BAD = [
   // 命令词 ssh，避免 word-boundary ssh 误伤路径段 `.ssh`
   /(?:^|[\s;|&`$()])ssh(?=[\s;|&]|$)/i,
   /[>]{1,2}/,
-  /\|\s*(bash|sh|zsh)\b/i,
+  /\|\s*(?:(?:\/(?:[\w.-]+\/)*)?(?:bash|sh|zsh|dash))\b/i,
 ];
 
 /** worktree-only 也禁的逃逸 / 网络面（仍允许 worktree 内重定向，见下方 fs 检查）。 */
 const WORKTREE_BASH_BAD = [
-  /\|\s*(bash|sh|zsh)\b/i,
+  /\|\s*(?:(?:\/(?:[\w.-]+\/)*)?(?:bash|sh|zsh|dash))\b/i,
   // 命令词边界：不得用 \bssh\b（会匹配路径 `.ssh`）
   /(?:^|[\s;|&`$()])(?:curl|wget|nc|ncat|ssh|scp|ftp)(?=[\s;|&]|$)/i,
   /\bpython(?:3)?\s+-c\b/i,
   /\bnode\s+-e\b/i,
   /\bperl\s+-e\b/i,
   /\bruby\s+-e\b/i,
-  // P1 H3：shell -c 与 python -c 同级——字面量闸看不到 -c 串内真实目标
-  /(?:^|[\s;|&])(?:bash|sh|zsh)\s+-c\b/i,
+  // P1 H3 / P1.1：shell -c（-lc、--noprofile、绝对路径、dash）——字面量闸看不到 -c 串内目标
+  SHELL_DASH_C_DETECT,
 ];
 
 function asString(v: unknown): string {
@@ -117,7 +137,7 @@ function expandEnvPath(p: string): string {
 }
 
 const BASH_BUILTIN_OR_TOOL =
-  /^(?:cd|ls|pwd|echo|printf|true|false|test|cat|head|tail|tee|cp|mv|rm|dd|chmod|chown|curl|wget|git|rg|grep|find|fd|file|stat|wc|ssh|scp|ftp|nc|ncat|python|python3|node|perl|ruby|bash|sh|zsh)$/i;
+  /^(?:cd|ls|pwd|echo|printf|true|false|test|cat|head|tail|tee|cp|mv|rm|dd|chmod|chown|curl|wget|git|rg|grep|find|fd|file|stat|wc|ssh|scp|ftp|nc|ncat|python|python3|node|perl|ruby|bash|sh|zsh|dash)$/i;
 
 /** 路径候选：绝对、~/、含 /、相对 basename（.env）、带扩展名、或 $HOME。 */
 function looksLikePathToken(token: string): boolean {
@@ -199,22 +219,24 @@ export function commandSubstTouchesSensitive(command: string, cwd: string): bool
   return false;
 }
 
-/**
- * 未解析的 `$var` / `${var}` 路径间接（除 $HOME / ${HOME}）。
- * worktree-only / readonly-probe 下故意 fail-closed：字面量闸看不到间接目标。
- * 不挡 `echo $PATH` 这类明显非路径 builtin 的纯文本变量——仅当与路径向工具/
- * 重定向 / of= 同现时拒绝。
- */
-/** 抽出 bash|sh|zsh -c 的参数串（单/双/无引号）。 */
+/** 抽出 bash|sh|zsh|dash -c 的参数串（单/双/无引号；含 -lc / flag / 绝对路径）。 */
 export function extractShellDashCArgs(command: string): string[] {
   const out: string[] = [];
-  const re = /(?:^|[\s;|&])(?:bash|sh|zsh)\s+-c\s+(?:'([^']*)'|"([^"]*)"|(\S+))/gi;
+  // 每轮重建：global RegExp 的 lastIndex 在 matchAll 外复用会漏匹配
+  const re = new RegExp(SHELL_DASH_C_EXTRACT.source, "gi");
   for (const m of command.matchAll(re)) {
     out.push(m[1] ?? m[2] ?? m[3] ?? "");
   }
   return out;
 }
 
+/**
+ * 未解析的 `$var` / `${var}` 路径间接（除 $HOME / ${HOME}）。
+ * worktree-only / readonly-probe 下故意 fail-closed：字面量闸看不到间接目标。
+ * 不挡 `echo $PATH` 这类明显非路径 builtin 的纯文本变量——仅当与路径向工具/
+ * 重定向 / of= 同现时拒绝。
+ * P1.1：亦检查 shell -c 包装（-lc、--noprofile、/bin/bash、dash）内的 $ / `。
+ */
 export function hasUnresolvedPathIndirection(command: string): boolean {
   // $'...' ANSI-C 引号：字面量闸看不到展开，一律当间接风险
   if (/\$'/.test(command)) return true;
@@ -223,8 +245,8 @@ export function hasUnresolvedPathIndirection(command: string): boolean {
   for (const inner of extractShellDashCArgs(command)) {
     if (/\$|`/.test(inner)) return true;
   }
-  // 未能抽出引号但存在 shell -c 且后续含 $ / ` → fail-closed
-  if (/(?:^|[\s;|&])(?:bash|sh|zsh)\s+-c\b/i.test(command) && /(?:bash|sh|zsh)\s+-c\b[\s\S]*[\$`]/i.test(command)) {
+  // 未能抽出引号但存在 shell -c 包装且后续含 $ / ` → fail-closed
+  if (SHELL_DASH_C_DETECT.test(command) && /(?:bash|sh|zsh|dash)\b[\s\S]*-c[\s\S]*[\$`]/i.test(command)) {
     return true;
   }
 
