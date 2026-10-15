@@ -17,6 +17,7 @@ import type {
   RunRow,
   VisibleNavigatorItem,
 } from "./types.js";
+import { buildStudioProjection, runHasPolicyDenied, type StudioRunProjection } from "./studio.js";
 
 /**
  * 把持久化运行里可能不是字符串的值收成字符串，避免下游
@@ -64,13 +65,17 @@ export class NavigatorModel {
 
   private readonly getStorage: () => Pick<WorkflowStorage, "list" | "delete" | "rename"> | undefined;
 
+  private readonly getCwd: () => string;
+
   constructor(
     private readonly manager: Pick<WorkflowManager, "listRuns" | "getRun">,
     storage?:
       | Pick<WorkflowStorage, "list" | "delete" | "rename">
       | (() => Pick<WorkflowStorage, "list" | "delete" | "rename"> | undefined),
+    cwd?: string | (() => string),
   ) {
     this.getStorage = typeof storage === "function" ? storage : () => storage;
+    this.getCwd = typeof cwd === "function" ? cwd : () => cwd ?? process.cwd();
   }
 
   /** 在一次渲染的所有 model 查询之间共享持久化数据。 */
@@ -135,6 +140,17 @@ export class NavigatorModel {
       const fromAgents = live ? aggregateAgentUsage(agents) : summary.usage;
       const figures =
         fromAgents.fresh + fromAgents.cacheRead > fromUsage.fresh + fromUsage.cacheRead ? fromAgents : fromUsage;
+      const logs = live?.snapshot.logs ?? p.logs;
+      const denied = runHasPolicyDenied(this.getCwd(), p.runId, logs);
+      let deniedCardId: string | undefined;
+      if (denied) {
+        const studio = buildStudioProjection({
+          cwd: this.getCwd(),
+          run: p,
+          live: live ? { snapshot: live.snapshot, status: live.status } : undefined,
+        });
+        deniedCardId = studio.denied[studio.denied.length - 1]?.cardId;
+      }
       return {
         runId: p.runId,
         name: asText(live?.snapshot.name ?? p.workflowName),
@@ -147,6 +163,8 @@ export class NavigatorModel {
         // 是哪个来源（运行级聚合或逐 agent 汇总）决定了它是否是估算值。
         estimated: figures.estimated,
         cost: usage?.cost ?? 0,
+        policyDenied: denied || undefined,
+        deniedCardId,
       };
     });
   }
@@ -200,6 +218,30 @@ export class NavigatorModel {
     const storage = this.getStorage();
     if (!storage) return { ok: false, code: "io-error", message: "无法保存（没有可用存储）。" };
     return storage.rename(workflow, name);
+  }
+
+  /** P1 Studio：时间轴投影（denied + logs + agents）。 */
+  studio(runId: string): StudioRunProjection | undefined {
+    const live = this.manager.getRun(runId);
+    const persisted = this.persistedRuns().find((r) => r.runId === runId);
+    if (!persisted && !live) return undefined;
+    const run = persisted ?? {
+      runId,
+      workflowName: live!.snapshot.name,
+      status: live!.status as never,
+      logs: live!.snapshot.logs,
+      agents: live!.snapshot.agents as never,
+      tokenUsage: live!.snapshot.tokenUsage,
+      phases: live!.snapshot.phases,
+      script: "",
+      startedAt: "",
+      updatedAt: "",
+    };
+    return buildStudioProjection({
+      cwd: this.getCwd(),
+      run,
+      live: live ? { snapshot: live.snapshot, status: live.status } : undefined,
+    });
   }
 
   runName(runId: string): string {

@@ -141,7 +141,10 @@ export function renderRunsView(ctx: ViewContext): NavigatorSnapshot {
       const meta = [`${row.done}/${row.total}`, tok, row.cost > 0 ? fmtCost(row.cost) : ""]
         .filter(Boolean)
         .join(" · ");
-      lines.push(sel(i, `${icon} ${row.name}  ${dim(`${row.runId} · ${row.status} · ${meta}`)}`));
+      const deniedTag = row.policyDenied
+        ? theme.fg("error", ` ⛔ denied${row.deniedCardId ? `[${row.deniedCardId}]` : ""}`)
+        : "";
+      lines.push(sel(i, `${icon} ${row.name}  ${dim(`${row.runId} · ${row.status} · ${meta}`)}${deniedTag}`));
     } else {
       const workflow = item.workflow;
       const loc = workflow.location === "user" ? "~" : ".";
@@ -169,6 +172,16 @@ export function renderDetailView(ctx: ViewContext): void {
     const body: string[] = [];
     if (state.pagerOpen) {
       body.push(dim("状态：") + asText(a.status ?? ""));
+      {
+        const studio = model.studio(runId);
+        const hit = studio?.denied.find((d) => d.taskKey && asText(a.label).includes(d.taskKey));
+        const anyDenied = studio?.denied[studio.denied.length - 1];
+        const pin = hit ?? anyDenied;
+        if (pin) {
+          body.push(theme.fg("error", theme.bold(`⛔ policy.denied card=${pin.cardId} · ${pin.toolName}`)));
+          body.push(theme.fg("error", `   ${pin.reason}`));
+        }
+      }
       if (a.model) body.push(dim("模型：") + (shortModel(a.model) ?? ""));
       if (a.error) body.push(dim("错误：") + asText(a.error));
       if (a.errorCode) {
@@ -237,4 +250,43 @@ export function renderSavedDetailView(ctx: ViewContext): void {
     body.push(...renderCodeLines(asText(w.script), "javascript", width, markdownTheme, renderCache));
     pushScrollable(ctx, body);
   }
+}
+
+/** P1 Live Replay Studio：时间轴（denied 红条 + HMAC 标记 + 费用归因）。 */
+export function renderTimelineView(ctx: ViewContext): void {
+  const { state, model, theme, lines } = ctx;
+  const dim = (t: string) => theme.fg("dim", t);
+  const runId = state.runId;
+  if (!runId) return;
+  const studio = model.studio(runId);
+  lines.push(theme.bold(`Studio 时间轴 · ${studio?.name ?? runId}`));
+  lines.push(dim("DW journal 投影（非 Pi ctx.fork）。f = Fork-from-journal（resume prefix）。"));
+  if (!studio) {
+    lines.push(dim("  无数据。"));
+    return;
+  }
+  if (studio.hasUnverifiedDenied) {
+    lines.push(theme.fg("warning", "  ⚠ 存在未校验 / 缺 HMAC 的 policy.denied 行"));
+  }
+  const body: string[] = [];
+  for (const entry of studio.timeline) {
+    if (entry.kind === "policy.denied") {
+      const hmac =
+        entry.hmacStatus === "ok"
+          ? ""
+          : entry.hmacStatus
+            ? dim(` · hmac=${entry.hmacStatus}`)
+            : "";
+      body.push(theme.fg("error", `⛔ ${entry.label}${hmac}`));
+      if (entry.cardId) body.push(theme.fg("error", `   cardId=${entry.cardId} taskKey=${entry.taskKey ?? "?"}`));
+      continue;
+    }
+    const cost = entry.cost != null && entry.cost > 0 ? dim(` · $${entry.cost.toFixed(4)}`) : "";
+    const tok = entry.tokens != null ? dim(` · ${entry.tokens} tok`) : "";
+    const prefix =
+      entry.kind === "replayed" ? "↺ " : entry.kind === "fresh" ? "◆ " : entry.kind === "phase" ? "▸ " : "· ";
+    body.push(`${prefix}${entry.label}${tok}${cost}`);
+  }
+  if (!body.length) body.push(dim("  （空时间轴）"));
+  pushScrollable(ctx, body);
 }

@@ -22,6 +22,8 @@ export type NavAction =
   | { type: "deleteSaved" }
   | { type: "filter" }
   | { type: "rename" }
+  | { type: "timeline" }
+  | { type: "forkJournal" }
   | { type: "none" };
 
 export function keyToAction(keyId: string | undefined, kind: ViewKind, itemKind?: "run" | "saved"): NavAction {
@@ -80,6 +82,13 @@ export function keyToAction(keyId: string | undefined, kind: ViewKind, itemKind?
     case "s":
       if (itemKind === "saved") return { type: "none" };
       return { type: "save" };
+    case "T":
+    case "shift+t":
+      return kind === "savedDetail" ? { type: "none" } : { type: "timeline" };
+    case "f":
+      return kind === "runs" || kind === "phases" || kind === "agents" || kind === "timeline"
+        ? { type: "forkJournal" }
+        : { type: "none" };
     default:
       return { type: "none" };
   }
@@ -89,6 +98,7 @@ export function currentCount(state: NavigatorState, model: NavigatorModel): numb
   if (state.kind === "runs") return model.visible(state.filter).items.length;
   if (state.kind === "phases" && state.runId) return model.phases(state.runId).length;
   if (state.kind === "agents" && state.runId && state.phase) return model.agents(state.runId, state.phase).length;
+  if (state.kind === "timeline" && state.runId) return model.studio(state.runId)?.timeline.length ?? 0;
   return 0;
 }
 

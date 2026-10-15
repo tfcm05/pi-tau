@@ -236,6 +236,15 @@ export class NavigatorState {
     }
     return false;
   }
+  /** P1 Studio：进入该 run 的时间轴视图。 */
+  enterTimeline(runId: string): void {
+    this.cancelConfirmation();
+    this.scroll = 0;
+    this.tailing = false;
+    this.pagerOpen = false;
+    this.stack.push({ kind: "timeline", cursor: 0, runId });
+  }
+
   back(): boolean {
     this.cancelConfirmation();
     if (this.mode === "filter" || this.mode === "rename") {

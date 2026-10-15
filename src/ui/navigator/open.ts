@@ -74,7 +74,11 @@ export function openWorkflowNavigator(
   ui: ExtensionUIContext,
   opts: NavigatorOptions = {},
 ): Promise<void> {
-  const model = new NavigatorModel(manager, () => opts.getStorage?.() ?? opts.storage);
+  const model = new NavigatorModel(
+    manager,
+    () => opts.getStorage?.() ?? opts.storage,
+    () => opts.getCwd?.() ?? opts.cwd ?? process.cwd(),
+  );
   const savedCommands: SavedCommandsPort = opts.savedCommands ?? {
     availability: () => ({ ok: true }),
     register: () => ({ ok: false, message: "未注入命令注册面，命令未同步。" }),
@@ -136,7 +140,7 @@ export function openWorkflowNavigator(
         historyRenderTarget = undefined;
       };
 
-      const act = (data: string) => {
+      const act = async (data: string) => {
         const key = parseKey(data);
         const snapshot = () => model.visible(state.effectiveFilter());
         const notifyMutation = (verb: string, result: SavedWorkflowMutationResult) => {
@@ -338,6 +342,42 @@ export function openWorkflowNavigator(
                 } catch (error) {
                   ui.notify(error instanceof Error ? error.message : String(error), "error");
                 }
+              }
+              break;
+            }
+            case "timeline": {
+              const id = state.activeRunId(model, snapshot()) ?? state.runId;
+              if (!id) ui.notify("未选择运行，无法打开时间轴", "warning");
+              else state.enterTimeline(id);
+              break;
+            }
+            case "forkJournal": {
+              // DW Fork-from-journal：resumeFromRunId + prefix（明确不是 Pi ctx.fork / session fork）
+              const id = state.activeRunId(model, snapshot()) ?? state.runId;
+              const run = id ? manager.listRuns().find((candidate) => candidate.runId === id) : undefined;
+              if (!id || !run?.script) {
+                ui.notify(id ? `无法 Fork ${id}（无脚本）` : "未选择可 Fork 的运行", "warning");
+                break;
+              }
+              const uiConfirm =
+                typeof ui.confirm === "function"
+                  ? async (message: string) => Boolean(await ui.confirm!("DW Fork-from-journal", message))
+                  : undefined;
+              try {
+                const ok = await manager.resume(id, {
+                  script: run.script,
+                  args: run.args,
+                  resumeMode: "prefix",
+                  confirm: uiConfirm,
+                });
+                ui.notify(
+                  ok
+                    ? `已 DW Fork-from-journal（resume prefix）· ${id}（非 Pi ctx.fork）`
+                    : `无法 Fork ${id}`,
+                  ok ? "info" : "warning",
+                );
+              } catch (error) {
+                ui.notify(`Fork 失败：${error instanceof Error ? error.message : error}`, "error");
               }
               break;
             }
