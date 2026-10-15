@@ -27,6 +27,13 @@ test("resourceLimits copy is not a live shared mutable object", () => {
   assert.notEqual(a.resourceLimits, SCRIPT_WORKER_RESOURCE_LIMITS);
 });
 
+test("isolateStdout pipes Worker stdout so caller can discard (stdio hygiene)", () => {
+  const plain = buildScriptWorkerOptions({ kind: "plain" });
+  assert.equal(plain.stdout, undefined);
+  const iso = buildScriptWorkerOptions({ kind: "iso" }, SCRIPT_WORKER_RESOURCE_LIMITS, { isolateStdout: true });
+  assert.equal(iso.stdout, true);
+});
+
 /**
  * 与 execute.ts 一致：侧文件首次写失败时标 journalFragile，并只打一条日志。
  * 用纯契约单测，避免 manager 接线静默回退。
