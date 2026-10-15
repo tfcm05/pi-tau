@@ -15,6 +15,7 @@ Runtime `agentRetries` redo transport failures; `retry()` / `gate()` are new sem
 | Keep producing until no new items appear | `loopUntilDry` | [specialized helpers](specialized-helpers.md) |
 | Iterate with a validator that gives feedback | `gate` | [specialized helpers](specialized-helpers.md) |
 | Pause for user confirmation or input | `checkpoint` | [specialized helpers](specialized-helpers.md) |
+| Wait for an in-process run signal | `waitForSignal` | [specialized helpers](specialized-helpers.md) |
 
 ## Navigation
 

@@ -18,6 +18,12 @@
 - `timeoutMs` is handed to the dialog itself (Pi shows a countdown, then auto-closes); a cancelled or timed-out dialog is indistinguishable from a headless run and falls back to `default`. A missing primitive (no `ui.input`/`ui.select`) or an empty `choices` list also falls back — no third semantics.
 - A `checkpoint` consumes one agent slot and no tokens.
 
+## Signals (`waitForSignal`)
+
+- Script: `await waitForSignal(name, { timeoutMs? })`. Delivery: `/workflows signal` or `workflow_control` `signal`.
+- In-process per `runId` only — **not** Pi `waitForEvent`, not durable across hosts or process restarts.
+- Control path requires the run to exist and be `running` or `paused`; unknown ids do not allocate a bus.
+
 ## Retry and recoverable failure
 
 - Recoverable failures (timeout, connection failure, empty output) retry per the retry count, then return `null`; unrecoverable failures (e.g. schema noncompliance) throw directly.
@@ -27,7 +33,7 @@
 
 ## Resume
 
-- `resumeFromRunId` resumes a previously unfinished run with the edited script, always in the background.
+- `resumeFromRunId` resumes a previously unfinished run with the edited script, always in the background. Navigator **Fork-from-journal** (`f`) is this path with `prefix` — not Pi `ctx.fork`. If a capsule pinned `scriptSha256` and the script drifted, UI confirms; headless fails closed.
 - Default `resumeMode` is `prefix`: only the **longest unchanged prefix** replays. The first changed, inserted, or never-completed call and everything after it execute live.
 - `replay-completed` also replays a completed call across a never-completed gap when both were dispatched in the same `parallel()` or `pipeline()` window. A changed call still re-runs its suffix. Calls made after an `await` still re-run.
 - A nested `workflow()` keeps the parent journal only while that boundary has not been crossed at the call.

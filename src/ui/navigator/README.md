@@ -10,7 +10,7 @@
 |---|---|
 | `model.ts` | 数据层 `NavigatorModel`：从 `WorkflowManager`/持久化读取运行列表与详情；`withRenderFrame()` 把模型重建合并进渲染帧，帧内共享持久化读取；`shortModel` |
 | `state.ts` | 状态机 `NavigatorState`：视图栈（列表/详情/确认框）、选中项、滚动偏移；有效确认框不被无关事件冲掉 |
-| `open.ts` | TUI 外壳 `openWorkflowNavigator`：浮层生命周期、按键循环、事件订阅（`agentHistory` 按 125ms 尾随合并重绘）；saved `/name` 命令的注册端口由 commands 侧注入 |
+| `open.ts` | TUI 外壳 `openWorkflowNavigator`：浮层生命周期、按键循环、事件订阅（`agentHistory` 按 125ms 尾随合并重绘）；`T` 时间轴、`f` DW Fork-from-journal；saved `/name` 命令的注册端口由 commands 侧注入 |
 | `keys.ts` | 按键映射：`keyToAction` 纯函数（按键 id → `NavAction`） |
 | `input.ts` | 文本输入清洗 `safeInputText`：剥控制序列、保留普通粘贴文本 |
 | `identity.ts` | 导航条目身份辅助（列表重排后选中项不漂移） |
@@ -20,6 +20,7 @@
 | `render-text.ts` | 详情文本渲染（Markdown / diff / code / history） |
 | `render-cache.ts` | 渲染缓存与浮层边框常量 |
 | `types.ts` | 共享类型（`ViewKind` 等） |
+| `studio.ts` | P1 Studio：时间轴投影；红条只认 HMAC 校验通过的 `policy.denied` sidecar；logs 前缀 → claim |
 | `index.ts` | 汇总导出（有跨模块消费者） |
 
 ## 层次
@@ -36,6 +37,13 @@ render.ts ──▶ render-frame / render-views / render-text（+ render-cache�
    ▼ 共享
 ui/display（ThemeLike、token 格式化）
 ```
+
+
+## Studio 时间轴与 Fork-from-journal
+
+- 运行详情按 `T` 进入 **Studio 时间轴**（denied + logs + agents）。已校验红条 = sidecar 且 `verify === ok`；伪造/未签名主 logs、坏 HMAC → claim（警告色），不点亮权威红条。
+- HMAC 密钥与 runs 同权，防本机无钥篡改，**不是**跨信任边界证明。
+- 按 `f`：**DW Fork-from-journal** = `resumeFromRunId` + `prefix`（先确认，再走 scriptRev confirm）。明确 **不是** Pi `ctx.fork` / 会话 fork。
 
 ## 对外接口
 

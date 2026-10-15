@@ -189,6 +189,16 @@ Each fact below is projected from the installed extension's capability contract.
 - Constraints: status exposes only checkpoint ID, kind, and status; the durable response never enters model-visible output
 - Constraints: durable checkpoint responses resume the same run ID, are journaled before continuation, and reject stale or conflicting delivery
 
+<a id="waitforsignal"></a>
+## waitForSignal
+
+- Classification: `runtime-global`
+- Support: `supported`
+- Signature: `waitForSignal(name: string, options?: { timeoutMs?: number }) => Promise<{ name: string; payload?: unknown; at: string }>`
+- Constraints: DW in-process only: not Pi waitForEvent; not cross-machine durable sleep
+- Constraints: signals are buffered per runId in the host process; delivery via workflow_control action signal or /workflows signal
+- Constraints: aborts with the run AbortSignal; optional timeoutMs rejects with AGENT_TIMEOUT
+
 <a id="log"></a>
 ## log
 
