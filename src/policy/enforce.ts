@@ -128,7 +128,8 @@ export function isSensitivePath(filePath: string, cwd: string): boolean {
   if (base === ".env" || base.startsWith(".env.")) return true;
   // 凭据类文件名（任意目录下）：npm/netrc/git-credentials 与 ssh 私钥（id_rsa*、id_ed25519* 等）。
   if (base === ".npmrc" || base === ".netrc" || base === ".git-credentials" || base === ".pgpass") return true;
-  if (/^id_(?:rsa|dsa|ecdsa|ed25519)(?:[._-].*)?$/.test(base)) return true;
+  // 私钥：id_rsa、id_rsa.old / id_rsa.pem、id_rsa-backup 一类；公钥 `.pub` 与 id_rsa_test.go 这类普通文件名放行。
+  if (/^id_(?:rsa|dsa|ecdsa|ed25519)(?:\.(?!pub$).*|[-_](?:bak|backup|old|orig|key|private|copy)(?:\..*)?)?$/.test(base)) return true;
   if (abs.includes(`${sep}.aws${sep}credentials`)) return true;
   // git 配置与 hooks：写入即宿主侧执行（fsmonitor/sshCommand/hook），读也不放。
   if (/\/\.git\/config(?:\.[^/]*)?$/.test(abs.split(sep).join("/"))) return true;

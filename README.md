@@ -303,19 +303,21 @@ function parseOrFlag(text, requiredKeys) {
 
 | 工具 | `subprocess` | `container` |
 | --- | --- | --- |
-| `bash` | 受限 env 的子进程。env 用白名单（不带宿主密钥），`HOME`/`TMPDIR` 指向一次性空目录，cwd 必须落在密封的读写根内。超时、中止或输出超限时杀整个进程组；没给 timeout 时默认 600 秒上限 | `docker run --network none --pull=never --cap-drop ALL --read-only`，另带 pids / memory / cpus 上限；只挂密封根（写根 rw、读根 ro），写根下的 `.git` / `.husky` / `.githooks`（含嵌套）叠只读 |
-| `read` / `write` / `edit` | 宿主进程内按 realpath 限根，`O_NOFOLLOW` 打开；写 / 编辑拒 `nlink>1`；非常规文件（FIFO 等）拒 | 同 `subprocess`（这三个工具不进容器） |
+| `bash` | 受限 env 的子进程。env 用白名单（不带宿主密钥），`HOME`/`TMPDIR` 指向一次性空目录，cwd 必须落在密封的读写根内。超时、中止或输出超限时杀整个进程组；没给 timeout 时默认 600 秒上限 | `docker create` + `docker start -a`：`--network none --pull=never --cap-drop ALL --read-only --entrypoint bash`，另带 pids / memory / cpus 上限；用 `--mount type=bind` 只挂密封根（写根 rw、读根 ro；根必须已存在），写根下的 `.git` / `.husky` / `.githooks`（含嵌套）叠只读 |
+| `read` / `write` / `edit` | 宿主进程内按 realpath 限根，`O_NOFOLLOW` 打开；写 / 编辑拒 `nlink>1`，且拒写入根以下任意深度的 `.git` / `.husky` / `.githooks` 路径段；非常规文件（FIFO 等）拒 | 同 `subprocess`（这三个工具不进容器） |
 
 **P3 诚实上限：**
 - `subprocess` **没有**操作系统级的文件系统 / 网络隔离，同 UID 的命令仍能读 cwd 之外的路径、发起网络；只靠 Path A/B 词法判定加 cwd / env / `HOME` 约束。命令退出后只会清扫**同一进程组**，`setsid` / 双 fork 脱离出去的后台进程会继续活着；退出 250ms 之后才产生的后台输出会丢。
 - `container` 的写入与只读叠加：
   - 写根以 rw 挂进去，容器内的写入**会落在宿主磁盘上**；`package.json` scripts、`Makefile`、`.envrc`、CI 配置等仍可写，根内 `.env` 在容器里也看得见；宿主预先建的、指向根外文件的硬链接在容器里可写穿。
-  - `.git` 等只读叠加只覆盖写根下**已存在**、深度不超过 6 的目录；更深的嵌套、`node_modules/.husky` 或容器内新建的 `.git` 不在保护内。
+  - `.git` 等只读叠加只覆盖写根下**已存在**、深度不超过 6 的目录；更深的嵌套（只在每个根首次出现时 warn）、`node_modules/.husky` 或容器内新建的 `.git` 不在保护内。
+  - 叠加扫描每次 exec 重做、不缓存；读不了的目录、目录数超 20000 或耗时超 5 秒、嵌套 `.git` 是 symlink 都会 fail-closed 抛错（超大写根需收窄）。
+  - 容器的清理：`docker create` 先等结束，停止后按名 `docker kill`，返回前再 inspect → `rm -f` 重试至多 10 秒；超过上限仍在则放弃重试，不抛错。
 - `container` 的根路径校验是**有限名单**（精确 / 前缀 / `$HOME` 下的凭据目录 / symlink 根），名单外的敏感目录不会被拦。
 - `container` 的网络一律是 `none`；TaskPolicy 里写了 `public-http` / `allowlist` 也放不开（没有代理实现），实际比策略更严。
 - `container` 的实测范围：真实 docker 26.1.5（rootful、vfs）上实测过，其中网络只验证了容器内没有外部网卡，没有在有外网的宿主上做对照；rootless / podman / Docker Desktop / 远端 daemon 没验证。
 - 读写类工具只做 realpath 限根，**不是**在子进程里执行；realpath 检查与 open 之间有目录级竞态；读不拒硬链接（硬链接可能读到同盘根外文件的内容）。沙箱模式下注入 `grep`/`find`/`ls` 会被拒（它们在宿主上执行、没法做 realpath 约束）；其它保留的宿主构造期基础工具不受 realpath 约束。
-- `isSensitivePath` 是词法名单：已覆盖 `.env*`、`.ssh`、`.gnupg`、`.git/config`、`.git/hooks`、`.npmrc`、`.netrc`、`.git-credentials`、`id_rsa*` 一类私钥、`.aws/credentials`；名单外的凭据文件（如 `~/.config/gh/hosts.yml`、云厂商 CLI 的其它 token 文件）不算敏感。
+- `isSensitivePath` 是词法名单：已覆盖 `.env*`、`.ssh`、`.gnupg`、`.git/config`、`.git/hooks`、`.npmrc`、`.netrc`、`.git-credentials`、`id_rsa*` 一类私钥名（`.pub` 公钥与 `id_rsa_test.go` 之类普通文件放行）、`.aws/credentials`；名单外的凭据文件（如 `~/.config/gh/hosts.yml`、云厂商 CLI 的其它 token 文件）不算敏感。这份名单对所有密封运行生效（含默认的非沙箱 Path A/B），不只是工具沙箱。
 
 **E2 loader：** `prepareAgentPolicyGate` 在工厂断言之后仍经宿主 `discoverAndLoadExtensions` 加载真 gate，并要求注册 `tool_call`；缺路径 / 无 handler → fail-closed。工厂 mock **不等于**「子会话已加载」；带真 LLM 的完整 `agent()` 回合仍 defer。
 
@@ -325,9 +327,9 @@ function parseOrFlag(text, requiredKeys) {
 | --- | --- |
 | `worker`（默认） | 宿主内 `worker_threads` + vm + 宿主 SAB |
 | `subprocess` | 真 `fork(script-subprocess)` + 子进程 env allowlist 剥离；子进程内再开 Worker + **本地** SAB；跨进程预算经 IPC `sync-result` |
-| `container` | `docker run --network none --pull=never --cap-drop ALL --read-only --security-opt no-new-privileges`（另带 pids / memory / cpus 上限）+ stdout NDJSON / stderr 日志；需本机 docker 与**本地已有**镜像；缺 docker / 缺镜像 / 缺入口 → fail-closed，**不**降回 worker |
+| `container` | `docker create` + `docker start -a -i`：`--network none --pull=never --cap-drop ALL --read-only --security-opt no-new-privileges`（另带 pids / memory / cpus 上限）+ stdout NDJSON / stderr 日志；需本机 docker 与**本地已有**镜像；缺 docker / 缺镜像 / 缺入口 → fail-closed，**不**降回 worker |
 
-**诚实上限：** SharedArrayBuffer **不能**跨进程；`agent()` RPC 仍在**宿主**执行（不是完整工具沙箱）；subprocess 仍同 UID，并和宿主共用网络命名空间；`--pull=never` 只禁止这次 `docker run` 的隐式 pull，**不**声称「任意进程隔离 / 任意工具沙箱 / 已禁一切 pull」。细节见 [`src/workflow/README.md`](./src/workflow/README.md) 与 [`src/workflow/process-sandbox.ts`](./src/workflow/process-sandbox.ts)；策略边界见 [`src/policy/README.md`](./src/policy/README.md)。
+**诚实上限：** SharedArrayBuffer **不能**跨进程；`agent()` RPC 仍在**宿主**执行（不是完整工具沙箱）；subprocess 仍同 UID，并和宿主共用网络命名空间；`--pull=never` 只禁止这次容器创建时的隐式 pull，**不**声称「任意进程隔离 / 任意工具沙箱 / 已禁一切 pull」。细节见 [`src/workflow/README.md`](./src/workflow/README.md) 与 [`src/workflow/process-sandbox.ts`](./src/workflow/process-sandbox.ts)；策略边界见 [`src/policy/README.md`](./src/policy/README.md)。
 
 ## 确定性与限制
 

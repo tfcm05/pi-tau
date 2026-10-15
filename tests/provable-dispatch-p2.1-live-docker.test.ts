@@ -123,12 +123,26 @@ test("P2.1 live: 编排容器：docker CLI 被 SIGKILL 后无残留容器（stdi
   const handle = await launchContainerSandbox(spec);
   assert.equal(dwContainers().length, 1);
   // 实测：SIGKILL 掉 docker CLI 后 stdin 断开，容器内编排进程随 stdin EOF 自行退出（不依赖 CLI 转发信号）。
-  const pids = spawnSync("pgrep", ["-f", `docker run .*--name ${spec.name}`], { encoding: "utf8" }).stdout.split("\n").filter(Boolean);
+  const pids = spawnSync("pgrep", ["-f", `docker start -a -i ${spec.name}`], { encoding: "utf8" }).stdout.split("\n").filter(Boolean);
   assert.ok(pids.length >= 1, "docker CLI process not found");
   for (const pid of pids) process.kill(Number(pid), "SIGKILL");
   for (let i = 0; i < 60 && dwContainers().length > 0; i++) await new Promise((r) => setTimeout(r, 250));
   // 即便不自行退出，terminate 也按名收尾（幂等）。
   await handle.terminate();
+  assert.deepEqual(dwContainers(), []);
+});
+
+test("P2.1 live R3 M-1：launch 后立刻 terminate（串行 6 次 + 并发 10 个）无任何残留容器（含 Created）", { skip: SKIP, timeout: 600_000 }, async () => {
+  const mk = () => buildContainerLaunchSpec({ hostEntry: distEntry, hostCwd: repoRoot, repoRoot, image: IMAGE });
+  for (let i = 0; i < 6; i++) {
+    const h = await launchContainerSandbox(mk());
+    await h.terminate();
+    assert.deepEqual(dwContainers(), [], `serial #${i}`);
+  }
+  const hs = await Promise.all(Array.from({ length: 10 }, () => launchContainerSandbox(mk())));
+  await Promise.all(hs.map((h) => h.terminate()));
+  const deadline = Date.now() + 10_000;
+  while (dwContainers().length > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 250));
   assert.deepEqual(dwContainers(), []);
 });
 

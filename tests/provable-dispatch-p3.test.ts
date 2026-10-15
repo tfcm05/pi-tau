@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -22,6 +22,8 @@ import {
   createSandboxedBashOperations,
   createToolSandboxContext,
   findProtectedEntries,
+  findProtectedEntriesAsync,
+  computeContainerMountsAsync,
   installSealedToolSurfaceGuard,
   isPathBWrapped,
   isSurfaceGuarded,
@@ -41,7 +43,7 @@ import {
 } from "../src/policy/index.js";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { isSensitivePath } from "../src/policy/enforce.js";
-import { buildContainerLaunchSpec, dockerKillAndRm } from "../src/workflow/process-sandbox.js";
+import { buildContainerLaunchSpec, dockerEnsureGone, dockerKillAndRm } from "../src/workflow/process-sandbox.js";
 
 function makePolicy(root: string, overrides: Partial<TaskPolicy> = {}): TaskPolicy {
   return {
@@ -341,10 +343,12 @@ test("buildToolContainerArgs：network none / pull never / cap-drop / read-only 
     assert.match(joined, /--security-opt no-new-privileges/);
     assert.ok(args.includes("--read-only"));
     assert.match(joined, /--user 1000:1000/);
-    assert.ok(args.includes(`${root}:${root}:rw`));
-    assert.ok(args.includes(`${ro}:${ro}:ro`));
-    assert.ok(!args.some((a) => a.includes(":/:")));
-    assert.deepEqual(args.slice(-4), ["img:1", "bash", "-c", "echo hi"]);
+    assert.ok(args.includes(`type=bind,src=${root},dst=${root}`));
+    assert.ok(args.includes(`type=bind,src=${ro},dst=${ro},readonly`));
+    assert.ok(!args.includes("-v"), "--mount（源不存在时报错），不用 -v（rootful daemon 会替你 mkdir）");
+    assert.ok(!args.some((a) => a.startsWith("type=bind,src=/,")));
+    assert.match(joined, /--label dw-tool-sandbox=[0-9a-f-]{36}/);
+    assert.deepEqual(args.slice(-5), ["--entrypoint", "bash", "img:1", "-c", "echo hi"]);
     // HOME 不是宿主 HOME
     assert.ok(args.includes("HOME=/tmp"));
     // 资源默认值：pids / memory(=swap) / cpus / ipc none
@@ -358,7 +362,7 @@ test("buildToolContainerArgs：network none / pull never / cap-drop / read-only 
   }
 });
 
-test("container exec 经注入 spawn：走 docker run，且不带宿主 env", async () => {
+test("container exec 经注入 spawn：走 docker create + start -a，且不带宿主 env", async () => {
   const root = tmpRoot("p3-cexec-");
   try {
     const binding = makeBinding(root, makePolicy(root));
@@ -370,11 +374,16 @@ test("container exec 经注入 spawn：走 docker run，且不带宿主 env", as
       child.stdout = new EventEmitter();
       child.stderr = new EventEmitter();
       setImmediate(() => {
-        child.stdout.emit("data", Buffer.from("from-container"));
-        child.stdout.emit("end");
-        child.stderr.emit("end");
-        child.emit("exit", 0, null);
-        child.emit("close", 0, null);
+        if (args[0] === "start") {
+          child.stdout.emit("data", Buffer.from("from-container"));
+          child.stdout.emit("end");
+          child.stderr.emit("end");
+          child.emit("exit", 0, null);
+          child.emit("close", 0, null);
+        } else {
+          // create / kill / rm 成功；inspect 说容器已不存在（--rm 已回收）
+          child.emit("close", args[0] === "container" ? 1 : 0, null);
+        }
       });
       return child as never;
     };
@@ -393,7 +402,10 @@ test("container exec 经注入 spawn：走 docker run，且不带宿主 env", as
     }
     assert.equal(out, "from-container");
     assert.equal(calls[0]!.cmd, "docker");
-    assert.equal(calls[0]!.args[0], "run");
+    assert.equal(calls[0]!.args[0], "create");
+    assert.ok(calls[0]!.args.includes("--entrypoint"));
+    assert.deepEqual(calls[1]!.args.slice(0, 2), ["start", "-a"]);
+    assert.equal(calls[calls.length - 1]!.args[0], "container", "最后确认容器已不存在（inspect）");
     const env = calls[0]!.opts.env as Record<string, string>;
     // docker 客户端 env：PATH + DOCKER_HOST/HOME 等连接变量；不含宿主密钥。
     assert.ok(env.PATH);
@@ -924,11 +936,11 @@ test("M2：容器根校验（冒号/逗号/过宽/含 HOME/.git symlink 全拒�
     const binding = makeBinding(root, makePolicy(root));
     const ctx = createToolSandboxContext({ mode: "container", binding, image: "img:1" });
     const args = buildToolContainerArgs({ ctx, cwd: root, command: "true", name: "n", uid: 1, gid: 1 });
-    assert.ok(args.includes(`${root}:${root}:rw`));
-    assert.ok(args.includes(`${join(root, ".git")}:${join(root, ".git")}:ro`));
-    assert.ok(args.includes(`${join(root, ".husky")}:${join(root, ".husky")}:ro`));
-    const rw = args.indexOf(`${root}:${root}:rw`);
-    const ro = args.indexOf(`${join(root, ".git")}:${join(root, ".git")}:ro`);
+    assert.ok(args.includes(`type=bind,src=${root},dst=${root}`));
+    assert.ok(args.includes(`type=bind,src=${join(root, ".git")},dst=${join(root, ".git")},readonly`));
+    assert.ok(args.includes(`type=bind,src=${join(root, ".husky")},dst=${join(root, ".husky")},readonly`));
+    const rw = args.indexOf(`type=bind,src=${root},dst=${root}`);
+    const ro = args.indexOf(`type=bind,src=${join(root, ".git")},dst=${join(root, ".git")},readonly`);
     assert.ok(ro > rw, "只读叠加在 rw 之后");
 
     const bad = (p: string) => {
@@ -1240,7 +1252,9 @@ test("isSensitivePath：.git/config、.git/hooks、.npmrc、id_rsa*、.aws/crede
     ".npmrc",
     "pkg/.npmrc",
     "id_rsa",
-    "keys/id_rsa.pub",
+    "keys/id_rsa.old",
+    "id_rsa.pem",
+    "id_rsa-backup",
     "id_ed25519",
     "~/.aws/credentials",
     "/home/u/.aws/credentials",
@@ -1252,14 +1266,12 @@ test("isSensitivePath：.git/config、.git/hooks、.npmrc、id_rsa*、.aws/crede
   ]) {
     assert.equal(isSensitivePath(p, cwd), true, p);
   }
-  for (const p of ["src/index.ts", ".gitignore", ".github/workflows/ci.yml", "docs/git/config.md", "my.git/configure", "id_rsa_notes_not", "README.md"]) {
-    // id_rsa_notes_not 以 id_rsa_ 开头：按 id_rsa* 约定会被拒，这里只验证确实无关的名字
-    if (p === "id_rsa_notes_not") continue;
+  for (const p of ["src/index.ts", ".gitignore", ".github/workflows/ci.yml", "docs/git/config.md", "my.git/configure", "id_rsa.pub", "keys/id_ed25519.pub", "id_rsa_test.go", "README.md"]) {
     assert.equal(isSensitivePath(p, cwd), false, p);
   }
 });
 
-test("dockerKillAndRm：先 kill 再 rm -f，再轮询 inspect 到容器消失（有上限）", async () => {
+test("dockerKillAndRm：先 kill，再 inspect→rm -f 退避重试到容器消失（有上限）", async () => {
   const calls: string[][] = [];
   let inspects = 0;
   const spawnFn = ((_cmd: string, args: string[]) => {
@@ -1268,24 +1280,26 @@ test("dockerKillAndRm：先 kill 再 rm -f，再轮询 inspect 到容器消失�
     setImmediate(() => {
       if (args[0] === "container") {
         inspects++;
-        ee.emit("close", inspects < 3 ? 0 : 1); // 前两次还在 Removal In Progress
+        ee.emit("close", inspects < 3 ? 0 : 1); // 前两次还在（Removal In Progress / 迟到的 create）
       } else ee.emit("close", 0);
     });
     return ee;
   }) as never;
   await dockerKillAndRm(spawnFn, "dw-x", 3000);
-  assert.deepEqual(calls.slice(0, 2), [["kill", "dw-x"], ["rm", "-f", "dw-x"]]);
+  assert.deepEqual(calls[0], ["kill", "dw-x"]);
+  assert.deepEqual(calls.slice(1, 3), [["container", "inspect", "dw-x"], ["rm", "-f", "dw-x"]]);
   assert.equal(inspects, 3);
+  assert.equal(calls.filter((c) => c[0] === "rm").length, 2, "仍在就继续 rm -f");
   assert.equal(calls[calls.length - 1]![0], "container");
 
-  // 探测一直不消失 → 有上限地返回而不是死等
+  // 容器一直在 → 有上限地返回而不是死等
   const stuck = ((_c: string, args: string[]) => {
     const ee = new EventEmitter();
     setImmediate(() => ee.emit("close", 0));
     return ee;
   }) as never;
   const t0 = Date.now();
-  await dockerKillAndRm(stuck, "dw-y", 600);
+  await dockerEnsureGone(stuck, "dw-y", 600);
   assert.ok(Date.now() - t0 < 3000);
 });
 
@@ -1298,4 +1312,61 @@ test("编排容器启动规格带隔离旗标与 --name（可按名 kill）", ()
     assert.match(joined, re);
   }
   assert.ok(!spec.args.some((a) => /:rw$/.test(a)));
+});
+
+test("R3 L-1：宿主 write/edit/mkdir 不得进 .git/.husky/.githooks（任意深度，含 .git/modules/**）；普通路径与根本身带这些段不受影响", async () => {
+  const root = tmpRoot("p3-l1-");
+  try {
+    const binding = makeBinding(root, makePolicy(root));
+    const ctx = createToolSandboxContext({ mode: "subprocess", binding });
+    const write = createConfinedWriteOperations(ctx);
+    const edit = createConfinedEditOperations(ctx);
+    for (const rel of [".husky/pre-commit", ".githooks/pre-push", ".git/config", ".git/modules/sub/hooks/pre-commit", "pkg/.git/hooks/x", "a/.husky/b/c"]) {
+      mkdirSync(join(root, rel, ".."), { recursive: true });
+      await assert.rejects(() => write.writeFile(join(root, rel), "x"), /host-executed hook\/config dir|sensitive path/, rel);
+      await assert.rejects(() => edit.writeFile(join(root, rel), "x"), /host-executed hook\/config dir|sensitive path/, rel);
+    }
+    await assert.rejects(() => write.mkdir(join(root, ".husky", "new")), /host-executed/);
+    await write.writeFile(join(root, "src.ts"), "ok");
+    await write.writeFile(join(root, ".gitignore"), "ok");
+    assert.equal(readFileSync(join(root, "src.ts"), "utf8"), "ok");
+
+    // 根本身位于带 .git 段的目录里：只看根以下的段，仍可写
+    const nested = join(root, ".git-holder-not-exact");
+    mkdirSync(nested, { recursive: true });
+    const inner = createToolSandboxContext({ mode: "subprocess", binding: makeBinding(nested, makePolicy(nested)) });
+    await createConfinedWriteOperations(inner).writeFile(join(nested, "f.txt"), "ok");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("R3 L-2：扫描遇到读不了的目录 fail-closed（同步/异步一致）；mount 根必须已存在", async () => {
+  const root = tmpRoot("p3-l2-");
+  const locked = join(root, "locked");
+  try {
+    mkdirSync(join(locked, "inner"), { recursive: true });
+    chmodSync(locked, 0o000);
+    if (process.getuid?.() !== 0) {
+      assert.throws(() => findProtectedEntries(root), /unreadable|cannot scan|EACCES/i);
+      await assert.rejects(() => findProtectedEntriesAsync(root), /unreadable|cannot scan|EACCES/i);
+    }
+    chmodSync(locked, 0o755);
+    assert.deepEqual(findProtectedEntries(root), []);
+    assert.deepEqual(await findProtectedEntriesAsync(root), []);
+
+    const binding = makeBinding(root, makePolicy(root));
+    const ctx = createToolSandboxContext({ mode: "container", binding, image: "img:1" });
+    const missing = join(root, "no-such-dir");
+    assert.throws(() => computeContainerMounts({ ...ctx, readRoots: [], writeRoots: [missing] }), /does not exist/);
+    const file = join(root, "afile");
+    writeFileSync(file, "x");
+    assert.throws(() => computeContainerMounts({ ...ctx, readRoots: [], writeRoots: [file] }), /not a directory/);
+    assert.ok((await computeContainerMountsAsync({ ...ctx, readRoots: [], writeRoots: [root] })).length >= 1);
+  } finally {
+    try {
+      chmodSync(locked, 0o755);
+    } catch {}
+    rmSync(root, { recursive: true, force: true });
+  }
 });
