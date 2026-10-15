@@ -18,6 +18,7 @@ import type { ContainerLaunchSpec, OrchestratorSandboxMode } from "./process-san
 import {
   buildOrchestratorChildEnv,
   dockerClientEnv,
+  dockerKillAndRm,
   resolveScriptSubprocessEntry,
 } from "./process-sandbox.js";
 
@@ -174,8 +175,17 @@ function attachStdioBridge(child: ChildProcess): Multiplex {
  * 只做 hello→ready。不在此处发 init：业务 onMessage 须先挂上，再由调用方发 init，
  * 否则早期 call/execute-done/sync-request 会被 handshake handler 丢弃。
  */
-async function handshakeReady(transport: Multiplex, timeoutMs: number): Promise<void> {
+async function handshakeReady(
+  transport: Multiplex,
+  timeoutMs: number,
+  /** 子进程在 ready 前就退出/起不来时立即失败（不等满超时）。 */
+  earlyFail?: (fail: (error: Error) => void) => void,
+): Promise<void> {
   await new Promise<void>((resolve, reject) => {
+    earlyFail?.((error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
     const timer = setTimeout(() => {
       reject(
         new WorkflowError(
@@ -256,15 +266,23 @@ export async function launchContainerSandbox(spec: ContainerLaunchSpec): Promise
     stdio: ["pipe", "pipe", "pipe"],
   });
   const bridge = attachStdioBridge(child);
+  // 杀 docker CLI（SIGTERM 会被 --sig-proxy 转发，SIGKILL 不会）不等于杀容器：按 --name 兜底。
+  const reap = () => dockerKillAndRm(spawn as never, spec.name);
   // Surface docker stderr on failure if handshake times out.
   let stderr = "";
   child.stderr?.on("data", (c: Buffer) => {
     stderr += c.toString("utf8");
   });
   try {
-    await handshakeReady(bridge, 60_000);
+    await handshakeReady(bridge, 60_000, (fail) => {
+      child.once("error", (err) => fail(err));
+      child.once("exit", (code, sig) =>
+        fail(new Error(`docker exited before ready (code=${code ?? "null"} signal=${sig ?? "none"})`)),
+      );
+    });
   } catch (error) {
     await bridge.terminate();
+    await reap();
     const detail = stderr.trim().slice(0, 400);
     throw new WorkflowError(
       `provable dispatch P2.1: container sandbox failed to become ready${detail ? `: ${detail}` : ""}`,
@@ -272,5 +290,12 @@ export async function launchContainerSandbox(spec: ContainerLaunchSpec): Promise
       { recoverable: false, details: error instanceof Error ? error.message : String(error) },
     );
   }
-  return { mode: "container", ...bridge };
+  return {
+    mode: "container",
+    ...bridge,
+    terminate: async () => {
+      await bridge.terminate();
+      await reap();
+    },
+  };
 }

@@ -303,14 +303,14 @@ function parseOrFlag(text, requiredKeys) {
 
 | 工具 | `subprocess` | `container` |
 | --- | --- | --- |
-| `bash` | 受限 env 的子进程。env 用白名单（不带宿主密钥），`HOME`/`TMPDIR` 指向一次性空目录，cwd 必须落在密封的读写根内。超时、中止或输出超限时杀整个进程组；没给 timeout 时默认 600 秒上限 | `docker run --network none --pull=never --cap-drop ALL --read-only`，只挂密封根（写根 rw、读根 ro），`.git` / `.husky` / `.githooks` 叠只读 |
+| `bash` | 受限 env 的子进程。env 用白名单（不带宿主密钥），`HOME`/`TMPDIR` 指向一次性空目录，cwd 必须落在密封的读写根内。超时、中止或输出超限时杀整个进程组；没给 timeout 时默认 600 秒上限 | `docker run --network none --pull=never --cap-drop ALL --read-only`，另带 pids / memory / cpus 上限；只挂密封根（写根 rw、读根 ro），写根下的 `.git` / `.husky` / `.githooks`（含嵌套）叠只读 |
 | `read` / `write` / `edit` | 宿主进程内按 realpath 限根，`O_NOFOLLOW` 打开；写 / 编辑拒 `nlink>1`；非常规文件（FIFO 等）拒 | 同 `subprocess`（这三个工具不进容器） |
 
 **P3 诚实上限：**
 - `subprocess` **没有**操作系统级的文件系统 / 网络隔离，同 UID 的命令仍能读 cwd 之外的路径、发起网络；只靠 Path A/B 词法判定加 cwd / env / `HOME` 约束。命令退出后只会清扫**同一进程组**，`setsid` / 双 fork 脱离出去的后台进程会继续活着；退出 250ms 之后才产生的后台输出会丢。
-- `container` 把写根以 rw 挂进去：容器内的写入**会落在宿主磁盘上**。`.git` 等只读叠加只覆盖写根下**已存在**的一级目录，嵌套仓库或容器内新建的 `.git` 不在保护内；`package.json` scripts、`Makefile`、`.envrc`、CI 配置等仍可写；根内 `.env` 在容器里也看得见。根路径黑名单只做**精确匹配**，`/etc/ssh`、`/var/lib`、`$HOME/.ssh` 这类更深的路径仍可能被挂进去。容器网络一律是 `none`；TaskPolicy 里写了 `public-http` / `allowlist` 也放不开（没有代理实现），实际比策略更严。容器路径目前只测过参数与注入的 spawn，**没有在真实 docker 上跑过**。
-- 读写类工具只做 realpath 限根，**不是**在子进程里执行；realpath 检查与 open 之间有目录级竞态；读不拒硬链接（硬链接可能读到同盘根外文件的内容）。沙箱模式下保留的宿主构造期基础工具（如 `grep`/`find`/`ls`）不受 realpath 约束。
-- `isSensitivePath` 的词法表有缺口（`.git/*`、`.npmrc`、`id_rsa`、`.aws/credentials` 不算敏感），这是 P3 之前就有的，P3 的限根判定沿用它。
+- `container` 把写根以 rw 挂进去：容器内的写入**会落在宿主磁盘上**。`.git` 等只读叠加只覆盖写根下**已存在**、深度不超过 6 的目录，更深的嵌套、`node_modules/.husky` 或容器内新建的 `.git` 不在保护内；`package.json` scripts、`Makefile`、`.envrc`、CI 配置等仍可写；根内 `.env` 在容器里也看得见；宿主预先建的、指向根外文件的硬链接在容器里可写穿。根路径校验是**有限名单**（精确 / 前缀 / `$HOME` 下的凭据目录 / symlink 根），名单外的敏感目录不会被拦。容器网络一律是 `none`；TaskPolicy 里写了 `public-http` / `allowlist` 也放不开（没有代理实现），实际比策略更严。容器路径在 docker 26.1.5（rootful、vfs）上有真机测试；rootless / podman / Docker Desktop / 远端 daemon 没验证。
+- 读写类工具只做 realpath 限根，**不是**在子进程里执行；realpath 检查与 open 之间有目录级竞态；读不拒硬链接（硬链接可能读到同盘根外文件的内容）。沙箱模式下注入 `grep`/`find`/`ls` 会被拒（它们在宿主上执行、没法做 realpath 约束）；其它保留的宿主构造期基础工具不受 realpath 约束。
+- `isSensitivePath` 是词法名单：已覆盖 `.env*`、`.ssh`、`.gnupg`、`.git/config`、`.git/hooks`、`.npmrc`、`.netrc`、`.git-credentials`、`id_rsa*` 一类私钥、`.aws/credentials`；名单外的凭据文件（如 `~/.config/gh/hosts.yml`、云厂商 CLI 的其它 token 文件）不算敏感。
 
 **E2 loader：** `prepareAgentPolicyGate` 在工厂断言之后仍经宿主 `discoverAndLoadExtensions` 加载真 gate，并要求注册 `tool_call`；缺路径 / 无 handler → fail-closed。工厂 mock **不等于**「子会话已加载」；带真 LLM 的完整 `agent()` 回合仍 defer。
 
@@ -320,13 +320,13 @@ function parseOrFlag(text, requiredKeys) {
 | --- | --- |
 | `worker`（默认） | 宿主内 `worker_threads` + vm + 宿主 SAB |
 | `subprocess` | 真 `fork(script-subprocess)` + 子进程 env allowlist 剥离；子进程内再开 Worker + **本地** SAB；跨进程预算经 IPC `sync-result` |
-| `container` | `docker run --network none --pull=never` + stdout NDJSON / stderr 日志；需本机 docker 与**本地已有**镜像；缺 docker / 缺镜像 / 缺入口 → fail-closed，**不**降回 worker |
+| `container` | `docker run --network none --pull=never --cap-drop ALL --read-only --no-new-privileges`（另带 pids / memory / cpus 上限）+ stdout NDJSON / stderr 日志；需本机 docker 与**本地已有**镜像；缺 docker / 缺镜像 / 缺入口 → fail-closed，**不**降回 worker |
 
 **诚实上限：** SharedArrayBuffer **不能**跨进程；`agent()` RPC 仍在**宿主**执行（不是完整工具沙箱）；subprocess 仍同 UID，并和宿主共用网络命名空间；`--pull=never` 只禁止这次 `docker run` 的隐式 pull，**不**声称「任意进程隔离 / 任意工具沙箱 / 已禁一切 pull」。细节见 [`src/workflow/README.md`](./src/workflow/README.md) 与 [`src/workflow/process-sandbox.ts`](./src/workflow/process-sandbox.ts)；策略边界见 [`src/policy/README.md`](./src/policy/README.md)。
 
 ## 确定性与限制
 
-工作流脚本默认在独立的 `worker_threads` Worker 里跑 Node `vm`（带堆内存 `resourceLimits`，同步执行最多 1000ms）。这保证编排确定、同步死循环不拖垮主线程，但**不是**进程级隔离，也不是防恶意脚本的安全沙箱——脚本仍可通过 `agent()` 用到宿主分配的工具。`Date.now()`、`Math.random()`、无参 `new Date()`、`require`、`import`、文件系统和网络在编排脚本里都不可用。子代理使用分配给它们的工具；编排器保持确定，日志重放才可靠。可选 `DW_ORCHESTRATOR_SANDBOX=subprocess|container` 会把**编排脚本**改到 OS 子进程或容器里跑（见上「P2.1」）；`agent()` 工具调用仍回宿主。工具执行体另有 opt-in 的 `DW_TOOL_SANDBOX`（见上「P3」）：`subprocess` 只是受限 env 的子进程，不是隔离边界；`container` 的写入仍会落到宿主磁盘，且还没有在真实 docker 上验证过。
+工作流脚本默认在独立的 `worker_threads` Worker 里跑 Node `vm`（带堆内存 `resourceLimits`，同步执行最多 1000ms）。这保证编排确定、同步死循环不拖垮主线程，但**不是**进程级隔离，也不是防恶意脚本的安全沙箱——脚本仍可通过 `agent()` 用到宿主分配的工具。`Date.now()`、`Math.random()`、无参 `new Date()`、`require`、`import`、文件系统和网络在编排脚本里都不可用。子代理使用分配给它们的工具；编排器保持确定，日志重放才可靠。可选 `DW_ORCHESTRATOR_SANDBOX=subprocess|container` 会把**编排脚本**改到 OS 子进程或容器里跑（见上「P2.1」）；`agent()` 工具调用仍回宿主。工具执行体另有 opt-in 的 `DW_TOOL_SANDBOX`（见上「P3」）：`subprocess` 只是受限 env 的子进程，不是隔离边界；`container` 的写入仍会落到宿主磁盘；容器路径只在 docker 26.1.5（rootful、vfs）上做过真机测试。
 
 journal 侧文件写失败时运行照常继续，但会打进运行日志；只有 `journalStatus: complete` 时，resume 才保证不必重花已付费 agent 的 token。
 

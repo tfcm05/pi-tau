@@ -65,7 +65,7 @@ resume：缺省 prefix，首个未命中（firstMiss）后全部实时。replay-
 | --- | --- |
 | `worker`（默认） | 宿主 Worker + 宿主 SAB；沿用原来的路径 |
 | `subprocess` | env 剥离探针通过后 `fork(script-subprocess)`；子进程内 Worker + **本地** SAB；跨进程 `sync-result`；失败不降回 worker |
-| `container` | 需 docker CLI；`docker run --network none --pull=never` + stdout NDJSON / stderr 日志；缺 docker / 缺镜像 / 缺入口 → fail-closed，不降回 worker |
+| `container` | 需 docker CLI；`docker run --network none --pull=never --cap-drop ALL --read-only --no-new-privileges` + pids / memory / cpus 上限 + `--name`（按名 kill），stdout NDJSON / stderr 日志；缺 docker / 缺镜像 / 缺入口 → fail-closed，不降回 worker；容器在握手前退出会立即失败，不等 60 秒超时 |
 
 **启动顺序：** hello→ready 返回句柄 → 宿主挂业务 `onMessage` → 再发 `init`（避免早期 RPC 被 handshake 丢弃）。
 
@@ -76,7 +76,7 @@ resume：缺省 prefix，首个未命中（firstMiss）后全部实时。replay-
 P2.1 的 `DW_ORCHESTRATOR_SANDBOX` 只把**编排脚本**放进沙箱；`agent()` 里的 `bash`/`read`/`write`/`edit` 仍在宿主执行。P3 另有 opt-in 的 `DW_TOOL_SANDBOX=subprocess|container`（或 `WorkflowAgentOptions.toolSandbox`），由 `agents/agent/runner.ts` 在受管 `agent()` 装配工具时接入，实现与限制见 [`../policy/README.md`](../policy/README.md) 的「P3」两节。两个开关互相独立，开了一个，另一个不会跟着开。
 
 - 工具沙箱只对带密封的受管 `agent()` 生效；没有密封、缺 docker / 缺本地镜像、模式写错 → 抛错，不降回宿主直跑。
-- `subprocess` 工具沙箱是受限 env 的子进程，没有 OS 级文件系统 / 网络隔离；`container` 的写根是 rw 挂载，容器内写入落在宿主磁盘上；容器路径没有在真实 docker 上跑过。
+- `subprocess` 工具沙箱是受限 env 的子进程，没有 OS 级文件系统 / 网络隔离；`container` 的写根是 rw 挂载，容器内写入落在宿主磁盘上；容器路径只在 docker 26.1.5（rootful、vfs）上做过真机测试。
 - 调用 docker CLI 时，进程 env 里会带上 `DOCKER_HOST` 等连接变量（`dockerClientEnv`）；P2.1 的 `docker info` 探针和容器编排启动用的是同一份。这些变量只给 docker 客户端，不会进容器。
 
 ## 对外接口与依赖

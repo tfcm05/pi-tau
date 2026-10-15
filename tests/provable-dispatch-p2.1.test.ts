@@ -51,13 +51,21 @@ test("P2.1: assert subprocess wires (no refuse-after-probe)", async () => {
 });
 
 test("P2.1: assert container fail-closed without docker (no worker downgrade)", async () => {
-  await assert.rejects(
-    async () => assertOrchestratorSandboxMode({ DW_ORCHESTRATOR_SANDBOX: "container" }),
-    (err: unknown) =>
-      err instanceof WorkflowError &&
-      /docker unavailable|Refusing silent downgrade/i.test(err.message) &&
-      !/not wired yet/i.test(err.message),
-  );
+  const saved = process.env.DOCKER_HOST;
+  // 测试要的是「docker 不可用」：daemon 指到不存在的 socket，机器上装没装 docker 都成立。
+  process.env.DOCKER_HOST = "unix:///nonexistent/dw-test-docker.sock";
+  try {
+    await assert.rejects(
+      async () => assertOrchestratorSandboxMode({ DW_ORCHESTRATOR_SANDBOX: "container" }),
+      (err: unknown) =>
+        err instanceof WorkflowError &&
+        /docker unavailable|Refusing silent downgrade/i.test(err.message) &&
+        !/not wired yet/i.test(err.message),
+    );
+  } finally {
+    if (saved === undefined) delete process.env.DOCKER_HOST;
+    else process.env.DOCKER_HOST = saved;
+  }
 });
 
 test("P2.1: container launch spec uses stdio transport and no network", () => {

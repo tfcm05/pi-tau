@@ -9,16 +9,19 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  assertNoUnconfinedHostFsTools,
   assertToolSandboxReady,
   assertToolsDoNotShadowSandbox,
   buildSandboxCodingToolOptions,
   buildToolContainerArgs,
+  computeContainerMounts,
   coveredToolNames,
   createConfinedEditOperations,
   createConfinedReadOperations,
   createConfinedWriteOperations,
   createSandboxedBashOperations,
   createToolSandboxContext,
+  findProtectedEntries,
   installSealedToolSurfaceGuard,
   isPathBWrapped,
   isSurfaceGuarded,
@@ -37,6 +40,8 @@ import {
   type ToolSandboxContext,
 } from "../src/policy/index.js";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { isSensitivePath } from "../src/policy/enforce.js";
+import { buildContainerLaunchSpec, dockerKillAndRm } from "../src/workflow/process-sandbox.js";
 
 function makePolicy(root: string, overrides: Partial<TaskPolicy> = {}): TaskPolicy {
   return {
@@ -270,9 +275,41 @@ test("assertToolSandboxReady：container 缺 docker / 缺镜像 fail-closed；�
   await assertToolSandboxReady(
     "container",
     { image: "x:1" },
-    { probeDocker: async () => ({ available: true, detail: "ok" }), imageExists: async () => true },
+    { probeDocker: async () => ({ available: true, detail: "ok" }), imageExists: async () => true, probeImageShell: async () => undefined },
+  );
+  await assert.rejects(
+    assertToolSandboxReady(
+      "container",
+      { image: "nobash:1" },
+      {
+        probeDocker: async () => ({ available: true, detail: "ok" }),
+        imageExists: async () => true,
+        probeImageShell: async () => "exit 127: executable file not found",
+      },
+    ),
+    /cannot run `bash -c true`/,
   );
   await assertToolSandboxReady("subprocess");
+});
+
+test("assertToolSandboxReady：缺镜像不会再去跑 bash 探针", async () => {
+  let shellProbed = false;
+  await assert.rejects(
+    assertToolSandboxReady(
+      "container",
+      { image: "x:1" },
+      {
+        probeDocker: async () => ({ available: true, detail: "ok" }),
+        imageExists: async () => false,
+        probeImageShell: async () => {
+          shellProbed = true;
+          return undefined;
+        },
+      },
+    ),
+    /not present locally/,
+  );
+  assert.equal(shellProbed, false);
 });
 
 test("createToolSandboxContext：密封漂移 → 抛错；正常则 realpath 根", () => {
@@ -310,6 +347,11 @@ test("buildToolContainerArgs：network none / pull never / cap-drop / read-only 
     assert.deepEqual(args.slice(-4), ["img:1", "bash", "-c", "echo hi"]);
     // HOME 不是宿主 HOME
     assert.ok(args.includes("HOME=/tmp"));
+    // 资源默认值：pids / memory(=swap) / cpus / ipc none
+    assert.match(joined, /--pids-limit 512/);
+    assert.match(joined, /--memory 1g --memory-swap 1g/);
+    assert.match(joined, /--cpus 2/);
+    assert.match(joined, /--ipc none/);
   } finally {
     rmSync(root, { recursive: true, force: true });
     rmSync(ro, { recursive: true, force: true });
@@ -894,7 +936,7 @@ test("M2：容器根校验（冒号/逗号/过宽/含 HOME/.git symlink 全拒�
       return () => createToolSandboxContext({ mode: "container", binding: b });
     };
     assert.throws(bad("/"), /too broad/);
-    assert.throws(bad("/etc"), /too broad/);
+    assert.throws(bad("/etc"), /too broad|forbidden/);
     assert.throws(bad(realpathSync(tmpdir())), /too broad/);
     assert.throws(bad(join(root, "a:b")), /not allowed/);
     assert.throws(bad(join(root, "a,b")), /not allowed/);
@@ -1116,4 +1158,144 @@ test("L4：baseToolsOverride 的键与沙箱接管的名字重名 → 拒；无�
       name,
     );
   }
+});
+
+// ---------------------------------------------------------------------------
+// 真 docker 之后补的缺口（N-1 / N-2 / N-7 / isSensitivePath / kill+rm）
+// ---------------------------------------------------------------------------
+
+test("N-1：容器根黑名单按前缀 + HOME 敏感子目录 + symlink 根（不再只是精确匹配）", () => {
+  const root = tmpRoot("p3-n1-");
+  try {
+    const ctx = createToolSandboxContext({ mode: "subprocess", binding: makeBinding(root, makePolicy(root)) });
+    const mounts = (w: string) => () => computeContainerMounts({ ...ctx, readRoots: [], writeRoots: [w] });
+    for (const bad of ["/etc/ssh", "/usr/local/lib", "/var/lib/docker", "/var/run/x", "/proc/1", "/sys/fs/cgroup", "/root/proj", "/run/user/1000", "/boot/efi", "/dev/shm"]) {
+      assert.throws(mounts(bad), /forbidden system path/, bad);
+    }
+    for (const bad of ["/", "/home", "/var", "/opt", "/srv"]) assert.throws(mounts(bad), /too broad/, bad);
+    const home = realpathSync(process.env.HOME ?? "/root");
+    for (const sub of [".ssh", ".aws", ".gnupg", ".config/gh", ".docker", ".kube"]) {
+      assert.throws(mounts(join(home, sub, "x")), /sensitive HOME|HOME/, sub);
+    }
+    // 普通项目路径放行
+    assert.doesNotThrow(mounts(root));
+
+    // symlink 根拒绝；中间段 symlink 经 realpath 后放行
+    const real = tmpRoot("p3-n1-real-");
+    const parent = tmpRoot("p3-n1-parent-");
+    try {
+      symlinkSync(real, join(parent, "linkroot"));
+      const b = makeBinding(parent, makePolicy(root, { fs: { readRoot: [join(parent, "linkroot")], writeRoot: [join(parent, "linkroot")], worktreeRequired: false } }));
+      assert.throws(() => createToolSandboxContext({ mode: "container", binding: b }), /root is a symlink/);
+    } finally {
+      rmSync(real, { recursive: true, force: true });
+      rmSync(parent, { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("N-2：嵌套 .git/.husky/.githooks 被发现并叠只读；不进 node_modules/.git；嵌套 symlink 拒", () => {
+  const root = tmpRoot("p3-n2-");
+  try {
+    mkdirSync(join(root, "a", "b", ".githooks"), { recursive: true });
+    mkdirSync(join(root, "sub", ".git", "hooks"), { recursive: true });
+    mkdirSync(join(root, "node_modules", "pkg", ".git"), { recursive: true });
+    mkdirSync(join(root, ".git", "modules", "m", ".git"), { recursive: true });
+    const found = findProtectedEntries(root).sort();
+    assert.deepEqual(found, [join(root, ".git"), join(root, "a/b/.githooks"), join(root, "sub/.git")].sort());
+    // 深度上限外不扫（诚实上限）
+    let deep = root;
+    for (let i = 0; i < 8; i++) deep = join(deep, `d${i}`);
+    mkdirSync(join(deep, ".git"), { recursive: true });
+    assert.ok(!findProtectedEntries(root).includes(join(deep, ".git")));
+    // 嵌套的 .git 是 symlink → fail-closed
+    symlinkSync(root, join(root, "a", ".git"));
+    assert.throws(() => findProtectedEntries(root), /protected entry is a symlink/);
+    const binding = makeBinding(root, makePolicy(root));
+    assert.throws(() => createToolSandboxContext({ mode: "container", binding }), /protected entry is a symlink/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("N-7：沙箱模式下 grep/find/ls（宿主 rg/fd/readdir）不放行；其它名字不受影响", () => {
+  const t = (name: string) => ({ name });
+  assert.throws(() => assertNoUnconfinedHostFsTools([t("grep")], "opts.tools"), /grep.*without realpath confinement/);
+  assert.throws(() => assertNoUnconfinedHostFsTools([t("read"), t("find")], "opts.tools"), /find/);
+  assert.throws(() => assertNoUnconfinedHostFsTools([t("ls")], "systemTools"), /ls/);
+  assert.doesNotThrow(() => assertNoUnconfinedHostFsTools([t("read"), t("my_tool")], "opts.tools"));
+  assert.doesNotThrow(() => assertNoUnconfinedHostFsTools(undefined, "opts.tools"));
+});
+
+test("isSensitivePath：.git/config、.git/hooks、.npmrc、id_rsa*、.aws/credentials、.ssh、.netrc 都拒；普通文件不误伤", () => {
+  const cwd = "/work/proj";
+  for (const p of [
+    ".git/config",
+    "/work/proj/.git/config",
+    "sub/.git/config",
+    ".git/hooks/pre-commit",
+    "/work/proj/.git/hooks",
+    ".npmrc",
+    "pkg/.npmrc",
+    "id_rsa",
+    "keys/id_rsa.pub",
+    "id_ed25519",
+    "~/.aws/credentials",
+    "/home/u/.aws/credentials",
+    ".ssh/authorized_keys",
+    "/home/u/.ssh",
+    ".netrc",
+    ".git-credentials",
+    "HEAD:.git/config",
+  ]) {
+    assert.equal(isSensitivePath(p, cwd), true, p);
+  }
+  for (const p of ["src/index.ts", ".gitignore", ".github/workflows/ci.yml", "docs/git/config.md", "my.git/configure", "id_rsa_notes_not", "README.md"]) {
+    // id_rsa_notes_not 以 id_rsa_ 开头：按 id_rsa* 约定会被拒，这里只验证确实无关的名字
+    if (p === "id_rsa_notes_not") continue;
+    assert.equal(isSensitivePath(p, cwd), false, p);
+  }
+});
+
+test("dockerKillAndRm：先 kill 再 rm -f，再轮询 inspect 到容器消失（有上限）", async () => {
+  const calls: string[][] = [];
+  let inspects = 0;
+  const spawnFn = ((_cmd: string, args: string[]) => {
+    calls.push(args);
+    const ee = new EventEmitter() as EventEmitter & { kill?: () => void };
+    setImmediate(() => {
+      if (args[0] === "container") {
+        inspects++;
+        ee.emit("close", inspects < 3 ? 0 : 1); // 前两次还在 Removal In Progress
+      } else ee.emit("close", 0);
+    });
+    return ee;
+  }) as never;
+  await dockerKillAndRm(spawnFn, "dw-x", 3000);
+  assert.deepEqual(calls.slice(0, 2), [["kill", "dw-x"], ["rm", "-f", "dw-x"]]);
+  assert.equal(inspects, 3);
+  assert.equal(calls[calls.length - 1]![0], "container");
+
+  // 探测一直不消失 → 有上限地返回而不是死等
+  const stuck = ((_c: string, args: string[]) => {
+    const ee = new EventEmitter();
+    setImmediate(() => ee.emit("close", 0));
+    return ee;
+  }) as never;
+  const t0 = Date.now();
+  await dockerKillAndRm(stuck, "dw-y", 600);
+  assert.ok(Date.now() - t0 < 3000);
+});
+
+test("编排容器启动规格带隔离旗标与 --name（可按名 kill）", () => {
+  const spec = buildContainerLaunchSpec({ hostEntry: "/r/dist/script-subprocess.js", hostCwd: "/r", repoRoot: "/r", image: "img:1" });
+  const joined = spec.args.join(" ");
+  assert.match(spec.name, /^dw-orch-/);
+  assert.match(joined, new RegExp(`--name ${spec.name}`));
+  for (const re of [/--cap-drop ALL/, /--security-opt no-new-privileges/, /--read-only/, /--pids-limit 512/, /--memory 2g/, /--cpus 2/, /--ipc none/, /--network none/, /--pull=never/, /-v \/r:\/r:ro/]) {
+    assert.match(joined, re);
+  }
+  assert.ok(!spec.args.some((a) => /:rw$/.test(a)));
 });
