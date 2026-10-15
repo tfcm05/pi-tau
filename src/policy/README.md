@@ -30,20 +30,21 @@ policy-gate 扩展在 `tool_call` 上执行。
 
 闸门对 bash 命令串做**静态 token** 抽取与模式匹配，**不是** bash AST / 完整 shell 求值。
 
-**已覆盖（P0/P1 对抗测钉死的字面向量）示例：**
+**已覆盖（P0/P1/P1.1 对抗测钉死的字面向量）示例：**
 
 - 相对敏感读写：`cat .env`、`tee .env`、相对 `.ssh/…`、`$HOME`/`~/` 展开后敏感路径
 - 写目标：`>` / `tee` / `cp|mv` 末参 / `dd of=`
 - 未解析间接：命令里出现 `$var` / ANSI-C `$''` / `$(…)` / 反引号 → 在 worktree-only / readonly-probe 下 **deny**
-- `bash|sh|zsh -c`：整段 `-c` 进不良模式；`-c` 串内含 `$` 等 → deny
+- shell `-c` 包装（P1.1）：短名与绝对路径的 `bash|sh|zsh|dash`（含 `env`、`-lc` / `-cl`、`--noprofile` / `--norc` 等非取值 flag）→ 整段 `-c` 进不良模式；`-c` 串内含 `$` 等 → deny
 
-因此路径闸不能理解成「任意 bash 间接 / 任意 `-c` 变体都已证明」。已知仍可能 **ALLOW** 的缝（P1.1）：
+因此路径闸不能理解成「任意 bash 间接 / 任意 argv / 任意解释器都已证明」。已知仍可能 **ALLOW** 的缝（accepted defer）：
 
 | 形态 | 说明 |
 | --- | --- |
-| `bash -lc "…"` / `bash --noprofile -c "…"` | shell 与 `-c` 之间插了 flag，当前正则未覆盖 |
-| `/bin/bash -c "…"` | 绝对路径解释器未按短名匹配 |
-| `dash -c "…"` | 未列入 bash\|sh\|zsh |
+| 取值 flag：`-o` / `-O` / `--rcfile` 后再接 `-c` | flag 后跟词会打断当前「`-c` 前选项」匹配 |
+| `ash` / `ksh` / `busybox ash` | 未列入解释器短名表 |
+| 相对路径解释器：`./bash` / `../bash` | 路径前缀只认 `/…/` 绝对段 |
+| `command` / `exec` 粘连或别名形 | 常见空白分隔的 `command bash -c` 已命中；无空白粘连 / 别名仍属静态闸上限 |
 | 纯 glob / 编码替身未落进已抽 token | 例如复杂 printf 编码，视具体串而定 |
 
 HMAC 与 Studio 红条：**本地同权**防手滑/无钥篡改，**不是**跨信任边界证明。权威拒绝 = sidecar 且校验 `ok`；主 logs 前缀只算 `policy.denied.claim`（log-only），不点亮已校验红条。
