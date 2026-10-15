@@ -275,6 +275,59 @@ test("P1-H3: bash|sh|zsh -c with $var / ANSI-C / $( denied under worktree-only",
   }
 });
 
+
+test("P1.1: shell -c wrappers (-lc / flags / abs path / dash) deny $var under worktree-only", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "p1.1-bashc-"));
+  try {
+    const policy = basePolicy(cwd);
+    const wrappers = [
+      'bash -lc "cat $f"',
+      "bash -lc 'cat $f'",
+      'bash --login -c "cat $f"',
+      'bash --noprofile -c "cat $f"',
+      'bash --norc -c "cat $f"',
+      'bash --noprofile --norc -c "cat $f"',
+      'bash -l -c "cat $f"',
+      '/bin/bash -c "cat $f"',
+      '/usr/bin/bash -c "cat $f"',
+      '/bin/bash -lc "cat $f"',
+      '/usr/bin/bash --noprofile -c "cat ${f}"',
+      "dash -c 'cat $f'",
+      '/bin/dash -c "cat $f"',
+      'env bash -lc "cat $f"',
+      'env /bin/bash -c "cat $f"',
+      'sh -lc "cat $f"',
+      "bash -cl 'cat $f'",
+    ];
+    for (const cmd of wrappers) {
+      assert.equal(hasUnresolvedPathIndirection(cmd), true, `indir ${cmd}`);
+      const d = evaluateToolCall(policy, {
+        toolName: "bash",
+        input: { command: cmd },
+        cwd,
+        projectRoot: cwd,
+      });
+      assert.equal(d.allow, false, cmd);
+      assert.match(
+        d.reason,
+        /indirection|ANSI-C|sensitive|escape|substitution|blocked/i,
+        `${cmd} → ${d.reason}`,
+      );
+    }
+    // plain -lc without $ still blocked by WORKTREE_BASH_BAD
+    const plain = evaluateToolCall(policy, {
+      toolName: "bash",
+      input: { command: 'bash -lc "echo hello"' },
+      cwd,
+      projectRoot: cwd,
+    });
+    assert.equal(plain.allow, false);
+    assert.match(plain.reason, /escape|blocked|indirection/i);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
 test("P1-H1: forged policy.denied log without sidecar must not light verified red bar", () => {
   const cwd = mkdtempSync(join(tmpdir(), "p1-forge-"));
   try {
