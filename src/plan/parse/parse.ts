@@ -89,7 +89,7 @@ export function extractDispatchPlan(task: string, text: string): DispatchPlan | 
   const tasks = extractTasks(text);
   if (tasks.length === 0) return undefined;
   // 保留整行 Script——parseScriptLine 在分发时拆出名称与可选
-  // JSON 参数（例如 `code-review {"target":"src/"}`）。
+  // JSON 参数（例如 `deep-research {"question":"..."}`）。
   const scriptLine = sectionOf(text, "Script").trim();
   return {
     task,
