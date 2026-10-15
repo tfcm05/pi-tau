@@ -1,6 +1,7 @@
 /**
  * 进程内绑定：密封路径发现（并发安全）。
- * 整卡只在密封文件里；此处仅 path + 元数据，并用 ALS 罩住 agent() 异步栈。
+ * 整卡只在密封文件里；此处仅 path + 元数据。
+ * 发现顺序：ALS → sessionId Map（gate 经 ctx.sessionManager.getSessionId）。
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -14,11 +15,13 @@ export interface PolicySealBinding {
   runId: string;
   cwd: string;
   projectRoot: string;
+  /** 签发时策略卡哈希；gate 比对密封内容防漂移。 */
+  policySha256: string;
 }
 
 const sealAls = new AsyncLocalStorage<PolicySealBinding>();
 
-/** sessionId → binding（ALS 未传播时的后备）。 */
+/** sessionId → binding（ALS 未传播时的后备；gate 必须按 session 读取）。 */
 const bySession = new Map<string, PolicySealBinding>();
 
 type DeniedListener = (event: PolicyDeniedEvent) => void;

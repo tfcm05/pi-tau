@@ -65,7 +65,7 @@ export async function startPlanDispatch(
   // E4：可证明路径必须带完整 capsule
   try {
     assertCapsulePresent(pack.capsule, "materialize");
-    if (!pack.capsule.policies.length && doc.scriptTemplate !== "deep-research") {
+    if (!pack.capsule.policies.length) {
       throw new Error("capsule.policies empty");
     }
   } catch (error) {

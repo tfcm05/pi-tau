@@ -28,8 +28,7 @@ import {
   appendPolicyDenied,
   capsulesDir,
   ensurePolicyGateOnPaths,
-  readCapsule,
-  capsulePath,
+  loadCapsuleById,
   type DispatchCapsule,
   type PolicyDeniedEvent,
 } from "../policy/index.js";
@@ -164,12 +163,21 @@ export async function executeManagedRun(
         capsule: resolveRunCapsule(exec, args),
         onPolicyDenied: (event: PolicyDeniedEvent) => {
           const runsDir = workflowProjectPaths(host.config.cwd).runsDir;
-          appendPolicyDenied(
+          const wrote = appendPolicyDenied(
             { appendFileSync, existsSync, readFileSync } as Parameters<typeof appendPolicyDenied>[0],
             runsDir,
             managed.runId,
             event,
           );
+          if (!wrote) {
+            host.emitLive(managed, "log", {
+              runId: managed.runId,
+              message: `policy.denied WRITE FAILED [${event.cardId}] ${event.toolName}: ${event.reason}`,
+            });
+            console.warn(
+              `[workflow-manager] policy.denied sidecar write failed for run ${managed.runId}`,
+            );
+          }
           host.emitLive(managed, "policyDenied", {
             runId: managed.runId,
             capsuleId: event.capsuleId,
@@ -609,17 +617,16 @@ export async function executeManagedRun(
   }
 
 
-/** 从 ExecOptions 或 args.capsuleId 解析 capsule（整卡优先）。 */
+/** 从 ExecOptions 或 args.capsuleId 解析 capsule（整卡优先）。
+ *  args 含 capsuleId 时读失败必须抛错——禁止静默裸奔。
+ */
 function resolveRunCapsule(exec: ExecOptions, args: unknown): DispatchCapsule | undefined {
   if (exec.capsule && exec.capsule.v === 1) return exec.capsule;
   const id =
     args && typeof args === "object" && args !== null && "capsuleId" in args
       ? String((args as { capsuleId?: unknown }).capsuleId ?? "")
       : "";
-  if (!id) return undefined;
-  try {
-    return readCapsule(capsulePath(capsulesDir(), id));
-  } catch {
-    return undefined;
-  }
+  if (!id.trim()) return undefined;
+  // 有 capsuleId → fail-closed（非法 id / 缺失 / 损坏一律抛）
+  return loadCapsuleById(capsulesDir(), id);
 }

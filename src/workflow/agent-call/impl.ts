@@ -357,6 +357,8 @@ export function createAgentImpl(ctx: AgentCallerContext): (
               (typeof agentOptions.taskKey === "string" && agentOptions.taskKey.trim()) || label;
             let policyBinding: ReturnType<typeof prepareAgentPolicyGate>["binding"] | undefined;
             if (capsule) {
+              // prepared.extensionPaths 与 loader 共用同一份确保列表（绝对路径相等）；
+              // 不得丢弃 prepared 结果——断言 loader 路径含真 gate。
               const prepared = prepareAgentPolicyGate({
                 capsule,
                 taskKey,
@@ -364,8 +366,12 @@ export function createAgentImpl(ctx: AgentCallerContext): (
                 cwd: runCwd ?? baseCwd,
                 projectRoot: baseCwd,
                 subagentExtensionPaths: options.subagentExtensionPaths,
+                loaderExtensionPaths: options.subagentExtensionPaths,
               });
               policyBinding = prepared.binding;
+              // 将确保后的路径回写到 options，供同运行后续 agent 与诊断一致
+              (options as { subagentExtensionPaths?: string[] }).subagentExtensionPaths =
+                prepared.extensionPaths;
               policyUnsub = onPolicyDenied((event) => options.onPolicyDenied?.(event));
             }
 

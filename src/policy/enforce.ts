@@ -5,6 +5,7 @@
 
 import { isAbsolute, normalize, relative, resolve, sep } from "node:path";
 import { homedir } from "node:os";
+import { isIP } from "node:net";
 import { isPrivateIp, looksLikePublicHttpUrl } from "../infra/net/public-url.js";
 import type { TaskPolicy, ToolCallInspection } from "./types.js";
 
@@ -30,6 +31,16 @@ const READONLY_PROBE_BAD = [
   /\bssh\b/i,
   /[>]{1,2}/,
   /\|\s*(bash|sh|zsh)\b/i,
+];
+
+/** worktree-only 也禁的逃逸 / 网络面（仍允许 worktree 内重定向，见下方 fs 检查）。 */
+const WORKTREE_BASH_BAD = [
+  /\|\s*(bash|sh|zsh)\b/i,
+  /\b(curl|wget|nc|ncat|ssh|scp|ftp)\b/i,
+  /\bpython(?:3)?\s+-c\b/i,
+  /\bnode\s+-e\b/i,
+  /\bperl\s+-e\b/i,
+  /\bruby\s+-e\b/i,
 ];
 
 function asString(v: unknown): string {
@@ -59,7 +70,9 @@ export function pathUnderRoots(filePath: string, roots: string[], cwd: string): 
 
 /** 敏感路径：即使在 readRoot 内也拒（E1 读向量）。 */
 export function isSensitivePath(filePath: string, cwd: string): boolean {
-  const abs = isAbsolute(filePath) ? normalize(filePath) : resolve(cwd, filePath);
+  if (!filePath) return false;
+  const expanded = filePath.startsWith("~/") ? `${homedir()}/${filePath.slice(2)}` : filePath;
+  const abs = isAbsolute(expanded) ? normalize(expanded) : resolve(cwd, expanded);
   const home = homedir();
   const lower = abs.toLowerCase();
   const base = abs.split(sep).pop()?.toLowerCase() ?? "";
@@ -67,23 +80,54 @@ export function isSensitivePath(filePath: string, cwd: string): boolean {
   if (abs.includes(`${sep}.ssh${sep}`) || abs.endsWith(`${sep}.ssh`)) return true;
   if (lower.includes(`${sep}.gnupg${sep}`) || lower.endsWith(`${sep}.gnupg`)) return true;
   if (home && (abs === `${home}/.ssh` || abs.startsWith(`${home}/.ssh/`))) return true;
+  if (abs.includes(`${sep}policies${sep}`) && abs.endsWith(".json")) {
+    // 密封 TaskPolicy 路径：禁止子代理读写自己的策略卡
+    if (abs.includes(`${sep}runs${sep}`) && abs.includes(`${sep}policies${sep}`)) return true;
+  }
   return false;
+}
+
+/** 从 bash 命令抽取路径字面量（重定向目标 + 绝对/~ 路径）。 */
+export function extractBashPaths(command: string): string[] {
+  const out: string[] = [];
+  for (const m of command.matchAll(/(?:>>?)\s*([^\s|;|&><]+)/g)) {
+    out.push(m[1]!.replace(/^['"]|['"]$/g, ""));
+  }
+  for (const m of command.matchAll(/(?:^|[\s"'=`])(~?(?:\/[\w.@%+=:,-]+)+)/g)) {
+    const p = m[1];
+    if (p) out.push(p);
+  }
+  return out;
 }
 
 function extractUrls(text: string): string[] {
   const out: string[] = [];
   const re = /https?:\/\/[^\s"'\\]+/gi;
   for (const m of text.matchAll(re)) out.push(m[0].replace(/[.,;]+$/, ""));
-  // 裸 IP / 元数据主机
   const ipRe = /\b(?:\d{1,3}\.){3}\d{1,3}\b/g;
   for (const m of text.matchAll(ipRe)) out.push(`http://${m[0]}/`);
   if (/\bmetadata\.google\.internal\b/i.test(text)) out.push("http://metadata.google.internal/");
   return out;
 }
 
+function hostIsBlockedLiteral(host: string): boolean {
+  const h = host.replace(/^\[|\]$/g, "");
+  if (!h) return true;
+  if (/^localhost$/i.test(h) || /\.localhost$/i.test(h)) return true;
+  if (/^metadata\.google\.internal$/i.test(h)) return true;
+  // 仅对 IP 字面量用 isPrivateIp；主机名走 looksLikePublicHttpUrl / 允许名单
+  if (isIP(h) !== 0) return isPrivateIp(h);
+  return false;
+}
+
 function netAllowed(policy: TaskPolicy, text: string): PolicyDecision {
   if (policy.net.mode === "deny") {
-    if (/\b(curl|wget|nc|ncat|fetch|http\.get)\b/i.test(text) || extractUrls(text).length) {
+    if (
+      /\b(curl|wget|nc|ncat|fetch|http\.get)\b/i.test(text) ||
+      /\bpython(?:3)?\s+-c\b/i.test(text) ||
+      /\bnode\s+-e\b/i.test(text) ||
+      extractUrls(text).length
+    ) {
       return { allow: false, reason: `net=deny: blocked network-capable bash/url` };
     }
     return { allow: true };
@@ -94,7 +138,7 @@ function netAllowed(policy: TaskPolicy, text: string): PolicyDecision {
     try {
       const u = new URL(url);
       const host = u.hostname;
-      if (isPrivateIp(host) || host === "metadata.google.internal") {
+      if (hostIsBlockedLiteral(host)) {
         return { allow: false, reason: `net: private/metadata host blocked (${host})` };
       }
       if (policy.net.mode === "allowlist") {
@@ -114,6 +158,43 @@ function netAllowed(policy: TaskPolicy, text: string): PolicyDecision {
   return { allow: true };
 }
 
+function bashFsDecision(policy: TaskPolicy, command: string, cwd: string): PolicyDecision {
+  const paths = extractBashPaths(command);
+  for (const p of paths) {
+    if (isSensitivePath(p, cwd)) {
+      return { allow: false, reason: `bash: sensitive path blocked (${p})` };
+    }
+  }
+  // 重定向目标必须落在 writeRoot（防覆写 seal / 逃逸写）
+  if (/[>]{1,2}/.test(command)) {
+    const targets: string[] = [];
+    for (const m of command.matchAll(/(?:>>?)\s*([^\s|;|&><]+)/g)) {
+      targets.push(m[1]!.replace(/^['"]|['"]$/g, ""));
+    }
+    if (!targets.length) {
+      return { allow: false, reason: `bash: redirect without resolvable target` };
+    }
+    for (const t of targets) {
+      if (isSensitivePath(t, cwd)) {
+        return { allow: false, reason: `bash: redirect to sensitive path (${t})` };
+      }
+      if (!pathUnderRoots(t, policy.fs.writeRoot, cwd)) {
+        return { allow: false, reason: `bash: redirect outside writeRoot (${t})` };
+      }
+    }
+  }
+  // 绝对路径读（非重定向）也须在 readRoot
+  for (const p of paths) {
+    const expanded = p.startsWith("~/") ? `${homedir()}/${p.slice(2)}` : p;
+    if (isAbsolute(expanded) || expanded.startsWith("~")) {
+      if (!pathUnderRoots(expanded, policy.fs.readRoot, cwd)) {
+        return { allow: false, reason: `bash: path outside readRoot (${p})` };
+      }
+    }
+  }
+  return { allow: true };
+}
+
 function bashDecision(policy: TaskPolicy, command: string, cwd: string): PolicyDecision {
   if (policy.bash === "deny") {
     return { allow: false, reason: `bash=deny` };
@@ -126,11 +207,18 @@ function bashDecision(policy: TaskPolicy, command: string, cwd: string): PolicyD
       return { allow: false, reason: `bash=readonly-probe: command not on probe allowlist` };
     }
   }
-  // worktree-only / readonly-probe：仍过 net
+  if (policy.bash === "worktree-only") {
+    if (WORKTREE_BASH_BAD.some((re) => re.test(command))) {
+      return { allow: false, reason: `bash=worktree-only: blocked escape/network pattern` };
+    }
+  }
   const net = netAllowed(policy, command);
   if (!net.allow) return net;
+
+  const fs = bashFsDecision(policy, command, cwd);
+  if (!fs.allow) return fs;
+
   if (policy.fs.worktreeRequired) {
-    // worktree 路径由调用方把 cwd 设为 worktree；此处只拦明显逃出 writeRoot 的 cd
     const cd = command.match(/^\s*cd\s+(\S+)/);
     if (cd?.[1] && cd[1] !== "-" && !pathUnderRoots(cd[1].replace(/^['"]|['"]$/g, ""), policy.fs.writeRoot, cwd)) {
       return { allow: false, reason: `bash: cd outside writeRoot` };
@@ -187,9 +275,7 @@ export function evaluateToolCall(policy: TaskPolicy, call: ToolCallInspection): 
         pathFromInput(call.input, ["path", "file_path", "filename", "directory", "dir"]) ||
         asString(call.input.pattern) ||
         "";
-      // grep 可能只有 pattern；有 path 才做根校验
       if (!pathFromInput(call.input, ["path", "file_path", "filename", "directory", "dir"])) {
-        // 无路径的 grep/find：仍拦明显敏感字面量
         if (isSensitivePath(asString(call.input.pattern), call.cwd)) {
           return { allow: false, reason: `${name}: sensitive pattern` };
         }
@@ -203,7 +289,6 @@ export function evaluateToolCall(policy: TaskPolicy, call: ToolCallInspection): 
       return fsToolDecision(policy, name, p, call.cwd, true);
     }
     default: {
-      // 自定义工具：若 input 含 url / path 做轻量检查
       const blob = JSON.stringify(call.input);
       const net = netAllowed(policy, blob);
       if (!net.allow) return net;

@@ -18,10 +18,23 @@ export function appendPolicyDenied(
   runId: string,
   event: PolicyDeniedEvent,
 ): boolean {
+  if (
+    event?.type !== "policy.denied" ||
+    !event.capsuleId ||
+    !event.taskKey ||
+    !event.cardId ||
+    !event.reason
+  ) {
+    return false;
+  }
   try {
     fs.appendFileSync(policySidecarPath(runsDir, runId), `${JSON.stringify(event)}\n`);
     return true;
-  } catch {
+  } catch (error) {
+    console.warn(
+      `[policy] appendPolicyDenied failed for run ${runId}:`,
+      error instanceof Error ? error.message : error,
+    );
     return false;
   }
 }

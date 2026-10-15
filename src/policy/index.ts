@@ -7,12 +7,14 @@ export type {
   PolicyDeniedEvent,
   ToolCallInspection,
 } from "./types.js";
+export { POLICY_GATE_MARKER } from "./marker.js";
 export { sha256Text, sha256Json } from "./hash.js";
 export { taskKeyForIndex, deriveTaskPolicies, tightResearchPolicy } from "./derive.js";
 export {
   evaluateToolCall,
   pathUnderRoots,
   isSensitivePath,
+  extractBashPaths,
   type PolicyDecision,
 } from "./enforce.js";
 export {
@@ -26,10 +28,12 @@ export {
   issueCapsule,
   writeCapsule,
   readCapsule,
+  loadCapsuleById,
   capsulePath,
   capsuleExists,
   findPolicy,
   capsuleArgsPointer,
+  assertValidCapsuleId,
   type IssueCapsuleInput,
 } from "./capsule.js";
 export {
@@ -43,16 +47,18 @@ export {
   type PolicySealBinding,
 } from "./bind.js";
 export {
-  POLICY_GATE_MARKER,
   assertCapsulePresent,
   assertTaskPolicy,
   assertGateExtensionConfigured,
+  assertPolicyGateHandlersRegistered,
   assertSealedMatches,
 } from "./assert.js";
 export {
   resolvePolicyGateExtensionPath,
   capsulesDir,
   ensurePolicyGateOnPaths,
+  isPolicyGatePath,
+  pathsIncludePolicyGate,
 } from "./paths.js";
 
 export {

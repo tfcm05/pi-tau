@@ -51,6 +51,8 @@ export interface SealedTaskPolicy {
   taskKey: string;
   cardId: string;
   scriptSha256?: string;
+  /** 策略卡内容哈希；gate 与内存 binding 比对防漂移。 */
+  policySha256: string;
   policy: TaskPolicy;
   sealedAt: string;
 }
