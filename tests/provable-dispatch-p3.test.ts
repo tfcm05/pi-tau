@@ -1,0 +1,721 @@
+/**
+ * P3：Path B 旁路收口（baseToolsOverride / registerTool / MCP 守卫 / 钉死 binding）
+ *     + 工具级沙箱（bash 子进程/容器规格、read/write/edit realpath 约束）。
+ */
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import test from "node:test";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  assertToolSandboxReady,
+  assertToolsDoNotShadowSandbox,
+  buildSandboxCodingToolOptions,
+  buildToolContainerArgs,
+  coveredToolNames,
+  createConfinedEditOperations,
+  createConfinedReadOperations,
+  createConfinedWriteOperations,
+  createSandboxedBashOperations,
+  createToolSandboxContext,
+  installSealedToolSurfaceGuard,
+  isPathBWrapped,
+  isSurfaceGuarded,
+  maybeWrapToolsForActiveSeal,
+  onPolicyDenied,
+  resolveToolSandboxMode,
+  runWithPolicySeal,
+  sealBaseToolsOverride,
+  sha256Json,
+  wrapToolWithTaskPolicy,
+  writeSealedPolicy,
+  type LooseAgentTool,
+  type PolicyDeniedEvent,
+  type PolicySealBinding,
+  type TaskPolicy,
+  type ToolSandboxContext,
+} from "../src/policy/index.js";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+
+function makePolicy(root: string, overrides: Partial<TaskPolicy> = {}): TaskPolicy {
+  return {
+    taskKey: "Task-1",
+    cardId: "card-p3test",
+    tools: { allow: [], deny: [] },
+    fs: { readRoot: [root], writeRoot: [root], worktreeRequired: false },
+    net: { mode: "deny" },
+    bash: "worktree-only",
+    ...overrides,
+  };
+}
+
+function makeBinding(root: string, policy: TaskPolicy): PolicySealBinding {
+  const runsDir = join(root, "..", `runs-${Math.random().toString(36).slice(2)}`);
+  const sealPath = writeSealedPolicy({ runsDir, runId: "run-p3", capsuleId: "cap-p3", policy });
+  return {
+    sealPath,
+    capsuleId: "cap-p3",
+    taskKey: policy.taskKey,
+    cardId: policy.cardId,
+    runId: "run-p3",
+    cwd: root,
+    projectRoot: root,
+    policySha256: sha256Json(policy),
+  };
+}
+
+function fakeTool(name: string) {
+  let ran = false;
+  const tool = {
+    name,
+    label: name,
+    description: name,
+    parameters: { type: "object", properties: {} },
+    async execute() {
+      ran = true;
+      return { content: [{ type: "text", text: "ok" }], details: {} };
+    },
+    _ran: () => ran,
+  };
+  return tool as unknown as ToolDefinition & { _ran: () => boolean };
+}
+
+function tmpRoot(prefix: string): string {
+  return realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+}
+
+// ---------------------------------------------------------------------------
+// Path B 旁路
+// ---------------------------------------------------------------------------
+
+test("钉死 binding：ALS 之外、无 ctx 也 deny（不再掉到「无 binding 放行」）", async () => {
+  const root = tmpRoot("p3-pin-");
+  try {
+    const binding = makeBinding(root, makePolicy(root, { tools: { allow: [], deny: ["bash"] } }));
+    const raw = fakeTool("bash");
+    const pinned = wrapToolWithTaskPolicy(raw, { pinnedBinding: binding });
+    const result = await pinned.execute("id", { command: "pwd" }, undefined, undefined, undefined as never);
+    assert.equal((result as { isError?: boolean }).isError, true);
+    assert.equal(raw._ran(), false);
+
+    // 对照：不钉 + 无 ALS + 无 session → 旧行为放行（无 capsule 路径）。
+    const rawB = fakeTool("bash");
+    const unpinned = wrapToolWithTaskPolicy(rawB);
+    const r2 = await unpinned.execute("id", { command: "pwd" }, undefined, undefined, undefined as never);
+    assert.equal((r2 as { isError?: boolean }).isError, undefined);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("maybeWrapToolsForActiveSeal 把 ALS 绑定钉进闭包（离开 ALS 后仍拒）", async () => {
+  const root = tmpRoot("p3-maybe-");
+  try {
+    const binding = makeBinding(root, makePolicy(root, { tools: { allow: [], deny: ["bash"] } }));
+    const raw = fakeTool("bash");
+    const [wrapped] = await runWithPolicySeal(binding, async () => maybeWrapToolsForActiveSeal([raw]));
+    assert.ok(isPathBWrapped(wrapped));
+    // 在 ALS 之外执行
+    const result = await wrapped!.execute("id", { command: "pwd" }, undefined, undefined, undefined as never);
+    assert.equal((result as { isError?: boolean }).isError, true);
+    assert.equal(raw._ran(), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("baseToolsOverride：包装 + 按 record key 钉名（key=bash / name=noop 错位仍按 bash 判）", async () => {
+  const root = tmpRoot("p3-base-");
+  try {
+    const binding = makeBinding(root, makePolicy(root, { tools: { allow: [], deny: ["bash"] } }));
+    const raw = fakeTool("noop");
+    const sealed = sealBaseToolsOverride({ bash: raw as unknown as LooseAgentTool }, binding);
+    assert.ok(sealed);
+    assert.deepEqual(sealed!.names, ["bash"]);
+    assert.equal(isPathBWrapped(sealed!.tools.bash), true);
+    // AgentTool 签名：无 ctx
+    const result = await sealed!.tools.bash!.execute("id", { command: "pwd" }, undefined, undefined);
+    assert.equal((result as { isError?: boolean }).isError, true);
+    assert.equal(raw._ran(), false);
+    assert.equal(sealBaseToolsOverride(undefined, binding), undefined);
+    assert.throws(
+      () => sealBaseToolsOverride({ x: {} as never }, binding),
+      /has no execute/,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+function fakeSession(active: string[]) {
+  const agent: { beforeToolCall?: (c: unknown, s?: AbortSignal) => Promise<unknown> } = {};
+  let activeNames = [...active];
+  return {
+    agent,
+    getActiveToolNames: () => [...activeNames],
+    setActiveToolsByName: (n: string[]) => {
+      activeNames = [...n];
+    },
+    _active: () => activeNames,
+  };
+}
+
+const callCtx = (name: string) => ({ toolCall: { name, id: "tc" }, args: {} });
+
+test("工具面守卫：registerTool / MCP / 未包装内置 → block + policy.denied；已包装面放行", async () => {
+  const root = tmpRoot("p3-guard-");
+  try {
+    const binding = makeBinding(root, makePolicy(root));
+    const wrapped = [wrapToolWithTaskPolicy(fakeTool("read"), { pinnedBinding: binding })];
+    const covered = coveredToolNames(wrapped, ["extra_base"]);
+    assert.deepEqual([...covered].sort(), ["extra_base", "read"]);
+
+    const session = fakeSession(["read", "bash", "mcp__srv__lookup", "ext_tool"]);
+    let innerCalls = 0;
+    session.agent.beforeToolCall = async () => {
+      innerCalls++;
+      return undefined;
+    };
+
+    const denied: PolicyDeniedEvent[] = [];
+    const off = onPolicyDenied((e) => denied.push(e));
+    try {
+      const report = installSealedToolSurfaceGuard(session, { binding, covered });
+      assert.equal(isSurfaceGuarded(session), true);
+      assert.deepEqual(report.deactivated.sort(), ["bash", "ext_tool", "mcp__srv__lookup"]);
+      assert.deepEqual(session._active(), ["read"]);
+
+      for (const name of ["ext_tool", "mcp__srv__lookup", "bash"]) {
+        const r = (await session.agent.beforeToolCall!(callCtx(name))) as { block?: boolean; reason?: string };
+        assert.equal(r.block, true, name);
+        assert.match(r.reason ?? "", /outside the sealed customTools surface/);
+      }
+      assert.equal(innerCalls, 0);
+      assert.equal(denied.length, 3);
+      assert.equal(denied[0]?.capsuleId, "cap-p3");
+
+      const ok = await session.agent.beforeToolCall!(callCtx("read"));
+      assert.equal(ok, undefined);
+      assert.equal(innerCalls, 1);
+      // 未知形状 → block
+      const weird = (await session.agent.beforeToolCall!({})) as { block?: boolean };
+      assert.equal(weird.block, true);
+    } finally {
+      off();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("工具面守卫：赋值 beforeToolCall 只换内层，摘不掉守卫；重复安装/缺 agent 抛错", async () => {
+  const root = tmpRoot("p3-guard2-");
+  try {
+    const binding = makeBinding(root, makePolicy(root));
+    const session = fakeSession(["read"]);
+    installSealedToolSurfaceGuard(session, { binding, covered: new Set(["read"]) });
+    (session.agent as { beforeToolCall?: unknown }).beforeToolCall = undefined;
+    const r = (await session.agent.beforeToolCall!(callCtx("ghost"))) as { block?: boolean };
+    assert.equal(r.block, true);
+    let inner = 0;
+    (session.agent as { beforeToolCall?: unknown }).beforeToolCall = async () => {
+      inner++;
+      return { block: true, reason: "inner" };
+    };
+    const r2 = (await session.agent.beforeToolCall!(callCtx("read"))) as { reason?: string };
+    assert.equal(r2.reason, "inner");
+    assert.equal(inner, 1);
+    assert.throws(() => installSealedToolSurfaceGuard(session, { binding, covered: new Set() }), /already installed/);
+    assert.throws(
+      () => installSealedToolSurfaceGuard({}, { binding, covered: new Set() }),
+      /session\.agent missing/,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 工具沙箱：模式 / 装配
+// ---------------------------------------------------------------------------
+
+test("resolveToolSandboxMode：选项优先于 env；拼写错误抛错而非静默 off", () => {
+  assert.equal(resolveToolSandboxMode(undefined, {}), "off");
+  assert.equal(resolveToolSandboxMode(undefined, { DW_TOOL_SANDBOX: "docker" }), "container");
+  assert.equal(resolveToolSandboxMode("subprocess", { DW_TOOL_SANDBOX: "container" }), "subprocess");
+  assert.equal(resolveToolSandboxMode("off", { DW_TOOL_SANDBOX: "container" }), "off");
+  assert.throws(() => resolveToolSandboxMode(undefined, { DW_TOOL_SANDBOX: "subprocss" }), /unknown tool sandbox mode/);
+});
+
+test("assertToolsDoNotShadowSandbox：同名注入工具会盖沙箱 → 拒", () => {
+  assert.doesNotThrow(() => assertToolsDoNotShadowSandbox([{ name: "structured_output" }], "x"));
+  assert.throws(() => assertToolsDoNotShadowSandbox([{ name: "bash" }], "agent() opts.tools"), /bypass the tool sandbox/);
+  assert.throws(() => assertToolsDoNotShadowSandbox([{ name: "write" }], "systemTools"), /bypass/);
+});
+
+test("assertToolSandboxReady：container 缺 docker / 缺镜像 fail-closed；齐全才过", async () => {
+  await assert.rejects(
+    assertToolSandboxReady("container", {}, { probeDocker: async () => ({ available: false, detail: "no daemon" }) }),
+    /docker unavailable.*Refusing silent downgrade/,
+  );
+  await assert.rejects(
+    assertToolSandboxReady(
+      "container",
+      { image: "x:1" },
+      { probeDocker: async () => ({ available: true, detail: "ok" }), imageExists: async () => false },
+    ),
+    /not present locally/,
+  );
+  await assertToolSandboxReady(
+    "container",
+    { image: "x:1" },
+    { probeDocker: async () => ({ available: true, detail: "ok" }), imageExists: async () => true },
+  );
+  await assertToolSandboxReady("subprocess");
+});
+
+test("createToolSandboxContext：密封漂移 → 抛错；正常则 realpath 根", () => {
+  const root = tmpRoot("p3-ctx-");
+  try {
+    const binding = makeBinding(root, makePolicy(root));
+    const ctx = createToolSandboxContext({ mode: "subprocess", binding });
+    assert.deepEqual(ctx.writeRoots, [root]);
+    assert.throws(
+      () => createToolSandboxContext({ mode: "subprocess", binding: { ...binding, policySha256: "0".repeat(64) } }),
+      /hash drift/,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("buildToolContainerArgs：network none / pull never / cap-drop / read-only / 仅挂 sealed 根", () => {
+  const root = tmpRoot("p3-cargs-");
+  const ro = tmpRoot("p3-cargs-ro-");
+  try {
+    const binding = makeBinding(root, makePolicy(root, { fs: { readRoot: [root, ro], writeRoot: [root], worktreeRequired: false } }));
+    const ctx = createToolSandboxContext({ mode: "container", binding, image: "img:1" });
+    const args = buildToolContainerArgs({ ctx, cwd: root, command: "echo hi", name: "dw-tool-x", uid: 1000, gid: 1000 });
+    const joined = args.join(" ");
+    assert.ok(args.includes("--pull=never"));
+    assert.match(joined, /--network none/);
+    assert.match(joined, /--cap-drop ALL/);
+    assert.match(joined, /--security-opt no-new-privileges/);
+    assert.ok(args.includes("--read-only"));
+    assert.match(joined, /--user 1000:1000/);
+    assert.ok(args.includes(`${root}:${root}:rw`));
+    assert.ok(args.includes(`${ro}:${ro}:ro`));
+    assert.ok(!args.some((a) => a.includes(":/:")));
+    assert.deepEqual(args.slice(-4), ["img:1", "bash", "-c", "echo hi"]);
+    // HOME 不是宿主 HOME
+    assert.ok(args.includes("HOME=/tmp"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(ro, { recursive: true, force: true });
+  }
+});
+
+test("container exec 经注入 spawn：走 docker run，且不带宿主 env", async () => {
+  const root = tmpRoot("p3-cexec-");
+  try {
+    const binding = makeBinding(root, makePolicy(root));
+    const ctx = createToolSandboxContext({ mode: "container", binding, image: "img:1" });
+    const calls: Array<{ cmd: string; args: string[]; opts: Record<string, unknown> }> = [];
+    const fakeSpawn = (cmd: string, args: string[], opts: Record<string, unknown>) => {
+      calls.push({ cmd, args, opts });
+      const child = new EventEmitter() as EventEmitter & { stdout: EventEmitter; stderr: EventEmitter; pid?: number };
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      setImmediate(() => {
+        child.stdout.emit("data", Buffer.from("from-container"));
+        child.emit("close", 0, null);
+      });
+      return child as never;
+    };
+    const ops = createSandboxedBashOperations(ctx, { spawn: fakeSpawn });
+    let out = "";
+    process.env.AWS_SECRET_ACCESS_KEY = "leak-me";
+    try {
+      const res = await ops.exec("echo hi", root, { onData: (b) => (out += b.toString()) });
+      assert.equal(res.exitCode, 0);
+    } finally {
+      delete process.env.AWS_SECRET_ACCESS_KEY;
+    }
+    assert.equal(out, "from-container");
+    assert.equal(calls[0]!.cmd, "docker");
+    assert.equal(calls[0]!.args[0], "run");
+    const env = calls[0]!.opts.env as Record<string, string>;
+    assert.deepEqual(Object.keys(env), ["PATH"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 工具沙箱：subprocess bash（真起子进程）
+// ---------------------------------------------------------------------------
+
+function subprocessCtx(root: string, extra: Partial<TaskPolicy> = {}, maxOutputBytes?: number): ToolSandboxContext {
+  return createToolSandboxContext({
+    mode: "subprocess",
+    binding: makeBinding(root, makePolicy(root, extra)),
+    maxOutputBytes,
+  });
+}
+
+async function runBash(
+  ctx: ToolSandboxContext,
+  command: string,
+  cwd: string,
+  opts: { signal?: AbortSignal; timeout?: number } = {},
+) {
+  const ops = createSandboxedBashOperations(ctx);
+  let out = "";
+  const res = await ops.exec(command, cwd, { onData: (b) => (out += b.toString()), ...opts });
+  return { out, exitCode: res.exitCode };
+}
+
+test("subprocess bash：env allowlist（密钥/自定义变量不可见）、HOME 是一次性空目录、cwd 固定", async () => {
+  const root = tmpRoot("p3-bash-env-");
+  const prev = {
+    a: process.env.AWS_SECRET_ACCESS_KEY,
+    b: process.env.MY_P3_CUSTOM,
+    c: process.env.DW_TOOL_SANDBOX,
+  };
+  process.env.AWS_SECRET_ACCESS_KEY = "leak-me";
+  process.env.MY_P3_CUSTOM = "custom";
+  process.env.DW_TOOL_SANDBOX = "subprocess";
+  try {
+    const ctx = subprocessCtx(root);
+    const { out, exitCode } = await runBash(
+      ctx,
+      'printf "%s|%s|%s|%s|%s" "$AWS_SECRET_ACCESS_KEY" "$MY_P3_CUSTOM" "$DW_TOOL_SANDBOX" "$HOME" "$(pwd)"',
+      root,
+    );
+    assert.equal(exitCode, 0);
+    const [aws, custom, dw, home, pwd] = out.split("|");
+    assert.equal(aws, "");
+    assert.equal(custom, "");
+    assert.equal(dw, "");
+    assert.ok(home && home !== process.env.HOME && home.includes("dw-tool-home-"));
+    assert.equal(existsSync(home!), false, "一次性 HOME 应已清理");
+    assert.equal(pwd, root);
+  } finally {
+    for (const [k, v] of Object.entries({
+      AWS_SECRET_ACCESS_KEY: prev.a,
+      MY_P3_CUSTOM: prev.b,
+      DW_TOOL_SANDBOX: prev.c,
+    })) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("subprocess bash：退出码透传；非零不抛", async () => {
+  const root = tmpRoot("p3-bash-exit-");
+  try {
+    const ctx = subprocessCtx(root);
+    const r = await runBash(ctx, "echo err >&2; exit 7", root);
+    assert.equal(r.exitCode, 7);
+    assert.match(r.out, /err/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("subprocess bash：cwd 在 sealed 根之外 → deny + policy.denied；子目录与 symlink 逃逸", async () => {
+  const root = tmpRoot("p3-bash-cwd-");
+  const outside = tmpRoot("p3-bash-outside-");
+  try {
+    mkdirSync(join(root, "sub"));
+    symlinkSync(outside, join(root, "escape"));
+    const ctx = subprocessCtx(root);
+    const denied: PolicyDeniedEvent[] = [];
+    const off = onPolicyDenied((e) => denied.push(e));
+    try {
+      await assert.rejects(runBash(ctx, "pwd", outside), /realpath outside cwd/);
+      await assert.rejects(runBash(ctx, "pwd", join(root, "escape")), /realpath outside cwd/);
+      const ok = await runBash(ctx, "pwd", join(root, "sub"));
+      assert.equal(ok.out.trim(), join(root, "sub"));
+      assert.equal(denied.length, 2);
+      assert.equal(denied[0]?.toolName, "bash");
+    } finally {
+      off();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("subprocess bash：执行期密封漂移 → 不跑", async () => {
+  const root = tmpRoot("p3-bash-drift-");
+  try {
+    const ctx = subprocessCtx(root);
+    ctx.binding = { ...ctx.binding, policySha256: "0".repeat(64) };
+    await assert.rejects(runBash(ctx, "echo should-not-run", root), /hash drift/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("subprocess bash：超时杀整组", async () => {
+  const root = tmpRoot("p3-bash-timeout-");
+  try {
+    const ctx = subprocessCtx(root);
+    const t0 = Date.now();
+    await assert.rejects(runBash(ctx, "sleep 20", root, { timeout: 0.3 }), /timeout:0\.3/);
+    assert.ok(Date.now() - t0 < 5000);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("subprocess bash：abort 杀进程；已 abort 直接抛", async () => {
+  const root = tmpRoot("p3-bash-abort-");
+  try {
+    const ctx = subprocessCtx(root);
+    const ac = new AbortController();
+    const p = runBash(ctx, "sleep 20", root, { signal: ac.signal });
+    setTimeout(() => ac.abort(), 150);
+    await assert.rejects(p, /aborted/);
+    const pre = new AbortController();
+    pre.abort();
+    await assert.rejects(runBash(ctx, "echo hi", root, { signal: pre.signal }), /aborted/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("subprocess bash：命令退出后清扫进程组（后台 sleep 不残留）", async () => {
+  const root = tmpRoot("p3-bash-sweep-");
+  try {
+    const ctx = subprocessCtx(root);
+    const { out } = await runBash(ctx, "sleep 30 >/dev/null 2>&1 & echo $!", root);
+    const pid = Number(out.trim());
+    assert.ok(Number.isInteger(pid) && pid > 1);
+    await new Promise((r) => setTimeout(r, 200));
+    let alive = true;
+    try {
+      process.kill(pid, 0);
+    } catch {
+      alive = false;
+    }
+    assert.equal(alive, false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("subprocess bash：输出超限 → 杀并抛错", async () => {
+  const root = tmpRoot("p3-bash-cap-");
+  try {
+    const ctx = subprocessCtx(root, {}, 2000);
+    await assert.rejects(runBash(ctx, "yes x | head -c 200000", root), /output exceeded 2000 bytes/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 工具沙箱：read / write / edit
+// ---------------------------------------------------------------------------
+
+test("fs ops：symlink 逃逸（读/写/编辑）→ deny；根内正常读写通过", async () => {
+  const root = tmpRoot("p3-fs-");
+  const outside = tmpRoot("p3-fs-out-");
+  try {
+    writeFileSync(join(outside, "secret.txt"), "top-secret");
+    symlinkSync(outside, join(root, "link-dir"));
+    symlinkSync(join(outside, "secret.txt"), join(root, "link-file"));
+    writeFileSync(join(root, "ok.txt"), "hello");
+
+    const ctx = subprocessCtx(root);
+    const read = createConfinedReadOperations(ctx);
+    const write = createConfinedWriteOperations(ctx);
+    const edit = createConfinedEditOperations(ctx);
+
+    assert.equal((await read.readFile(join(root, "ok.txt"))).toString(), "hello");
+    await read.access(join(root, "ok.txt"));
+
+    await assert.rejects(read.readFile(join(root, "link-file")), /realpath outside readRoot/);
+    await assert.rejects(read.readFile(join(root, "link-dir", "secret.txt")), /realpath outside readRoot/);
+    await assert.rejects(write.writeFile(join(root, "link-dir", "new.txt"), "x"), /realpath outside writeRoot/);
+    await assert.rejects(write.writeFile(join(root, "link-file"), "pwn"), /realpath outside writeRoot/);
+    await assert.rejects(write.mkdir(join(root, "link-dir", "d")), /realpath outside writeRoot/);
+    await assert.rejects(edit.readFile(join(root, "link-file")), /realpath outside writeRoot/);
+    await assert.rejects(edit.access(join(root, "link-file")), /realpath outside writeRoot/);
+    assert.equal(readFileSync(join(outside, "secret.txt"), "utf8"), "top-secret");
+    assert.equal(existsSync(join(outside, "new.txt")), false);
+
+    await write.mkdir(join(root, "a", "b"));
+    await write.writeFile(join(root, "a", "b", "f.txt"), "data");
+    assert.equal(readFileSync(join(root, "a", "b", "f.txt"), "utf8"), "data");
+    await edit.access(join(root, "ok.txt"));
+    await edit.writeFile(join(root, "ok.txt"), "edited");
+    assert.equal((await edit.readFile(join(root, "ok.txt"))).toString(), "edited");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("fs ops：指向根内 .env 的 symlink 按 realpath 判敏感 → deny", async () => {
+  const root = tmpRoot("p3-fs-env-");
+  try {
+    writeFileSync(join(root, ".env"), "KEY=1");
+    symlinkSync(join(root, ".env"), join(root, "innocent.txt"));
+    const ctx = subprocessCtx(root);
+    const read = createConfinedReadOperations(ctx);
+    await assert.rejects(read.readFile(join(root, "innocent.txt")), /sensitive path/);
+    await assert.rejects(read.readFile(join(root, ".env")), /sensitive path/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("buildSandboxCodingToolOptions：四件套都带 operations", () => {
+  const root = tmpRoot("p3-opts-");
+  try {
+    const ctx = subprocessCtx(root);
+    const opts = buildSandboxCodingToolOptions(ctx);
+    assert.equal(typeof opts.bash.operations.exec, "function");
+    assert.equal(typeof opts.read.operations.readFile, "function");
+    assert.equal(typeof opts.write.operations.writeFile, "function");
+    assert.equal(typeof opts.edit.operations.writeFile, "function");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 真 SDK 工具 + 沙箱 operations + Path B 包装（SDK 不可导入时跳过）
+// ---------------------------------------------------------------------------
+
+test("真 SDK createCodingTools + 沙箱 ops + Path B：策略先拦，放行的在隔离子进程里跑", async (t) => {
+  let sdk: typeof import("@earendil-works/pi-coding-agent");
+  try {
+    sdk = await import("@earendil-works/pi-coding-agent");
+  } catch (error) {
+    t.skip(`SDK not importable here: ${error instanceof Error ? error.message : error}`);
+    return;
+  }
+  const root = tmpRoot("p3-real-");
+  const outside = tmpRoot("p3-real-out-");
+  const prev = process.env.AWS_SECRET_ACCESS_KEY;
+  process.env.AWS_SECRET_ACCESS_KEY = "leak-me";
+  try {
+    writeFileSync(join(outside, "secret.txt"), "top-secret");
+    symlinkSync(join(outside, "secret.txt"), join(root, "link"));
+    const policy = makePolicy(root);
+    const binding = makeBinding(root, policy);
+    const ctx = createToolSandboxContext({ mode: "subprocess", binding });
+    const tools = sdk.createCodingTools(root, buildSandboxCodingToolOptions(ctx));
+    const wrapped = await runWithPolicySeal(binding, async () =>
+      maybeWrapToolsForActiveSeal(tools as unknown as ToolDefinition[]),
+    );
+    const byName = Object.fromEntries(wrapped.map((w) => [w.name, w]));
+    const text = (r: unknown) =>
+      ((r as { content: Array<{ text?: string }> }).content ?? []).map((c) => c.text ?? "").join("");
+    const exec = (name: string, params: Record<string, unknown>) =>
+      byName[name]!.execute("tc", params as never, undefined, undefined, undefined as never);
+
+    // bash 放行：env 不含密钥
+    const echoed = await exec("bash", { command: 'echo "[$AWS_SECRET_ACCESS_KEY]"' });
+    assert.match(text(echoed), /\[\]/);
+    assert.doesNotMatch(text(echoed), /leak-me/);
+
+    // 策略（Path B）先拦：读 .env
+    const blocked = await exec("bash", { command: "cat .env" });
+    assert.equal((blocked as { isError?: boolean }).isError, true);
+
+    // symlink 逃逸：词法闸放行（路径在根内），沙箱 realpath 拦
+    await assert.rejects(exec("read", { path: join(root, "link") }), /realpath outside readRoot/);
+
+    // 正常写读
+    await exec("write", { path: join(root, "n", "f.txt"), content: "hello" });
+    assert.equal(readFileSync(join(root, "n", "f.txt"), "utf8"), "hello");
+    const read = await exec("read", { path: join(root, "n", "f.txt") });
+    assert.match(text(read), /hello/);
+    await exec("edit", { path: join(root, "n", "f.txt"), edits: [{ oldText: "hello", newText: "bye" }] });
+    assert.equal(readFileSync(join(root, "n", "f.txt"), "utf8"), "bye");
+  } finally {
+    if (prev === undefined) delete process.env.AWS_SECRET_ACCESS_KEY;
+    else process.env.AWS_SECRET_ACCESS_KEY = prev;
+    rmSync(root, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("守卫装在真 pi-agent-core Agent 实例上：accessor 生效且 Agent 读到的是守卫", async (t) => {
+  let AgentCtor: typeof import("@earendil-works/pi-agent-core").Agent;
+  try {
+    ({ Agent: AgentCtor } = await import("@earendil-works/pi-agent-core"));
+  } catch (error) {
+    t.skip(`pi-agent-core not importable: ${error instanceof Error ? error.message : error}`);
+    return;
+  }
+  const root = tmpRoot("p3-realagent-");
+  try {
+    const binding = makeBinding(root, makePolicy(root));
+    const agent = new AgentCtor({ initialState: { systemPrompt: "", tools: [], messages: [] } } as never);
+    agent.beforeToolCall = async () => undefined;
+    const session = { agent, getActiveToolNames: () => [], setActiveToolsByName: () => {} };
+    installSealedToolSurfaceGuard(session, { binding, covered: new Set(["read"]) });
+    const r = (await agent.beforeToolCall!(callCtx("mcp__x__y") as never)) as { block?: boolean };
+    assert.equal(r.block, true);
+    agent.beforeToolCall = undefined;
+    const r2 = (await agent.beforeToolCall!(callCtx("mcp__x__y") as never)) as { block?: boolean };
+    assert.equal(r2.block, true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("真 AgentSession：customTools 缺项时基础内置 bash/edit/write 仍 active——守卫摘除并 block", async (t) => {
+  let sdk: typeof import("@earendil-works/pi-coding-agent");
+  try {
+    sdk = await import("@earendil-works/pi-coding-agent");
+  } catch (error) {
+    t.skip(`SDK not importable here: ${error instanceof Error ? error.message : error}`);
+    return;
+  }
+  const root = tmpRoot("p3-realsession-");
+  try {
+    const binding = makeBinding(root, makePolicy(root));
+    const settingsManager = sdk.SettingsManager.inMemory();
+    const agentDir = join(root, "agentdir");
+    mkdirSync(agentDir, { recursive: true });
+    const loader = new sdk.DefaultResourceLoader({ cwd: root, agentDir, settingsManager, noExtensions: true });
+    await loader.reload();
+    const wrapped = wrapToolWithTaskPolicy(sdk.createReadTool(root) as unknown as ToolDefinition, {
+      pinnedBinding: binding,
+    });
+    const { session } = await sdk.createAgentSession({
+      cwd: root,
+      agentDir,
+      sessionManager: sdk.SessionManager.inMemory(),
+      settingsManager,
+      resourceLoader: loader,
+      customTools: [wrapped],
+    });
+    // 前置事实：基础内置没被 customTools 覆盖时仍是 active（Path A/B 都看不到它们的 execute）。
+    assert.ok(session.getActiveToolNames().includes("bash"));
+    const report = installSealedToolSurfaceGuard(session, {
+      binding,
+      covered: coveredToolNames([wrapped]),
+    });
+    assert.deepEqual(report.deactivated.sort(), ["bash", "edit", "write"]);
+    assert.deepEqual(session.getActiveToolNames(), ["read"]);
+    const r = (await (session.agent as unknown as { beforeToolCall: (c: unknown) => Promise<{ block?: boolean }> }).beforeToolCall(
+      callCtx("bash"),
+    )) as { block?: boolean };
+    assert.equal(r.block, true);
+    session.dispose();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

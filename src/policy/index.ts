@@ -108,3 +108,33 @@ export {
 } from "./path-b.js";
 
 export { evaluateSealedToolCall, type SealedToolDecision } from "./decide.js";
+
+export {
+  sealBaseToolsOverride,
+  coveredToolNames,
+  installSealedToolSurfaceGuard,
+  isSurfaceGuarded,
+  surfaceDeniedReason,
+  type SealedBaseOverride,
+  type SealedSurfaceReport,
+  type LooseAgentTool,
+} from "./tool-surface.js";
+
+export {
+  resolveToolSandboxMode,
+  assertToolsDoNotShadowSandbox,
+  assertToolSandboxReady,
+  createToolSandboxContext,
+  createSandboxedBashOperations,
+  createConfinedReadOperations,
+  createConfinedWriteOperations,
+  createConfinedEditOperations,
+  buildSandboxCodingToolOptions,
+  buildToolContainerArgs,
+  realpathLoose,
+  SANDBOXED_TOOL_NAMES,
+  type ToolSandboxMode,
+  type ActiveToolSandboxMode,
+  type ToolSandboxContext,
+} from "./tool-sandbox.js";
+export { loadVerifiedSealedPolicy, type VerifiedSealedPolicy } from "./decide.js";
