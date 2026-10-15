@@ -15,7 +15,7 @@ policy-gate 扩展在 `tool_call` 上执行。
 | **scriptRev confirm** | resume / Fork 时脚本哈希相对批准时漂移 → 有 UI 则 `ui.confirm`，无 UI 则失败 |
 
 路径 A：`subagentExtensionPaths` + policy-gate（`tool_call`）。  
-路径 B（P1.5，已落地）：ALS 密封时包装 WorkflowAgent → session 的 `customTools.execute`；与 Path A 共用 `evaluateSealedToolCall`（`decide.ts`）。覆盖面见下方「Path B」。
+Path B（P1.5，已落地）：ALS 密封时包装 WorkflowAgent → session 的 `customTools.execute`；与 Path A 共用 `evaluateSealedToolCall`（`decide.ts`）。覆盖面见下方「Path B」。
 
 ## 与 `/plan unlock` 的双轨
 
