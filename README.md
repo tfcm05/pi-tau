@@ -297,7 +297,7 @@ function parseOrFlag(text, requiredKeys) {
 
 **Path B（P1.5）：** ALS 密封下，WorkflowAgent 组装并交给 session 的 `customTools` 表会包装 `execute`，与 Path A `tool_call` 共用同一 `evaluateSealedToolCall`。覆盖面 = 该表内工具；`registerTool` / 宿主 MCP / 表外内置工具由下面的 P3/P4 守卫另行拦截；宿主侧包装前泄漏的原引用不在覆盖范围内。
 
-**Path B 旁路守卫（P3/P4）：** 密封下，包装时把密封绑定固定进闭包（离开 ALS 或没有 ctx 也不会掉回「无绑定放行」）；会话创建后、首次 prompt 前，在 agent 循环的 `beforeToolCall` 上装一道守卫：**不在已包装 customTools 里的工具名一律拒绝**，并发 `policy.denied`，同时尽量把它从已启用列表里摘掉。嵌套 `ctx.executeTool` 走 session 的 `_beforeToolCall`，与顶层共用同一面判定；注册表里未覆盖工具的 `execute` 再包一层表面拒绝。因此 `registerTool`、宿主 MCP、未覆盖内置工具在顶层与嵌套路径上都会被拒。守卫装不上（会话没有 `agent`；或真 AgentSession 缺 `_beforeToolCall` / `_toolRegistry`）→ 抛错，不启动。`baseToolsOverride` 在 pi SDK 1.2.0 上**不起作用**（SDK 不转发该字段），所以它的键**不**计入已覆盖集合。限制：宿主代码直接持有的原始工具引用不在约束内；扩展热重载若重建注册表会冲掉注册表密封层（`_beforeToolCall` 钩子仍在）；守卫只判「是否在已包装面内」，内容判定仍由 Path A/B 负责。
+**Path B 旁路守卫（P3/P4）：** 密封下，包装时把密封绑定固定进闭包（离开 ALS 或没有 ctx 也不会掉回「无绑定放行」）；会话创建后、首次 prompt 前，在 agent 循环的 `beforeToolCall` 上装一道守卫：**不在已包装 customTools 里的工具名一律拒绝**，并发 `policy.denied`，同时尽量把它从已启用列表里摘掉。嵌套 `ctx.executeTool` 走 session 的 `_beforeToolCall`，与顶层共用同一面判定；注册表里未覆盖工具的 `execute` 再包一层表面拒绝。因此 `registerTool`、宿主 MCP、未覆盖内置工具在顶层与嵌套路径上都会被拒。守卫装不上（会话没有 `agent`；或正式 AgentSession 缺 `_beforeToolCall` / `_toolRegistry`）→ 抛错，不启动。`baseToolsOverride` 在 pi SDK 1.2.0 上**不起作用**（SDK 不转发该字段），所以它的键**不**计入已覆盖集合。限制：宿主代码直接持有的原始工具引用不在约束内；扩展热重载若重建注册表会冲掉注册表密封层（`_beforeToolCall` 钩子仍在）；守卫只判「是否在已包装面内」，内容判定仍由 Path A/B 负责。
 
 **工具沙箱（P3，opt-in）：** `DW_TOOL_SANDBOX=subprocess|container`，或 `WorkflowAgentOptions.toolSandbox`（只有宿主能设，工作流脚本改不了）。默认 `off`。只对带密封的受管 `agent()` 生效；开了却没有密封、模式写错、缺 docker / 缺本地镜像、容器根路径不合格、或注入的工具与 `read`/`bash`/`write`/`edit` 同名 → 抛错，**不**悄悄回到宿主直跑。
 
@@ -310,10 +310,10 @@ function parseOrFlag(text, requiredKeys) {
 - `subprocess` **没有**操作系统级的文件系统 / 网络隔离，同 UID 的命令仍能读 cwd 之外的路径、发起网络；只靠 Path A/B 词法判定加 cwd / env / `HOME` 约束。命令退出后只会清扫**同一进程组**，`setsid` / 双 fork 脱离出去的后台进程会继续活着；退出 250ms 之后才产生的后台输出会丢。
 - `container` 的写入与只读叠加：
   - 写根以 rw 挂进去，容器内的写入**会落在宿主磁盘上**；`package.json` scripts、`Makefile`、`.envrc`、CI 配置等仍可写，根内 `.env` 在容器里也看得见；宿主预先建的、指向根外文件的硬链接在容器里可写穿。
-  - 只读叠加只覆盖每个写根**顶层**已存在的 `.git` / `.husky` / `.githooks`（含 worktree 的 `.git` 文件）；顶层若是 symlink 或叠加路径含 `,` `"` 等字符 → fail-closed。嵌套 `sub/.git`、`node_modules/.husky`、容器内新建的 `.git` 不保护。
-  - 可写路径白名单未做（需策略字段）；整棵 writeRoot 仍是 rw。
+  - 只读叠加只覆盖每个写根**顶层**已存在的 `.git` / `.husky` / `.githooks`（含 worktree 的 `.git` 文件）；顶层若是 symlink 或叠加路径含 `,` `"` 等字符 → fail-closed。嵌套 `sub/.git`、`node_modules/.husky`、容器内新建的 `.git` 不在保护范围内。
+  - 没有可写路径白名单（需策略字段）；整棵 writeRoot 仍是 rw。
   - 容器的清理：先等 `docker create` 执行完（避免 CLI 被杀后 daemon 才建出容器，留下 `Created` 状态的孤儿；前提是 create 在 120 秒内完成，见下一条）；超时、中止或输出超限时按名 `docker kill`，返回前再 inspect → `rm -f` 重试，最多 10 秒；超时仍没删掉就放弃重试、不抛错，但会 `console.warn` 一次，此时可能残留容器。
-  - 容器创建阶段不可中断：超时 / 中止要等 `docker create`（及叠加扫描）结束才生效，所以 `timeout` 不等于 exec 的最大耗时；create 自身上限 120 秒，超过会杀掉 CLI，daemon 之后仍可能建出 `Created` 孤儿。宿主进程被强杀时，正在运行的容器会残留（容器内没有自带的运行时长上限）。容器上的 `--label dw-tool-sandbox=<id>` 只用于观测，没有按标签的清扫。
+  - 容器创建阶段不可中断：超时 / 中止要等 `docker create` 结束才生效，所以 `timeout` 不等于 exec 的最大耗时；create 自身上限 120 秒，超过会杀掉 CLI，daemon 之后仍可能建出 `Created` 孤儿。宿主进程被强杀时，正在运行的容器会残留（容器内没有自带的运行时长上限）。容器上的 `--label dw-tool-sandbox=<id>` 只用于观测，没有按标签的清扫。
 - `container` 的根路径校验是**有限名单**（精确 / 前缀 / `$HOME` 下的凭据目录 / symlink 根），名单外的敏感目录不会被拦。
 - `container` 的网络一律是 `none`；TaskPolicy 里写了 `public-http` / `allowlist` 也放不开（没有代理实现），实际比策略更严。
 - `container` 的验证环境：docker 26.1.5（rootful、vfs）；网络只验证了容器内没有外部网卡；rootless / podman / Docker Desktop / 远端 daemon 未验证。

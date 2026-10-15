@@ -81,8 +81,7 @@ createCodingTools 的 read/bash/…、options.tools、systemTools、structured_o
 `sessionOptions.customTools` 不能盖掉该包装表（固定在 spread 之后）。
 
 **未覆盖：**
-- 包装前泄漏的原始 `ToolDefinition` 引用（宿主代码直接调用，调用方责任）
-- 宿主代码直接持有的原始 ToolDefinition 引用（非模型 / 非 `ctx.executeTool`）
+- 宿主直接持有的原始 ToolDefinition 引用（包装前泄漏；非模型 / 非 `ctx.executeTool`；调用方责任）
 - 任意 `execute` 入口 / 任意绕过 session customTools 的旁路
 
 `registerTool` / 宿主 MCP / 未包装内置工具由 P3/P4 守卫挡住（见下）。
@@ -90,7 +89,7 @@ createCodingTools 的 read/bash/…、options.tools、systemTools、structured_o
 ## P3/P4 — Path B 旁路守卫（`tool-surface.ts`）
 
 1. **固定绑定：** `maybeWrapToolsForActiveSeal` 把 ALS 绑定放进包装闭包，`execute` 期优先用它；离开 ALS 或 AgentTool 没有 ctx 时不再落到「无绑定放行」。
-2. **工具面守卫：** `createAgentSession` 返回后、首次 `prompt` 前，经 accessor 在 `session.agent.beforeToolCall` 最前面装守卫：调用名不在「已包装 customTools」集合里 → `block` + `policy.denied`，并尽量从已启用列表里摘掉。之后对 `agent.beforeToolCall` 的赋值只换内层 hook，摘不掉守卫。真 AgentSession 上同时钩住 `_beforeToolCall`（嵌套 `ctx.executeTool`）并给注册表未覆盖项的 `execute` 包表面拒绝。缺 `session.agent` / 装失败 / 重复安装 / 能嵌套却钩不上 `_beforeToolCall` 或没有 `_toolRegistry` → 抛错（fail-closed）。
+2. **工具面守卫：** `createAgentSession` 返回后、首次 `prompt` 前，经 accessor 在 `session.agent.beforeToolCall` 最前面装守卫：调用名不在「已包装 customTools」集合里 → `block` + `policy.denied`，并尽量从已启用列表里摘掉。之后对 `agent.beforeToolCall` 的赋值只换内层 hook，摘不掉守卫。正式 AgentSession 上同时钩住 `_beforeToolCall`（嵌套 `ctx.executeTool`）并给注册表未覆盖项的 `execute` 包表面拒绝。缺 `session.agent` / 装失败 / 重复安装 / 能嵌套却钩不上 `_beforeToolCall` 或没有 `_toolRegistry` → 抛错（fail-closed）。
 3. **已包装的定义：** 集合只认通过 `isPathBWrapped` 的 customTools；会话能给出注册表定义（`getToolDefinition`）时，还要求注册表里那个名字对应的定义本身带包装标记，否则剔除。会话缺该方法或该名字未注册 → 跳过复核并 `console.warn`（报告里 `registryUnconfirmed`），退回仅按已包装 customTools 名字信任。
 4. **会被挡住的有：** `registerTool` 注册的工具、宿主 MCP 工具、未被 customTools 覆盖的内置工具（customTools 缺 `bash` 时内置 `bash/edit/write` 仍可能 active，守卫会摘除并拒绝）。同名的 `registerTool` 不会覆盖已包装的 customTools（SDK 1.2.0 的注册顺序）。
 5. **`baseToolsOverride`：** pi SDK 1.2.0 的 `createAgentSession` **不转发**该字段，等于无效；它的键**不计入**已覆盖集合，同名内置工具照样被守卫拒绝。`sealBaseToolsOverride` 只对会转发该字段的宿主工厂有意义（按 record key 固定名字并包 `execute`）；`runner` 会对「不在已包装面内」的 override 键 `console.warn`。
@@ -106,9 +105,9 @@ createCodingTools 的 read/bash/…、options.tools、systemTools、structured_o
 **`bash`：**
 - `subprocess`（轻量）：`/bin/bash -c` 起独立进程组；env 走 `buildOrchestratorChildEnv` 白名单；`HOME`/`TMPDIR` 指向一次性空目录；cwd 先 realpath，必须落在密封读写根内且不是敏感路径；执行期重新校验密封（漂移则不跑）。超时 / 中止 / 输出超 32MiB 杀整组；没给 timeout 默认 600 秒（调用方给的值不受此约束，超过 `setTimeout` 上限会被钳住）。命令 `exit` 后给 stdio 250ms 排空，再清扫**同进程组**并销毁管道。
 - `container`：`docker create --rm --name dw-tool-<uuid> --label dw-tool-sandbox=<id> --network none --pull=never --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 1g --memory-swap 1g --cpus 2 --ipc none --read-only --tmpfs /tmp:rw,nosuid,nodev,noexec,size=256m --user uid:gid --entrypoint bash <image> -c <cmd>`，创建完成后 `docker start -a <name>`。`--entrypoint bash` 让带 ENTRYPOINT 的镜像也直接执行命令；启动前的 `bash -c true` 探测用同一组关键旗标。
-  - 挂载：用 `--mount type=bind`（源不存在时 docker 报错，不会像 `-v` 那样由 rootful daemon 以 root 建目录；装配期先校验根存在且是目录）；写根 rw、读根 ro；写根**顶层**已存在的 `.git` / `.husky` / `.githooks`（含 worktree `.git` 文件）叠只读；顶层 symlink 或非法路径字符 → fail-closed。嵌套与容器内新建的不保护。可写白名单未做。
+  - 挂载：用 `--mount type=bind`（源不存在时 docker 报错，不会像 `-v` 那样由 rootful daemon 以 root 建目录；装配期先校验根存在且是目录）；写根 rw、读根 ro；写根**顶层**已存在的 `.git` / `.husky` / `.githooks`（含 worktree `.git` 文件）叠只读；顶层 symlink 或非法路径字符 → fail-closed。嵌套与容器内新建的不在保护范围内。没有可写路径白名单。
   - 停止与清理：`docker create` 先等它结束（避免「CLI 被杀、daemon 随后才建出容器」留下 `Created` 孤儿）；超时 / 中止 / 输出超限按名 `docker kill`，exec 返回前再对该容器名做收尾（`docker container inspect` → `rm -f`，短退避重试，上限 10s；仍存在或 daemon 连不上则放弃重试、不抛，但对该容器名 `console.warn` 一次，此时可能残留容器）。
-  - 创建阶段不可中断：超时 / 中止要等 `docker create`（及叠加扫描）结束才生效，`timeout` 不等于 exec 的最大耗时；create 自身上限 120 秒，超时会杀 CLI，daemon 之后仍可能建出 `Created` 孤儿。宿主进程被强杀时，运行中的容器会残留（容器内没有自带的运行时长上限）。`--label dw-tool-sandbox=<id>` 只用于观测，没有按标签的清扫。
+  - 创建阶段不可中断：超时 / 中止要等 `docker create` 结束才生效，`timeout` 不等于 exec 的最大耗时；create 自身上限 120 秒，超时会杀 CLI，daemon 之后仍可能建出 `Created` 孤儿。宿主进程被强杀时，运行中的容器会残留（容器内没有自带的运行时长上限）。`--label dw-tool-sandbox=<id>` 只用于观测，没有按标签的清扫。
   - env：容器 env 只有显式 `-e`；docker CLI 进程自己拿 `PATH` 加 `DOCKER_HOST` / `DOCKER_CONFIG` / `DOCKER_CONTEXT` / `DOCKER_TLS_VERIFY` / `DOCKER_CERT_PATH` / `XDG_RUNTIME_DIR` / `HOME`（`dockerClientEnv`），这些不进容器。
   - 根路径校验，以下任一即抛错：含 `:` `,` 引号 / 换行；非绝对；精确等于 `/` `/home` `/var` `/opt` `/srv` 或 tmpdir；位于 `/etc` `/usr` `/proc` `/sys` `/run` `/var/lib` 等系统目录之下；位于 `$HOME` 下 `.ssh` `.aws` `.config` `.gnupg` 等凭据/配置目录之下；会暴露 `HOME`；根本身是 symlink。
 

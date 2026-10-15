@@ -4,7 +4,7 @@
  *
  * ## bash subprocess（轻量，不是隔离边界）
  * 独立进程组；env 白名单（不带宿主密钥）；空 HOME/TMPDIR；cwd 必须落在 sealed 读写根内；
- * 超时/中止/输出超限杀整组；缺省 wall timeout。exit 后短 grace 再清扫同组并关管道。
+ * 超时/中止/输出超限杀整组；缺省有超时（默认 600s）。exit 后短 grace 再清扫同组并关管道。
  * 同 uid 仍可读根外路径、连网；`setsid -f` 脱离的进程会存活。要硬隔离用 container。
  *
  * ## bash container
@@ -18,9 +18,9 @@
  * ## read/write/edit
  * 宿主进程内 realpath 限根 + O_NOFOLLOW；写拒硬链接与 `.git`/`.husky`/`.githooks` 路径段。不是进程隔离。
  *
- * ## 限制（事实）
+ * ## 限制
  * - 容器 writeRoot 仍 rw：可写 `package.json` 等；新建的嵌套 `.git` 不叠加；写入落宿主盘。
- * - 可写白名单未做（需策略字段）；网络固定 none。
+ * - 没有可写路径白名单（需策略字段）；网络固定 none。
  * - 扩展热重载重建注册表会冲掉工具面注册表密封（见 tool-surface.ts）。
  */
 
@@ -272,7 +272,7 @@ function confine(
 /**
  * 宿主进程内的 write/edit/mkdir 不得落进 `.git` / `.husky` / `.githooks`（任意深度，含 `.git/modules/**` 的
  * hooks 与 config、`.git/worktrees/**`）：这些文件宿主之后会当配置/钩子执行。与容器内的只读叠加同口径，
- * 但这里按路径段匹配，不受「叠加只覆盖深度 ≤ 6、已存在」的限制。读不受此限（敏感文件另有判定）。
+ * 但这里按路径段匹配，不受「叠加只覆盖写根顶层已存在项」的限制。读不受此限（敏感文件另有判定）。
  */
 function assertNotHostExecutedDir(ctx: ToolSandboxContext, toolName: string, real: string): void {
   // 只看根以下的路径段：根本身恰好位于某个 `.git` 之类的目录里时不应让整个根不可写。

@@ -176,7 +176,7 @@ function installNestedBeforeToolCallHook(
 /**
  * 注册表层：未覆盖工具的 AgentTool.execute 包表面拒绝。
  * 嵌套若绕过 beforeToolCall，或拿到注册表里的未包装引用，仍 fail-closed。
- * 真 AgentSession 缺 _toolRegistry → fail-closed；单元测试假会话无此字段则跳过。
+ * 正式 AgentSession 缺 _toolRegistry → fail-closed；单元测试假会话无此字段则跳过。
  */
 function sealUncoveredRegistryTools(
   session: GuardableSession,
@@ -226,7 +226,7 @@ function sealUncoveredRegistryTools(
 /**
  * 会话创建后、prompt 前调用。缺 `session.agent` 或装不上守卫 → 抛错（fail-closed）。
  * 守卫经 accessor 安装：之后任何人对 `agent.beforeToolCall` 的赋值只会替换内层 hook，
- * 不会摘掉守卫。真 AgentSession 上还会钩 `_beforeToolCall` 并密封未覆盖注册表项。
+ * 不会摘掉守卫。正式 AgentSession 上还会钩 `_beforeToolCall` 并密封未覆盖注册表项。
  */
 export function installSealedToolSurfaceGuard(
   session: unknown,
