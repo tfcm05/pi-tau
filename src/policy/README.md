@@ -105,7 +105,11 @@ createCodingTools 的 read/bash/…、options.tools、systemTools、structured_o
 
 **`bash`：**
 - `subprocess`：`/bin/bash -c` 起独立进程组；env 走 `buildOrchestratorChildEnv` 白名单；`HOME`/`TMPDIR` 指向一次性空目录；cwd 先 realpath，必须落在密封读写根内且不是敏感路径；执行期重新校验密封（漂移则不跑）。超时 / 中止 / 输出超 32MiB 杀整组；没给 timeout 默认 600 秒（调用方给的值不受此约束，超过 `setTimeout` 上限会被钳住）。命令 `exit` 后给 stdio 250ms 排空，再清扫**同进程组**并销毁管道。
-- `container`：`docker run --rm --name dw-tool-<uuid> --network none --pull=never --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 1g --memory-swap 1g --cpus 2 --ipc none --read-only --tmpfs /tmp --user uid:gid`；写根 rw、读根 ro，写根下已存在的 `.git` / `.husky` / `.githooks`（含嵌套，深度 ≤ 6，不进 `node_modules`；symlink 则抛错；扫描目录数超上限则抛错）叠只读；超时 / 中止 / 输出超限时按名 `docker kill` + `rm -f`，并等容器消失；容器 env 只有显式 `-e`。docker CLI 进程自己拿 `PATH` 加 `DOCKER_HOST` / `DOCKER_CONFIG` / `DOCKER_CONTEXT` / `DOCKER_TLS_VERIFY` / `DOCKER_CERT_PATH` / `XDG_RUNTIME_DIR` / `HOME`（`dockerClientEnv`），这些不进容器。根路径含 `:` `,` 引号 / 换行、非绝对、精确等于 `/` `/home` `/var` `/opt` `/srv`、tmpdir、位于 `/etc` `/usr` `/proc` `/sys` `/run` `/var/lib` 等系统目录之下、位于 `$HOME` 下 `.ssh` `.aws` `.config` `.gnupg` 等凭据/配置目录之下、会暴露 `HOME`、或根本身是 symlink → 抛错。
+- `container`：`docker run --rm --name dw-tool-<uuid> --network none --pull=never --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 1g --memory-swap 1g --cpus 2 --ipc none --read-only --tmpfs /tmp --user uid:gid`。
+  - 挂载：写根 rw、读根 ro；写根下已存在的 `.git` / `.husky` / `.githooks`（含嵌套，深度 ≤ 6，不进 `node_modules`）叠只读；其中有 symlink 或扫描目录数超上限则抛错。
+  - 停止：超时 / 中止 / 输出超限时按名 `docker kill` + `rm -f`，并等容器消失。
+  - env：容器 env 只有显式 `-e`；docker CLI 进程自己拿 `PATH` 加 `DOCKER_HOST` / `DOCKER_CONFIG` / `DOCKER_CONTEXT` / `DOCKER_TLS_VERIFY` / `DOCKER_CERT_PATH` / `XDG_RUNTIME_DIR` / `HOME`（`dockerClientEnv`），这些不进容器。
+  - 根路径校验，以下任一即抛错：含 `:` `,` 引号 / 换行；非绝对；精确等于 `/` `/home` `/var` `/opt` `/srv` 或 tmpdir；位于 `/etc` `/usr` `/proc` `/sys` `/run` `/var/lib` 等系统目录之下；位于 `$HOME` 下 `.ssh` `.aws` `.config` `.gnupg` 等凭据/配置目录之下；会暴露 `HOME`；根本身是 symlink。
 
 **`read` / `write` / `edit`：** 宿主进程内 realpath 限根（读：读写根；写 / 编辑：写根），realpath 或原路径命中敏感判定即拒；打开用 `O_NOFOLLOW | O_NONBLOCK`，非常规文件（FIFO 等）拒；写 / 编辑先不截断、`fstat` 通过且 `nlink==1` 才截断写入。拒绝时 emit `policy.denied`。
 

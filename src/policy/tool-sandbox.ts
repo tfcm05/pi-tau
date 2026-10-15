@@ -8,7 +8,7 @@
  *   落在 sealed readRoot∪writeRoot 内；超时/中止/输出超限杀整组；缺省有限 wall timeout。
  *   命令 `exit` 后给 stdio 短 grace，再尽力清扫同进程组并销毁管道（所以 `cmd &` 不会拖住 exec）。
  * - bash `container`：`docker run --network none --pull=never --cap-drop ALL --read-only
- *   --no-new-privileges --pids-limit/--memory/--cpus --ipc none --user <host uid:gid>`，
+ *   --security-opt no-new-privileges --pids-limit/--memory/--cpus --ipc none --user <host uid:gid>`，
  *   仅挂 sealed 根（writeRoot rw / readRoot ro），rw 根下（含嵌套，深度≤6）的 `.git` / `.husky` / `.githooks` 叠只读。
  *   缺 docker / 缺本地镜像 / 镜像跑不了 `bash -c true` / 根路径不合格 → fail-closed，不降级。
  *   停止（超时/中止/输出超限）按 `--name` `docker kill` + `rm -f` 并等容器消失，不靠杀 docker CLI。
@@ -20,7 +20,7 @@
  * - subprocess 没有 OS 级文件系统/网络隔离：同 uid 的命令仍能访问 cwd 之外的路径、发起网络；
  *   拦截靠 Path A/B 的词法判定 + 本文件的 cwd/env/HOME 约束。需要更强的隔离请选 container，但它也有下面列出的缺口。
  * - subprocess 清扫只覆盖**同进程组**：`setsid` / `setsid -f` / 双 fork 脱离的后台进程会存活
- *   （我们只销毁自己这端的管道，不再等它）。要杜绝残留，只能靠 container（实测：容器退出时 `&`/`setsid -f`/双 fork 的后台进程随容器 pid 命名空间一起消失）。
+ *   （我们只销毁自己这端的管道，不再等它）。要杜绝残留，只能靠 container：容器退出时，`&` / `setsid -f` / 双 fork 的后台进程会随容器的 pid 命名空间一起消失（已实测）。
  * - container 把 writeRoot 以 rw 挂进去：容器内命令的写入**会落到宿主磁盘**。即使 `.git`、
  *   `.husky`、`.githooks` 叠了只读，仍可写 `package.json` scripts、`Makefile`、`.vscode`、
  *   `.envrc`、CI 配置等宿主之后会执行的文件；`.env` 等根内敏感文件在容器内也可见。
@@ -28,7 +28,7 @@
  *   `.git` 叠只读意味着容器内 `git commit` 等写操作会失败。
  * - container 网络一律是 none；TaskPolicy 写了 public-http/allowlist 也放不开（无代理实现），实际比策略更严。
  *   DOCKER_HOST 指向远端 daemon 时，`-v` 路径按远端主机解析。
- * - container 路径的实机验证范围：docker 26.1.5（rootful dockerd、vfs、cgroup v2、`--iptables=false`），
+ * - container 路径的实测范围：docker 26.1.5（rootful dockerd、vfs、cgroup v2、`--iptables=false`），
  *   `tests/provable-dispatch-p3-live-docker.test.ts`。**未验证**：rootless docker / podman / Docker Desktop /
  *   远端 daemon / 其它内核与 seccomp 配置；网络只验证了「容器内无外部网卡」，没有在有外网的宿主上做对照。
  * - container 的只读叠加只覆盖 rw 根下**已存在**、深度 ≤ 6、且不在 `node_modules` / `.git` 内的 `.git` / `.husky` /
