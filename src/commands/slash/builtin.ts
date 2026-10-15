@@ -26,28 +26,18 @@ function alreadyRegistered(pi: ExtensionAPI, name: string): boolean {
  * `key=value`、其余全塞进 `_`。于是 `/deep-research 如何设计限流` 会让脚本一次都
  * 收不到 `question`——而它明明声明了这个参数。
  *
- * `code-review` 刻意缺席：它内置的 `diff` 来自一次 git 采集，shadow 路径无法复现，
- * 因此 code-review 的 shadow 保持标准的 parsed-args 行为（返回 undefined）。
+ * 目前仅 `deep-research` 注册为斜杠内置并需要整串映射；`plan` 走 `/plan`，不经此表。
  */
 const SHADOW_WHOLE_STRING_PRIMARY: Record<string, string> = {
   "deep-research": "question",
-  "adversarial-review": "task",
-};
-const SHADOW_TOKENIZED_PRIMARY: Record<string, { primary: string; rest: string }> = {
-  "multi-perspective": { primary: "topic", rest: "perspectives" },
-  "codebase-audit": { primary: "scope", rest: "checks" },
 };
 
-export type ShadowArgsContract =
-  | { kind: "whole-string"; primary: string }
-  | { kind: "tokenized"; primary: string; rest: string };
+export type ShadowArgsContract = { kind: "whole-string"; primary: string };
 
 /** 内置命令的位置参数契约；不做位置映射时返回 undefined。 */
 export function parseArgsContractOf(name: string): ShadowArgsContract | undefined {
   const whole = SHADOW_WHOLE_STRING_PRIMARY[name];
   if (whole) return { kind: "whole-string", primary: whole };
-  const tokenized = SHADOW_TOKENIZED_PRIMARY[name];
-  if (tokenized) return { kind: "tokenized", primary: tokenized.primary, rest: tokenized.rest };
   return undefined;
 }
 
@@ -56,34 +46,17 @@ function hasExplicitNamedArg(raw: string, key: string): boolean {
   return new RegExp(`(?:^|\\s)${key}=`).test(raw);
 }
 
-/** 引号感知切分：与内置处理器自己的分词器一致。 */
-function tokenizeArgs(raw: string): string[] {
-  // 双引号/单引号内的空白不当分隔符，引号本身要剥掉。
-  return (raw.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((tok) =>
-    /^("[^"]*"|'[^']*')$/.test(tok) ? tok.slice(1, -1) : tok,
-  );
-}
-
 /**
  * 按内置的位置参数契约把 `rawArgs` 映射进已解析的 `parsed`（就地修改）。
  *
- * 两条优先级：显式的 `key=value` 压过位置映射；用户的裸位置值压过声明的默认值。
+ * 显式的 `key=value` 压过位置映射；用户的裸位置值压过声明的默认值。
  */
 export function applyShadowPositionalArgs(name: string, parsed: Record<string, unknown>, rawArgs: string): void {
   const contract = parseArgsContractOf(name);
   if (!contract) return;
   const raw = (typeof parsed._raw === "string" ? parsed._raw.trim() : rawArgs.trim()) || rawArgs.trim();
   if (!raw) return;
-  if (contract.kind === "whole-string") {
-    if (!hasExplicitNamedArg(rawArgs, contract.primary)) parsed[contract.primary] = raw;
-    return;
-  }
-  if (hasExplicitNamedArg(rawArgs, contract.primary)) return;
-  const tokens = tokenizeArgs(raw);
-  // 首个单元含 '=' → 具名风格调用，位置映射不适用（与任何已保存 workflow 一致）。
-  if (!tokens.length || tokens[0].includes("=")) return;
-  parsed[contract.primary] = tokens[0];
-  if (tokens.length > 1 && parsed[contract.rest] === undefined) parsed[contract.rest] = tokens.slice(1);
+  if (!hasExplicitNamedArg(rawArgs, contract.primary)) parsed[contract.primary] = raw;
 }
 
 /**
