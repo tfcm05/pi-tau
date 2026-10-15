@@ -15,7 +15,7 @@ policy-gate 扩展在 `tool_call` 上执行。
 | **scriptRev confirm** | resume / Fork 时脚本哈希相对批准时漂移 → 有 UI 则 `ui.confirm`，无 UI 则失败 |
 
 路径 A：`subagentExtensionPaths` + policy-gate（`tool_call`）。  
-Path B（P1.5，已落地）：ALS 密封时包装 WorkflowAgent → session 的 `customTools.execute`；与 Path A 共用 `evaluateSealedToolCall`（`decide.ts`）。覆盖面见下方「Path B」。  
+Path B（P1.5）：ALS 密封时包装 WorkflowAgent → session 的 `customTools.execute`；与 Path A 共用 `evaluateSealedToolCall`（`decide.ts`）。覆盖面见下方「Path B」。  
 P3：agent 循环 `beforeToolCall` 守卫挡住包装面之外的工具；opt-in 工具沙箱。见下方「P3」两节。
 
 ## 与 `/plan unlock` 的双轨
@@ -27,11 +27,11 @@ P3：agent 循环 `beforeToolCall` 守卫挡住包装面之外的工具；opt-in
 
 主会话放开 ≠ 子代理放开。详见 [`../plan/README.md`](../plan/README.md)。
 
-## 路径闸：字面量 / token 级（已知上限）
+## 路径闸：字面量 / token 级
 
 闸门对 bash 命令串做**静态 token** 抽取与模式匹配，**不是** bash AST / 完整 shell 求值。
 
-**已覆盖（P0/P1/P1.1/P1.2 对抗测钉死的字面向量）示例：**
+**已覆盖示例：**
 
 - 相对敏感读写：`cat .env`、`tee .env`、相对 `.ssh/…`、`$HOME`/`~/` 展开后敏感路径
 - 写目标：`>` / `tee` / `cp|mv` 末参 / `dd of=`
@@ -39,7 +39,7 @@ P3：agent 循环 `beforeToolCall` 守卫挡住包装面之外的工具；opt-in
 - shell `-c` 包装（P1.1）：短名与绝对路径的 `bash|sh|zsh|dash`（含 `env`、`-lc` / `-cl`、`--noprofile` / `--norc` 等非取值 flag）→ 整段 `-c` 进不良模式；`-c` 串内含 `$` 等 → deny
 - shell `-c` 包装（P1.2）：取值 flag `-o`/`-O`/`+o`/`+O`/`--rcfile`/`--init-file`；`ash`/`ksh`/`busybox`；相对 `./bash`/`../bin/sh`；空格分隔的 `command|builtin|exec`（含 `command -p`）前缀
 
-因此路径闸不能理解成「任意 bash 间接 / 任意 `-c` / 任意 argv / 任意解释器都已证明」。已知仍可能 **ALLOW** 的缺口（已接受，暂不处理）：
+因此路径闸拦不住任意 bash 间接、任意 `-c`、任意 argv、任意解释器。已知仍可能 **ALLOW** 的缺口：
 
 | 形态 | 说明 |
 | --- | --- |
@@ -78,9 +78,9 @@ emit `policy.denied` 且不调用原工具。无密封 → 不包装、不误伤
 
 **已覆盖：** 经 WorkflowAgent 组装并成功交给 session 的 customTools 表（含
 createCodingTools 的 read/bash/…、options.tools、systemTools、structured_output）。
-`sessionOptions.customTools` 不能盖掉该包装表（钉在 spread 之后）。
+`sessionOptions.customTools` 不能盖掉该包装表（固定在 spread 之后）。
 
-**未覆盖（勿理解为已证明）：**
+**未覆盖：**
 - 包装前泄漏的原始 `ToolDefinition` 引用（宿主代码直接调用，调用方责任）
 - 嵌套 `ctx.executeTool`（走 session 私有 `_beforeToolCall`，不经 P3 守卫；目标是已包装工具时仍会被拦，目标是 `registerTool` / 宿主 MCP 工具时拦不住）
 - 任意 `execute` 入口 / 任意绕过 session customTools 的旁路
@@ -89,11 +89,11 @@ createCodingTools 的 read/bash/…、options.tools、systemTools、structured_o
 
 ## P3 — Path B 旁路守卫（`tool-surface.ts`）
 
-1. **钉死绑定：** `maybeWrapToolsForActiveSeal` 把 ALS 绑定放进包装闭包，`execute` 期优先用它；离开 ALS 或 AgentTool 没有 ctx 时不再落到「无绑定放行」。
+1. **固定绑定：** `maybeWrapToolsForActiveSeal` 把 ALS 绑定放进包装闭包，`execute` 期优先用它；离开 ALS 或 AgentTool 没有 ctx 时不再落到「无绑定放行」。
 2. **工具面守卫：** `createAgentSession` 返回后、首次 `prompt` 前，经 accessor 在 `session.agent.beforeToolCall` 最前面装守卫：调用名不在「已包装 customTools」集合里 → `block` + `policy.denied`，并尽量从已启用列表里摘掉。之后对 `agent.beforeToolCall` 的赋值只换内层 hook，摘不掉守卫。缺 `session.agent` / 装失败 / 重复安装 → 抛错（fail-closed）。
 3. **已包装的定义：** 集合只认通过 `isPathBWrapped` 的 customTools；会话能给出注册表定义（`getToolDefinition`）时，还要求注册表里那个名字对应的定义本身带包装标记，否则剔除。会话缺该方法或该名字未注册 → 跳过复核并 `console.warn`（报告里 `registryUnconfirmed`），退回仅按已包装 customTools 名字信任。
-4. **会被挡住的有：** `registerTool` 注册的工具、宿主 MCP 工具、未被 customTools 覆盖的内置工具（真 `AgentSession` 上实测：customTools 缺 `bash` 时内置 `bash/edit/write` 仍 active，守卫会摘除并拒绝）。同名的 `registerTool` 不会覆盖已包装的 customTools（SDK 1.2.0 的注册顺序，有单测钉住）。
-5. **`baseToolsOverride`：** pi SDK 1.2.0 的 `createAgentSession` **不转发**该字段，等于无效；它的键**不计入**已覆盖集合，同名内置工具照样被守卫拒绝。`sealBaseToolsOverride` 只对会转发该字段的宿主工厂有意义（按 record key 钉名并包 `execute`）；`runner` 会对「不在已包装面内」的 override 键 `console.warn`。
+4. **会被挡住的有：** `registerTool` 注册的工具、宿主 MCP 工具、未被 customTools 覆盖的内置工具（customTools 缺 `bash` 时内置 `bash/edit/write` 仍可能 active，守卫会摘除并拒绝）。同名的 `registerTool` 不会覆盖已包装的 customTools（SDK 1.2.0 的注册顺序）。
+5. **`baseToolsOverride`：** pi SDK 1.2.0 的 `createAgentSession` **不转发**该字段，等于无效；它的键**不计入**已覆盖集合，同名内置工具照样被守卫拒绝。`sealBaseToolsOverride` 只对会转发该字段的宿主工厂有意义（按 record key 固定名字并包 `execute`）；`runner` 会对「不在已包装面内」的 override 键 `console.warn`。
 
 **限制：** 嵌套 `ctx.executeTool` 不经守卫（目标是 `registerTool` / 宿主 MCP 工具时拦不住）；宿主直接持有的原始工具引用不受约束；守卫只判「是否在已包装面内」，内容判定仍由 Path A/B 的 `evaluateSealedToolCall` 负责；`isSensitivePath` 是词法名单（覆盖 `.env*`、`.ssh`、`.gnupg`、`.git/config`、`.git/hooks`、`.npmrc`、`.netrc`、`.git-credentials`、`id_rsa` / `id_dsa` / `id_ecdsa` / `id_ed25519` 开头的私钥名（任意后缀，只放行 `.pub`；`id_rsa_test.go` 一类也会被拒）、`.aws/credentials`），名单外的凭据文件不算敏感；这份名单对所有密封运行生效（Path A/B 的默认非沙箱路径也一样），不只是工具沙箱。
 
@@ -115,13 +115,13 @@ createCodingTools 的 read/bash/…、options.tools、systemTools、structured_o
 
 **`read` / `write` / `edit`：** 宿主进程内 realpath 限根（读：读写根；写 / 编辑：写根），realpath 或原路径命中敏感判定即拒；写 / 编辑 / mkdir 还拒绝根以下任意深度含 `.git` / `.husky` / `.githooks` 路径段的目标（大小写不敏感；含 `.git/modules/**`；读不受此限）；打开用 `O_NOFOLLOW | O_NONBLOCK`，非常规文件（FIFO 等）拒；写 / 编辑先不截断、`fstat` 通过且 `nlink==1` 才截断写入。拒绝时 emit `policy.denied`。
 
-**诚实上限：**
+**限制：**
 - `subprocess` 没有 OS 级文件系统 / 网络隔离，同 UID 命令可读 cwd 之外的路径、发起网络；它只是受限 env 的子进程，**不是**隔离边界。
-- 清扫只覆盖同进程组：`setsid` / `setsid -f` / 双 fork 脱离的后台进程会存活（有测试固定这一点）；exit 后超过 grace 才产生的后台输出会丢。
+- 清扫只覆盖同进程组：`setsid` / `setsid -f` / 双 fork 脱离的后台进程会存活；exit 后超过 grace 才产生的后台输出会丢。
 - `container` 的写根是 rw 挂载，容器内写入**落在宿主磁盘上**；只读叠加只覆盖已存在、深度 ≤ 6 的 `.git`/`.husky`/`.githooks`（深度 > 6 只告警、不保护），更深的嵌套、`node_modules/.husky`、容器内新建的 `.git`（如 `git init` 写出 `.git/config`）不在其内；`package.json` scripts、`Makefile`、`.vscode`、`.envrc`、CI 配置仍可写；根内 `.env` 在容器里可见。`.git` 叠只读后，容器内 `git commit` 等写操作会失败。
 - 容器根校验是**有限名单**（精确 + 前缀 + `$HOME` 下的凭据目录），不在名单里的敏感目录（`/mnt` 下的盘、`~/Documents` 等）不会被拦；根来自已密封的 TaskPolicy，这是纵深防御，不是对敏感目录的完整拦截。写根内宿主预先建的硬链接（指向根外同盘文件）在容器里可读、可写穿。`DOCKER_HOST` 指向远端 daemon 时，挂载路径按远端主机解析。
 - 容器网络一律是 `none`；TaskPolicy 里写了 `public-http` / `allowlist` 也放不开（没有代理实现），实际比策略更严。不限磁盘写入量（`/tmp` tmpfs 256m 除外）。
-- 容器路径在 docker 26.1.5（rootful dockerd、vfs、cgroup v2、`--iptables=false`）上跑过 `tests/provable-dispatch-p3-live-docker.test.ts`；rootless docker / podman / Docker Desktop / 远端 daemon 没验证。网络只验证了「容器内没有外部网卡」，没有在有外网的宿主上做对照。
+- 容器路径的验证环境：docker 26.1.5（rootful dockerd、vfs、cgroup v2、`--iptables=false`），见 `tests/provable-dispatch-p3-live-docker.test.ts`；rootless / podman / Docker Desktop / 远端 daemon 未验证。网络只验证了「容器内没有外部网卡」。
 - 读写类工具是宿主进程内限根，不是子进程执行；realpath 检查与 open 之间有目录级竞态（`O_NOFOLLOW` 只管最后一段）；读不拒 `nlink>1`（pnpm 式硬链接依赖树会误伤），硬链接可能读到同盘根外文件内容。
 - 沙箱模式下保留的宿主构造期基础工具：`grep`/`find`/`ls` 直接拒绝；其它名字（非 `read`/`bash`/`write`/`edit`）仍在宿主进程内执行，只经 Path B 词法判定，symlink 可越根。
 - 嵌套 `ctx.executeTool` 与宿主持有的原始工具引用不在 P3 守卫范围；`isSensitivePath` 是词法名单，名单外的凭据文件不拦（同第一条限制）。
@@ -134,7 +134,7 @@ createCodingTools 的 read/bash/…、options.tools、systemTools、structured_o
 无匹配扩展 / 无 `tool_call` → `WorkflowError` fail-closed。
 
 **已覆盖：** 受管 `agent()` 路径上「gate 文件可被宿主 loader 加载且注册 handler」。  
-**未覆盖（勿理解为已证明）：** 带真 LLM 的完整 `agent()` 回合 / 全会话 E2E；loader 探针过关 ≠ 磁盘上的 gate 源码完整可信（供应链另论）；工厂 mock 仍作快检，**不等于**「子会话已加载」。
+**未覆盖：** 带真 LLM 的完整 `agent()` 回合 / 全会话 E2E；loader 探针过关 ≠ 磁盘上的 gate 源码完整可信；工厂 mock 仍作快检，**不等于**「子会话已加载」。
 
 ## 依赖
 
