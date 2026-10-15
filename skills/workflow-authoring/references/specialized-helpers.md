@@ -86,3 +86,19 @@ await manager.resume(runId, { checkpointId: "push-branch-1" });
 - `resume` requires the exact `checkpointId`; it refuses when the point has an unresolved state and no ID is given. The response is journaled before the script continues, so a later replay returns the same value.
 - An unreplied checkpoint is a **run-level pause**, so a script must not catch the suspension to do other work — the pause holds inside helpers too.
 - This overload needs no foreground UI (unlike the dialog forms above), and it neither displays a confirmation nor grants permission to perform external actions.
+
+## waitForSignal
+
+Block the script until a matching signal is delivered for **this run** in the same host process.
+
+```js
+const s = await waitForSignal("continue", { timeoutMs: 600_000 });
+// s.name, s.payload?, s.at
+```
+
+Deliver with `/workflows signal <runId> <name> [json]` or `workflow_control` action `signal` (run must be `running` or `paused`; unknown run id does not create a bus).
+
+- **DW in-process only** — not Pi `waitForEvent`, not cross-machine durable sleep; process exit drops the bus.
+- Optional `timeoutMs` rejects with `AGENT_TIMEOUT`; run abort rejects with the run's abort.
+- Payload must be JSON-serializable and ≤ 8KB on the control path.
+

@@ -14,7 +14,7 @@ Load this skill when the workflow's JavaScript code changes. Running an existing
 Read only the parts the current task needs:
 
 - **Write or edit:** start with [runtime](references/runtime.md). See [pattern selection](references/pattern-selection.md) for topology, [lifecycle](references/lifecycle.md) for limits or resume, and [focused recipes](references/focused-recipes.md) for concrete scenarios.
-- **Helpers:** read [quality helpers](references/quality-helpers.md) only for `verify` or `judgePanel`, the [retry helper](references/retry-helper.md) only for `retry`, and [specialized helpers](references/specialized-helpers.md) only for `completenessCheck`, `loopUntilDry`, `gate`, or `checkpoint`.
+- **Helpers:** read [quality helpers](references/quality-helpers.md) only for `verify` or `judgePanel`, the [retry helper](references/retry-helper.md) only for `retry`, and [specialized helpers](references/specialized-helpers.md) only for `completenessCheck`, `loopUntilDry`, `gate`, `checkpoint`, or `waitForSignal`.
 - **Review:** use the [review checklist](references/review.md), plus only the matching [quality](references/quality-helpers.md) or [specialized](references/specialized-helpers.md) helper contracts.
 - **Debug:** use the [debugging map](references/debugging.md).
 - **Selectors:** read [registry ownership](references/registry-ownership.md) before `model` / `tier` / phase models / `agentType`. Use environment-specific names only when the context supplies them. (`user_id` frontmatter and other agentType fields: same page.)

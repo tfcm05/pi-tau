@@ -6,7 +6,7 @@
 |---|---|
 | `display/` | 快照 → 文本行 / 界面部件 / 工具输出；token 与费用的展示口径 |
 | `delivery/` | 后台运行结果按会话路由投递回*发起*会话（pending 标记 + ACK + 重试） |
-| `navigator/` | `/workflows` 交互浮层：浏览运行/阶段/agent 详情，暂停/停止/重启/保存/重命名/删除 |
+| `navigator/` | `/workflows` 交互浮层：浏览运行/阶段/agent 详情，暂停/停止/重启/保存/重命名/删除；Studio 时间轴与 DW Fork-from-journal |
 | `panel.ts` | 输入框下方的实时任务面板（`installTaskPanel`），并再导出 delivery API |
 
 无目录级 `index.ts`：`src/index.ts` 直接经 `ui/display/index.js`、`ui/panel.js`、`ui/navigator/index.js` 三处汇总导出。

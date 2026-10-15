@@ -5,7 +5,7 @@ import type { ThemeLike } from "../display/index.js";
 import type { NavigatorModel } from "./model.js";
 import { renderPhasesAgents, twoPaneHeader } from "./render-frame.js";
 import { NavigatorTextRenderCache } from "./render-cache.js";
-import { renderDetailView, renderRunsView, renderSavedDetailView, type ViewContext } from "./render-views.js";
+import { renderDetailView, renderRunsView, renderSavedDetailView, renderTimelineView, type ViewContext } from "./render-views.js";
 import type { NavigatorState } from "./state.js";
 import type { NavigatorSnapshot } from "./types.js";
 
@@ -66,6 +66,8 @@ export function renderNavigatorFrame(
     renderDetailView(ctx);
   } else if (state.kind === "savedDetail" && state.savedName) {
     renderSavedDetailView(ctx);
+  } else if (state.kind === "timeline" && state.runId) {
+    renderTimelineView(ctx);
   }
 
   if (state.mode === "confirm") {
@@ -106,11 +108,14 @@ function footerHint(
     case "savedDetail":
       parts.push("↑/↓ 移动", "PgUp/PgDn 翻页", "g/G 末尾", "esc 返回", "r 重命名", "x 删除");
       break;
+    case "timeline":
+      parts.push("↑/↓ 滚动", "f Fork-from-journal", "esc 返回");
+      break;
     case "runs": {
       const item = state.currentItem(snapshot ?? model.visible(state.filter));
       parts.push("↑/↓ 选择", "/ 过滤", "enter 打开", "esc 返回");
       if (item?.kind === "run") {
-        parts.push("p 暂停", "x 停止", "r 重启", "s 保存");
+        parts.push("p 暂停", "x 停止", "r 重启", "s 保存", "T 时间轴", "f Fork");
       } else if (item?.kind === "saved") {
         parts.push("r 重命名", "x 删除");
       }

@@ -338,6 +338,17 @@ const capabilities: readonly CapabilityDescriptor[] = [
     ],
     evidence: ["tests/checkpoint.test.ts", "tests/workflow-manager.test.ts", "tests/workflow-control-tool.test.ts"],
   }),
+  runtimeGlobal("waitForSignal", {
+    transport: RuntimeTransport.RPC,
+    signature: "waitForSignal(name: string, options?: { timeoutMs?: number }) => Promise<{ name: string; payload?: unknown; at: string }>",
+    discovery: DiscoveryPlacement.WORKFLOW_AUTHORING_SKILL,
+    constraints: [
+      "DW in-process only: not Pi waitForEvent; not cross-machine durable sleep",
+      "signals are buffered per runId in the host process; delivery via workflow_control action signal or /workflows signal",
+      "aborts with the run AbortSignal; optional timeoutMs rejects with AGENT_TIMEOUT",
+    ],
+    evidence: ["tests/provable-dispatch-p1.test.ts"],
+  }),
   runtimeGlobal("log", { transport: RuntimeTransport.RPC, signature: "log(message) => void" }),
   runtimeGlobal("phase", {
     transport: RuntimeTransport.RPC,

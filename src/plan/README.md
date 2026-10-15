@@ -19,7 +19,7 @@ artefact/               产物与一等交接（见 artefact/README.md）
   sync → materialize → PlanDispatchPackage
 
 parse/                  Tasks / ASK / CHOOSE 文本解析 + 提示词
-policy/                 仅罩规划主会话的 bash / write
+policy/                 仅罩规划主会话的 bash / write（≠ src/policy 子代理闸）
 ui.ts                   交互弹窗
 ```
 
@@ -43,8 +43,8 @@ WorkflowManager.startInBackground(script, args, { tokenBudget, maxAgents })
 
 ## 信任边界
 
-- 两道闸门（bash / write）**只罩规划主会话**；分发出去的子代理按工作流自己的工具集跑。
-- `/plan unlock`（别名 `permission`）不跨 resume/reload 保持。
+- 两道闸门（bash / write）**只罩规划主会话**；分发出去的子代理走 [`../policy/`](../policy/README.md) 的 Capsule / TaskPolicy（Provable Dispatch），**不是** plan bash/write 白名单。
+- `/plan unlock`（别名 `permission`）**仅主会话**：放开规划会话的 bash/写入钩子；**不**写入子代理 TaskPolicy，也没有 `inherit-unlock`。resume/reload 后不保持。
 - 无 UI 默认不分发；`PI_PLAN_HEADLESS_AUTO_DISPATCH=1` 才按当前 rev 自动批准。
 - 有 UI 时必须点中当前 `planId@rev`，不会静默 `DISPATCH_NOW`。
 
