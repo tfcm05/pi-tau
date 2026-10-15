@@ -2,9 +2,14 @@
  * P3 Path B 旁路收口：密封期间模型可调用的工具面必须是「已包装表」的子集。
  *
  * 覆盖：
- * - `baseToolsOverride`（宿主工厂可能消费）：按 key 钉名并包 execute，绑定钉进闭包。
  * - registerTool / 宿主 MCP / 未包装内置：agent 循环最前面的 `beforeToolCall` 守卫按**注册名**
  *   fail-closed 拒绝（不在已包装表里就 block），并尽力从 active 列表摘除。
+ *   「已包装」只认 customTools 里通过 `isPathBWrapped` 的项；若会话能给出注册表定义，
+ *   还要求注册表里该名字对应的定义本身带包装标记，否则从覆盖集合剔除。
+ * - `baseToolsOverride`：**不进覆盖集合**。pi SDK 1.2.0 的 `createAgentSession` 不转发该字段
+ *   （内置 bash 照旧 active、未包装）；按名字信任它会骗过守卫。`sealBaseToolsOverride` 只对会转发
+ *   该字段的宿主工厂有意义（包装 + 钉名）；这类宿主上同名工具若不在已包装 customTools 里，
+ *   仍会被守卫拒绝（fail-closed，宁可误拒）。
  *
  * 硬上限（不写成已证明）：
  * - 守卫挂在 `session.agent.beforeToolCall`；`ctx.executeTool` 嵌套调用走 session 私有
@@ -60,12 +65,9 @@ export function sealBaseToolsOverride(
   return { tools, names: Object.keys(tools) };
 }
 
-/** 已包装表里的注册名集合（未包装的不算覆盖）。 */
-export function coveredToolNames(
-  wrapped: readonly AnyTool[],
-  baseOverrideNames: readonly string[] = [],
-): Set<string> {
-  const out = new Set<string>(baseOverrideNames);
+/** 已包装 customTools 的注册名集合（未包装的不算覆盖；不含 baseToolsOverride 键）。 */
+export function coveredToolNames(wrapped: readonly AnyTool[]): Set<string> {
+  const out = new Set<string>();
   for (const t of wrapped) {
     if (isPathBWrapped(t)) out.add(t.name);
   }
@@ -78,6 +80,7 @@ type GuardableAgent = {
 
 type GuardableSession = {
   agent?: unknown;
+  getToolDefinition?: (name: string) => unknown;
   getActiveToolNames?: () => string[];
   setActiveToolsByName?: (names: string[]) => void;
 };
@@ -128,7 +131,7 @@ export function installSealedToolSurfaceGuard(
   }
   if (guardedAgents.has(agent)) {
     throw new WorkflowError(
-      "provable dispatch P3: tool-surface guard already installed on this agent",
+      "provable dispatch P3: tool-surface guard already installed on this agent (a cached/reused session cannot be re-guarded; create a fresh session per agent())",
       WorkflowErrorCode.AGENT_EXECUTION_ERROR,
       { recoverable: false },
     );
@@ -136,6 +139,18 @@ export function installSealedToolSurfaceGuard(
 
   const { binding } = options;
   const covered = new Set(options.covered);
+  // 注册表确认：会话里该名字的定义若不是已包装对象（被别的来源顶替），不再信任该名字。
+  if (typeof s.getToolDefinition === "function") {
+    for (const name of [...covered]) {
+      let def: unknown;
+      try {
+        def = s.getToolDefinition(name);
+      } catch {
+        def = undefined;
+      }
+      if (def !== undefined && !isPathBWrapped(def)) covered.delete(name);
+    }
+  }
   let inner = agent.beforeToolCall;
 
   const guard = async (context: any, signal?: AbortSignal) => {

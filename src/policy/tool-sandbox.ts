@@ -1,34 +1,46 @@
 /**
  * P3 工具级沙箱（opt-in）：密封 TaskPolicy 下，bash/read/write/edit 的**执行体**可改走
- * 隔离子进程 / 容器，而不是宿主进程内直接跑。经 SDK 的 `operations` 缝接入
+ * 受限子进程 / 容器，而不是宿主进程内直接跑。经 SDK 的 `operations` 缝接入
  * （`createCodingTools(cwd, { bash: { operations }, … })`），保留原工具的截断/渲染语义。
  *
- * - bash `subprocess`：独立进程组；env 走 allowlist（`buildOrchestratorChildEnv`，不带宿主密钥）；
- *   HOME/TMPDIR 指向一次性空目录；cwd 必须 realpath 落在 sealed readRoot∪writeRoot 内；
- *   超时/abort/输出超限杀整组；命令退出后清扫进程组（不留后台残留）。
+ * - bash `subprocess`：**受限 env 的子进程，不是隔离边界**。独立进程组；env 走 allowlist
+ *   （`buildOrchestratorChildEnv`，不带宿主密钥）；HOME/TMPDIR 指向一次性空目录；cwd 必须 realpath
+ *   落在 sealed readRoot∪writeRoot 内；超时/abort/输出超限杀整组；缺省有限 wall timeout。
+ *   命令 `exit` 后给 stdio 短 grace，再尽力清扫同进程组并销毁管道（所以 `cmd &` 不会拖住 exec）。
  * - bash `container`：`docker run --network none --pull=never --cap-drop ALL --read-only`，
- *   仅挂 sealed 根（writeRoot rw / readRoot ro）。缺 docker / 缺本地镜像 → fail-closed，不降级。
- * - read/write/edit：宿主进程内 realpath 根约束 + O_NOFOLLOW 打开（挡 symlink 逃逸；
- *   词法 `pathUnderRoots` 看不到符号链接）。**不在子进程里执行**——这是约束，不是进程隔离。
+ *   仅挂 sealed 根（writeRoot rw / readRoot ro），`.git` / `.husky` / `.githooks` 叠只读。
+ *   缺 docker / 缺本地镜像 / 根路径不合格 → fail-closed，不降级。
+ * - read/write/edit：宿主进程内 realpath 根约束 + O_NOFOLLOW|O_NONBLOCK 打开 + 常规文件检查
+ *   （挡 symlink 逃逸、FIFO 挂起）；写/编辑额外拒 `nlink>1`（硬链接写穿）。
+ *   **不在子进程里执行**——这是约束，不是进程隔离。
  *
  * 硬上限（不写成已证明）：
- * - subprocess 模式没有 OS 级文件系统/网络隔离：同 uid 的命令仍能访问 cwd 之外的路径、发起网络；
+ * - subprocess 没有 OS 级文件系统/网络隔离：同 uid 的命令仍能访问 cwd 之外的路径、发起网络；
  *   拦截靠 Path A/B 的词法判定 + 本文件的 cwd/env/HOME 约束。要真隔离用 container。
- * - container 挂载的是整根目录：根内的敏感文件（如 .env）在容器内仍可见，只靠词法闸拦。
+ * - subprocess 清扫只覆盖**同进程组**：`setsid` / `setsid -f` / 双 fork 脱离的后台进程会存活
+ *   （我们只销毁自己这端的管道，不再等它）。真要杜绝残留只能 container / cgroup。
+ * - container 把 writeRoot 以 rw 挂进去：容器内命令的写入**会落到宿主磁盘**。即使 `.git`、
+ *   `.husky`、`.githooks` 叠了只读，仍可写 `package.json` scripts、`Makefile`、`.vscode`、
+ *   `.envrc`、CI 配置等宿主之后会执行的文件；`.env` 等根内敏感文件在容器内也可见。
+ *   容器隔离的是 env / 网络 / 根以外的宿主路径，不是「容器内写入对宿主无副作用」。
+ *   `.git` 叠只读意味着容器内 `git commit` 等写操作会失败。
  * - container 网络恒 none，比 net=public-http/allowlist 更严（无代理实现，不能精确放行）。
+ *   DOCKER_HOST 指向远端 daemon 时，`-v` 路径按远端主机解析。
+ * - baseToolsOverride 不在本模块范围；pi SDK 1.2.0 不转发它（见 tool-surface.ts）。
  * - realpath 校验与 open 之间存在目录级竞态（O_NOFOLLOW 只管最后一段）。
+ * - 读不拒 `nlink>1`（pnpm 等硬链接依赖树会误伤）；硬链接读可读到同盘根外文件内容。
  * - 同一目录下 bash 与 fs 工具共享磁盘；沙箱不提供事务/回滚。
  */
 
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { constants as fsConstants, existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { constants as fsConstants, existsSync, lstatSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { access, mkdir, open } from "node:fs/promises";
-import { constants as osConstants, tmpdir } from "node:os";
+import { constants as osConstants, homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import type { BashOperations, EditOperations, ReadOperations, WriteOperations } from "@earendil-works/pi-coding-agent";
 import { WorkflowError, WorkflowErrorCode } from "../infra/runtime/errors.js";
-import { buildOrchestratorChildEnv, probeDockerAvailable } from "../workflow/process-sandbox.js";
+import { buildOrchestratorChildEnv, dockerClientEnv, probeDockerAvailable } from "../workflow/process-sandbox.js";
 import { emitPolicyDenied, type PolicySealBinding } from "./bind.js";
 import { loadVerifiedSealedPolicy } from "./decide.js";
 import { isSensitivePath } from "./enforce.js";
@@ -41,6 +53,12 @@ export type ActiveToolSandboxMode = Exclude<ToolSandboxMode, "off">;
 export const SANDBOXED_TOOL_NAMES = ["bash", "read", "write", "edit"] as const;
 
 const DEFAULT_MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
+/** 调用方没给 timeout 时的 wall 上限（SDK 工具本身无默认超时；沙箱不允许无限挂）。 */
+const DEFAULT_WALL_TIMEOUT_SEC = 600;
+/** 命令 exit 后等 stdio 排空的时间；之后清扫进程组并销毁管道。 */
+const EXIT_STDIO_GRACE_MS = 250;
+/** 容器内叠只读的宿主可执行目录（root 下一级）。 */
+const PROTECTED_ENTRIES = [".git", ".husky", ".githooks"] as const;
 const DEFAULT_IMAGE = "node:20-bookworm-slim";
 
 function modeError(message: string): WorkflowError {
@@ -91,6 +109,8 @@ export interface ToolSandboxContext {
   writeRoots: string[];
   image: string;
   maxOutputBytes: number;
+  /** 调用方未给 timeout 时的上限（秒）。 */
+  defaultTimeoutSec: number;
 }
 
 /** 解析到最近存在祖先的 realpath，再拼回不存在的尾段（写新文件用）。 */
@@ -127,13 +147,14 @@ export function createToolSandboxContext(options: {
   binding: PolicySealBinding;
   image?: string;
   maxOutputBytes?: number;
+  defaultTimeoutSec?: number;
 }): ToolSandboxContext {
   const loaded = loadVerifiedSealedPolicy(options.binding, "tool-sandbox");
   if (!loaded.ok) throw modeError(loaded.reason);
   const policy = loaded.sealed.policy;
   const base = options.binding.cwd;
   const toReal = (r: string) => realpathLoose(isAbsolute(r) ? normalize(r) : resolve(base, r));
-  return {
+  const ctx: ToolSandboxContext = {
     mode: options.mode,
     binding: options.binding,
     policy,
@@ -145,7 +166,11 @@ export function createToolSandboxContext(options: {
       process.env.DW_ORCHESTRATOR_DOCKER_IMAGE ??
       DEFAULT_IMAGE,
     maxOutputBytes: options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES,
+    defaultTimeoutSec: options.defaultTimeoutSec ?? DEFAULT_WALL_TIMEOUT_SEC,
   };
+  // 容器模式：根路径不合格就在装配期失败，而不是等到第一次 exec。
+  if (ctx.mode === "container") computeContainerMounts(ctx);
+  return ctx;
 }
 
 function deny(ctx: ToolSandboxContext, toolName: string, reason: string): never {
@@ -189,22 +214,30 @@ function confine(
 // read / write / edit：realpath 约束 + O_NOFOLLOW
 // ---------------------------------------------------------------------------
 
-async function readNoFollow(real: string): Promise<Buffer> {
-  const fh = await open(real, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+async function readNoFollow(ctx: ToolSandboxContext, toolName: string, real: string): Promise<Buffer> {
+  // O_NONBLOCK：FIFO 不会把宿主线程挂在 open 上；随后 fstat 拒非常规文件。
+  const fh = await open(real, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
   try {
+    const st = await fh.stat();
+    if (!st.isFile()) deny(ctx, toolName, `not a regular file (${real})`);
     return await fh.readFile();
   } finally {
     await fh.close();
   }
 }
 
-async function writeNoFollow(real: string, content: string): Promise<void> {
+async function writeNoFollow(ctx: ToolSandboxContext, toolName: string, real: string, content: string): Promise<void> {
+  // 先不带 O_TRUNC：fstat 通过（常规文件、nlink==1）后再截断，避免硬链接写穿前就清空外部文件。
   const fh = await open(
     real,
-    fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC | fsConstants.O_NOFOLLOW,
+    fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK,
     0o666,
   );
   try {
+    const st = await fh.stat();
+    if (!st.isFile()) deny(ctx, toolName, `not a regular file (${real})`);
+    if (st.nlink > 1) deny(ctx, toolName, `write target has multiple hard links (${real})`);
+    await fh.truncate(0);
     await fh.writeFile(content, "utf8");
   } finally {
     await fh.close();
@@ -214,14 +247,15 @@ async function writeNoFollow(real: string, content: string): Promise<void> {
 export function createConfinedReadOperations(ctx: ToolSandboxContext): ReadOperations {
   const roots = [...ctx.readRoots, ...ctx.writeRoots];
   return {
-    readFile: async (p) => readNoFollow(confine(ctx, "read", p, roots, "readRoot")),
+    readFile: async (p) => readNoFollow(ctx, "read", confine(ctx, "read", p, roots, "readRoot")),
     access: async (p) => access(confine(ctx, "read", p, roots, "readRoot"), fsConstants.R_OK),
   };
 }
 
 export function createConfinedWriteOperations(ctx: ToolSandboxContext): WriteOperations {
   return {
-    writeFile: async (p, content) => writeNoFollow(confine(ctx, "write", p, ctx.writeRoots, "writeRoot"), content),
+    writeFile: async (p, content) =>
+      writeNoFollow(ctx, "write", confine(ctx, "write", p, ctx.writeRoots, "writeRoot"), content),
     mkdir: async (dir) => {
       await mkdir(confine(ctx, "write", dir, ctx.writeRoots, "writeRoot"), { recursive: true });
     },
@@ -230,8 +264,9 @@ export function createConfinedWriteOperations(ctx: ToolSandboxContext): WriteOpe
 
 export function createConfinedEditOperations(ctx: ToolSandboxContext): EditOperations {
   return {
-    readFile: async (p) => readNoFollow(confine(ctx, "edit", p, ctx.writeRoots, "writeRoot")),
-    writeFile: async (p, content) => writeNoFollow(confine(ctx, "edit", p, ctx.writeRoots, "writeRoot"), content),
+    readFile: async (p) => readNoFollow(ctx, "edit", confine(ctx, "edit", p, ctx.writeRoots, "writeRoot")),
+    writeFile: async (p, content) =>
+      writeNoFollow(ctx, "edit", confine(ctx, "edit", p, ctx.writeRoots, "writeRoot"), content),
     access: async (p) =>
       access(confine(ctx, "edit", p, ctx.writeRoots, "writeRoot"), fsConstants.R_OK | fsConstants.W_OK),
   };
@@ -268,7 +303,81 @@ function exitCodeOf(code: number | null, signal: NodeJS.Signals | null): number 
   return 1;
 }
 
-/** 容器内 shell 参数（纯函数，便于断言）。 */
+const WIDE_MOUNT_ROOTS = new Set([
+  "/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib32", "/lib64", "/opt",
+  "/proc", "/root", "/run", "/sbin", "/srv", "/sys", "/usr", "/var",
+]);
+
+export interface ContainerMount {
+  src: string;
+  dst: string;
+  mode: "rw" | "ro";
+}
+
+function assertMountRoot(root: string): void {
+  // `-v src:dst:mode` 以 `:` 分段、以 `,` 分选项；换行/NUL/引号不可能是合法工作目录。
+  if (!isAbsolute(root) || /[:,\0\r\n"]/.test(root)) {
+    throw modeError(`container mount root not allowed (must be absolute without ':' ',' quotes/newlines): ${JSON.stringify(root)}`);
+  }
+  if (WIDE_MOUNT_ROOTS.has(root)) {
+    throw modeError(`container mount root too broad: ${root}`);
+  }
+  const tmp = (() => {
+    try {
+      return realpathSync(tmpdir());
+    } catch {
+      return tmpdir();
+    }
+  })();
+  if (root === tmp) throw modeError(`container mount root too broad: ${root}`);
+  let home: string | undefined;
+  try {
+    home = realpathSync(homedir());
+  } catch {
+    home = undefined;
+  }
+  if (home && (root === home || home.startsWith(`${root}${sep}`))) {
+    throw modeError(`container mount root would expose HOME (${root})`);
+  }
+}
+
+/** 校验根并算出 -v 列表：writeRoot rw、readRoot ro、宿主可执行目录叠 ro。不合格即抛（fail-closed）。 */
+export function computeContainerMounts(ctx: ToolSandboxContext): ContainerMount[] {
+  const mounts: ContainerMount[] = [];
+  const seen = new Set<string>();
+  for (const root of ctx.writeRoots) {
+    assertMountRoot(root);
+    if (seen.has(root)) continue;
+    seen.add(root);
+    mounts.push({ src: root, dst: root, mode: "rw" });
+  }
+  for (const root of ctx.readRoots) {
+    assertMountRoot(root);
+    if (seen.has(root) || underAny(root, ctx.writeRoots)) continue;
+    seen.add(root);
+    mounts.push({ src: root, dst: root, mode: "ro" });
+  }
+  // 只对 rw 根叠加：容器内改这些会在宿主下次 git/husky 运行时变成宿主侧执行。
+  for (const root of ctx.writeRoots) {
+    for (const entry of PROTECTED_ENTRIES) {
+      const p = join(root, entry);
+      let st;
+      try {
+        st = lstatSync(p);
+      } catch {
+        continue;
+      }
+      if (st.isSymbolicLink()) {
+        throw modeError(`container: protected entry is a symlink (${p}); refusing to mount`);
+      }
+      assertMountRoot(p);
+      mounts.push({ src: p, dst: p, mode: "ro" });
+    }
+  }
+  return mounts;
+}
+
+/** 容器内 shell 参数（便于断言）。根不合格抛错。 */
 export function buildToolContainerArgs(options: {
   ctx: ToolSandboxContext;
   cwd: string;
@@ -300,17 +409,7 @@ export function buildToolContainerArgs(options: {
   const gid = options.gid ?? (typeof process.getgid === "function" ? process.getgid() : undefined);
   if (uid !== undefined && gid !== undefined) args.push("--user", `${uid}:${gid}`);
 
-  const mounted = new Set<string>();
-  for (const root of ctx.writeRoots) {
-    if (mounted.has(root)) continue;
-    mounted.add(root);
-    args.push("-v", `${root}:${root}:rw`);
-  }
-  for (const root of ctx.readRoots) {
-    if (mounted.has(root) || underAny(root, ctx.writeRoots)) continue;
-    mounted.add(root);
-    args.push("-v", `${root}:${root}:ro`);
-  }
+  for (const m of computeContainerMounts(ctx)) args.push("-v", `${m.src}:${m.dst}:${m.mode}`);
   args.push(
     "-w",
     options.cwd,
@@ -336,13 +435,12 @@ export function createSandboxedBashOperations(
   return {
     exec: async (command, cwd, { onData, signal, timeout }) => {
       if (signal?.aborted) throw new Error("aborted");
-      let timeoutMs: number | undefined;
-      if (timeout !== undefined) {
-        if (!Number.isFinite(timeout) || timeout <= 0) {
-          throw new Error("Invalid timeout: must be a finite number of seconds");
-        }
-        timeoutMs = timeout * 1000;
+      if (timeout !== undefined && (!Number.isFinite(timeout) || timeout <= 0)) {
+        throw new Error("Invalid timeout: must be a finite number of seconds");
       }
+      // 没给 timeout 也要有限上限（SDK 工具默认无超时；沙箱不允许无限挂）。
+      const effectiveTimeoutSec = timeout ?? ctx.defaultTimeoutSec;
+      const timeoutMs = effectiveTimeoutSec * 1000;
       const roots = [...ctx.readRoots, ...ctx.writeRoots];
       const realCwd = confine(ctx, "bash", cwd, roots, "cwd");
 
@@ -359,7 +457,7 @@ export function createSandboxedBashOperations(
             "docker",
             buildToolContainerArgs({ ctx, cwd: realCwd, command, name: containerName }),
             {
-              env: { PATH: process.env.PATH ?? "/usr/bin:/bin" },
+              env: dockerClientEnv(),
               stdio: ["ignore", "pipe", "pipe"],
               detached: true,
             },
@@ -386,7 +484,7 @@ export function createSandboxedBashOperations(
       const stop = () => {
         if (ctx.mode === "container") {
           try {
-            spawnFn("docker", ["kill", containerName], { stdio: "ignore", env: { PATH: process.env.PATH ?? "" } });
+            spawnFn("docker", ["kill", containerName], { stdio: "ignore", env: dockerClientEnv() });
           } catch {
             // best effort
           }
@@ -413,25 +511,54 @@ export function createSandboxedBashOperations(
 
       const onAbort = () => stop();
       if (signal) signal.addEventListener("abort", onAbort, { once: true });
-      const timer =
-        timeoutMs !== undefined
-          ? setTimeout(() => {
-              timedOut = true;
-              stop();
-            }, timeoutMs)
-          : undefined;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        stop();
+      }, timeoutMs);
 
       try {
+        // 以 `exit` 为准而非 `close`：`cmd &` 会让后台进程攥着 stdout，`close` 迟迟不来。
+        // exit 后给 stdio 短 grace 排空，之后清扫同进程组并销毁管道。
+        // 清扫只覆盖同进程组：setsid/双 fork 脱离者存活（见文件头硬上限）。
         const result = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
           (resolveRun, rejectRun) => {
-            child.once("error", rejectRun);
-            child.once("close", (code, sig) => resolveRun({ code, signal: sig }));
+            let exited: { code: number | null; signal: NodeJS.Signals | null } | undefined;
+            let settled = false;
+            let outEnded = !child.stdout;
+            let errEnded = !child.stderr;
+            let graceTimer: NodeJS.Timeout | undefined;
+            const finish = () => {
+              if (settled || !exited) return;
+              settled = true;
+              if (graceTimer) clearTimeout(graceTimer);
+              if (ctx.mode === "subprocess") killGroup(child);
+              child.stdout?.destroy?.();
+              child.stderr?.destroy?.();
+              resolveRun(exited);
+            };
+            child.once("error", (err) => {
+              if (settled) return;
+              settled = true;
+              if (graceTimer) clearTimeout(graceTimer);
+              rejectRun(err);
+            });
+            child.stdout?.once("end", () => {
+              outEnded = true;
+              if (exited && errEnded) finish();
+            });
+            child.stderr?.once("end", () => {
+              errEnded = true;
+              if (exited && outEnded) finish();
+            });
+            child.once("exit", (code, sig) => {
+              exited = { code, signal: sig };
+              if (outEnded && errEnded) finish();
+              else graceTimer = setTimeout(finish, EXIT_STDIO_GRACE_MS);
+            });
           },
         );
-        // 清扫：命令退出后不留进程组里的后台残留。
-        if (ctx.mode === "subprocess") killGroup(child);
         if (signal?.aborted) throw new Error("aborted");
-        if (timedOut) throw new Error(`timeout:${timeout}`);
+        if (timedOut) throw new Error(`timeout:${effectiveTimeoutSec}`);
         if (overflow) throw new Error(`tool-sandbox: output exceeded ${ctx.maxOutputBytes} bytes (killed)`);
         return { exitCode: exitCodeOf(result.code, result.signal) };
       } finally {
@@ -474,7 +601,7 @@ async function dockerImageExists(image: string): Promise<boolean> {
   return await new Promise((resolveProbe) => {
     const child = nodeSpawn("docker", ["image", "inspect", image], {
       stdio: "ignore",
-      env: { PATH: process.env.PATH ?? "" },
+      env: dockerClientEnv(),
     });
     const timer = setTimeout(() => {
       child.kill("SIGKILL");

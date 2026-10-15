@@ -358,12 +358,23 @@ export class WorkflowAgent {
       if (this.customBaseTools) assertToolsDoNotShadowSandbox(this.baseTools, "WorkflowAgent options.tools");
       assertToolsDoNotShadowSandbox(options.tools, "agent() opts.tools");
       assertToolsDoNotShadowSandbox(options.systemTools, "agent() systemTools");
+      assertToolsDoNotShadowSandbox(
+        Object.keys(
+          (this.sessionOptions as { baseToolsOverride?: Record<string, unknown> }).baseToolsOverride ?? {},
+        ).map((name) => ({ name })),
+        "session.baseToolsOverride",
+      );
       await assertToolSandboxReady(sandboxMode);
       const sandboxCtx = createToolSandboxContext({ mode: sandboxMode, binding: activeSeal });
       sandboxCodingTools = createCodingTools(runCwd, buildSandboxCodingToolOptions(sandboxCtx));
     }
-    const baseTools =
-      sandboxCodingTools ?? (usesBaseDirectory ? this.baseTools : createCodingTools(runCwd));
+    // 沙箱模式：沙箱版 read/bash/edit/write + 宿主在构造期给的其余基础工具（同名者上面已拒）。
+    // 后者仍在宿主进程内执行（只经 Path B 包装），不被沙箱接管——不静默丢弃。
+    const baseTools = sandboxCodingTools
+      ? [...sandboxCodingTools, ...(this.customBaseTools ? this.baseTools : [])]
+      : usesBaseDirectory
+        ? this.baseTools
+        : createCodingTools(runCwd);
     // 在追加 structured_output 之前应用 agentType 工具策略，
     // 这样限制性允许列表永远不会剥掉 schema 工具。
     let customTools: ToolDefinition[] = applyToolPolicy(
@@ -593,11 +604,9 @@ export class WorkflowAgent {
     if (activeSeal) {
       // P3：agent 循环最前的守卫——registerTool / MCP / 未包装内置不在已包装面内就 block。
       let report;
+      const covered = coveredToolNames(customTools);
       try {
-        report = installSealedToolSurfaceGuard(session, {
-          binding: activeSeal,
-          covered: coveredToolNames(customTools, sealedBaseOverride?.names),
-        });
+        report = installSealedToolSurfaceGuard(session, { binding: activeSeal, covered });
       } catch (error) {
         try {
           session.dispose?.();
@@ -606,6 +615,12 @@ export class WorkflowAgent {
         }
         if (options.thread) this.restoreThreadLeaf(sessionManager, threadLeaf);
         throw error;
+      }
+      const untrustedOverride = (sealedBaseOverride?.names ?? []).filter((n) => !covered.has(n));
+      if (untrustedOverride.length) {
+        console.warn(
+          `[workflow] 密封运行：baseToolsOverride 项 ${untrustedOverride.join(", ")} 不在已包装 customTools 内，不计入工具面（pi SDK 1.2.0 不转发该字段；调用将被拒绝）`,
+        );
       }
       if (report.deactivated.length) {
         console.warn(

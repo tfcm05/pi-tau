@@ -72,6 +72,27 @@ const SENSITIVE_ENV_EXACT = new Set([
   "DW_ORCHESTRATOR_SANDBOX", // child must not re-assert / recurse
 ]);
 
+/**
+ * docker **客户端**进程的 env：PATH + 让 rootless/context/远端 daemon 能连上的变量。
+ * 只给 docker CLI 本身，不进容器（容器 env 只来自显式 `-e`）。
+ * 注意：DOCKER_HOST 指向远端 daemon 时，`-v` 的路径按远端主机解析。
+ */
+export function dockerClientEnv(parent: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = { PATH: parent.PATH ?? "/usr/bin:/bin" };
+  for (const key of [
+    "DOCKER_HOST",
+    "DOCKER_CONFIG",
+    "DOCKER_CONTEXT",
+    "DOCKER_TLS_VERIFY",
+    "DOCKER_CERT_PATH",
+    "XDG_RUNTIME_DIR",
+    "HOME",
+  ]) {
+    if (parent[key] !== undefined) out[key] = parent[key];
+  }
+  return out;
+}
+
 export function resolveOrchestratorSandboxMode(
   env: NodeJS.ProcessEnv = process.env,
 ): OrchestratorSandboxMode {
@@ -92,7 +113,7 @@ export async function probeDockerAvailable(timeoutMs = 2500): Promise<{
   return await new Promise((resolveProbe) => {
     const child = spawn("docker", ["info", "--format", "{{.ServerVersion}}"], {
       stdio: ["ignore", "pipe", "pipe"],
-      env: { PATH: process.env.PATH ?? "" },
+      env: dockerClientEnv(),
     });
     let stdout = "";
     let stderr = "";

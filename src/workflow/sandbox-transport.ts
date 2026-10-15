@@ -17,6 +17,7 @@ import type { ScriptWorkerData } from "./script-worker.js";
 import type { ContainerLaunchSpec, OrchestratorSandboxMode } from "./process-sandbox.js";
 import {
   buildOrchestratorChildEnv,
+  dockerClientEnv,
   resolveScriptSubprocessEntry,
 } from "./process-sandbox.js";
 
@@ -251,7 +252,7 @@ export async function launchSubprocessSandbox(
  */
 export async function launchContainerSandbox(spec: ContainerLaunchSpec): Promise<SandboxHandle> {
   const child = spawn(spec.command, spec.args, {
-    env: { PATH: process.env.PATH ?? "/usr/bin:/bin" },
+    env: dockerClientEnv(),
     stdio: ["pipe", "pipe", "pipe"],
   });
   const bridge = attachStdioBridge(child);
