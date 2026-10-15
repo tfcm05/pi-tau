@@ -289,7 +289,7 @@ function parseOrFlag(text, requiredKeys) {
 - **信号：** 脚本里 `waitForSignal(name)`；用 `/workflows signal` 或 `workflow_control` 的 `signal` 投递。DW **进程内**总线，不是 Pi `waitForEvent`，也不是跨机器 durable sleep。
 - **Fork-from-journal：** 导航器 `f` = DW `resumeFromRunId` + `prefix` 重放，明确不是会话/`ctx.fork`。
 
-**路径闸上限（字面量 / token 级）：** 静态抽取命令里的路径与模式，**不是** bash AST，**不**声称任意间接引用已证明。在 `worktree-only` / `readonly-probe` 下，命令串里未解析的 `$var` / `$''` / `$(…)` / 反引号会 deny；`bash|sh|zsh|dash -c`（含 `-lc`、绝对路径、`--noprofile` 等非取值 flag；串内 `$`）已收紧（P1.1）。仍可能漏网：取值 flag（`-o` / `--rcfile`）、`ash|ksh`、相对 `./bash`、以及 `command`/`exec` 粘连形等。Path B（`customTools` 双轨）仍为 **TODO(P1.5)**。细节见 [`src/policy/README.md`](./src/policy/README.md)。
+**路径闸上限（字面量 / token 级）：** 静态抽取命令里的路径与模式，**不是** bash AST，**不**声称任意间接引用已证明。在 `worktree-only` / `readonly-probe` 下，命令串里未解析的 `$var` / `$''` / `$(…)` / 反引号会 deny；`bash|sh|zsh|dash -c`（含 `-lc`、绝对路径、`--noprofile` 等非取值 flag；串内 `$`）已收紧（P1.1）。仍可能漏网：取值 flag（`-o` / `--rcfile`）、`ash|ksh`、相对 `./bash`、以及无空白的 `command`/`exec` 粘连或别名形（常见 `command bash -c` 已命中）。Path B（`customTools` 双轨）仍为 **TODO(P1.5)**。细节见 [`src/policy/README.md`](./src/policy/README.md)。
 
 模块说明与对抗边界见 [`src/policy/README.md`](./src/policy/README.md)。
 
