@@ -62,6 +62,8 @@ export function wrapToolWithTaskPolicy<T extends AnyTool>(tool: T): T {
   if (flagged[PATH_B_WRAP_MARKER]) return tool;
 
   const originalExecute = tool.execute.bind(tool);
+  // 钉死包装时名字：执行期篡改原对象的 `.name` 不得改判（见审查 Low）。
+  const toolName = tool.name;
 
   const wrapped = {
     ...tool,
@@ -76,7 +78,7 @@ export function wrapToolWithTaskPolicy<T extends AnyTool>(tool: T): T {
       const binding = resolvePolicySeal(sessionIdFromToolCtx(ctx));
       const decision = evaluateSealedToolCall({
         binding,
-        toolName: tool.name,
+        toolName,
         input: asInputRecord(params),
         requireBinding: false,
         reasonPrefix: "policy-path-b",

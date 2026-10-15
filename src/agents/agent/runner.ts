@@ -496,7 +496,6 @@ export class WorkflowAgent {
         // 回落到第一个可用模型（如 openai-codex），该模型可能没有
         // 有效鉴权，导致静默的空响应。
         settingsManager: SettingsManager.create(runCwd, agentDir),
-        customTools,
         // 无宿主扩展的共享按次运行加载器——见 ./resource-loader.js。
         // 注入的 resourceLoader（测试/集成方）优先并完全跳过共享构建，
         // 下方 ...this.sessionOptions 展开会无害地重放同一注入值。
@@ -532,6 +531,9 @@ export class WorkflowAgent {
         // 之后以确保始终生效，并合并调用方设在 sessionOptions 上的
         // 拒绝列表，而非丢弃。
         excludeTools: subagentExcludedTools(this.excludeTools, this.sessionOptions.excludeTools),
+        // Path B 包装表必须钉在 sessionOptions 展开之后：集成方若在
+        // options.session.customTools 注入非空表，不得盖掉 ALS 密封下的 wrap。
+        customTools,
       }));
     } catch (error) {
       if (options.thread) this.restoreThreadLeaf(sessionManager, threadLeaf);

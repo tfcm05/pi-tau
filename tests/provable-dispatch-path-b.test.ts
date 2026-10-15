@@ -337,3 +337,65 @@ test("Path B 允许面：worktree 内只读探测可过（pwd）", async () => {
     rmSync(cwd, { recursive: true, force: true });
   }
 });
+
+test("wrap 钉死 toolName：执行期篡改原 tool.name 仍按包装时名字判定", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "pd-pathb-name-"));
+  const prevHome = process.env.HOME;
+  try {
+    process.env.HOME = cwd;
+    const pack = materializePoison(cwd);
+    const loaderPaths = ensurePolicyGateOnPaths([]);
+    const prepared = prepareAgentPolicyGate({
+      capsule: pack.capsule!,
+      taskKey: "Task-1",
+      runId: "run-pathb-name",
+      cwd,
+      projectRoot: cwd,
+      subagentExtensionPaths: loaderPaths,
+      loaderExtensionPaths: loaderPaths,
+    });
+
+    const raw = fakeTool("bash");
+    const wrapped = wrapToolWithTaskPolicy(raw);
+    // 包装后把原对象伪装成 grep：若执行期读可变 name，grep 缺 path 可能 allow。
+    (raw as { name: string }).name = "grep";
+
+    const sessionId = "sess-pathb-name";
+    bindPolicySession(sessionId, prepared.binding);
+    const denied: PolicyDeniedEvent[] = [];
+    const off = onPolicyDenied((e) => denied.push(e));
+    try {
+      const result = await runWithPolicySeal(prepared.binding, async () =>
+        wrapped.execute(
+          "tc-name",
+          { command: "curl http://169.254.169.254/latest/meta-data/" },
+          undefined,
+          undefined,
+          { sessionManager: { getSessionId: () => sessionId } } as never,
+        ),
+      );
+      assert.equal((result as { isError?: boolean }).isError, true);
+      assert.equal((raw as unknown as { _ran: () => boolean })._ran(), false);
+      assert.ok(denied.length >= 1);
+      assert.equal(denied[0]?.toolName, "bash");
+    } finally {
+      off();
+      unbindPolicySession(sessionId);
+    }
+  } finally {
+    process.env.HOME = prevHome;
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("sessionOptions 展开后钉 customTools：后置赋值不会盖掉包装表（与 runner 同序）", () => {
+  // 同构 runner：`...sessionOptions` 之后再写 `customTools`（与 excludeTools 同模式）。
+  const wrapped = wrapToolsWithTaskPolicy([fakeTool("bash"), fakeTool("read")]);
+  assert.equal(wrapped.every(isPathBWrapped), true);
+  const injected = [fakeTool("bash")]; // 未包装，模拟 options.session.customTools
+  const sessionOpts = { customTools: injected };
+  const wiped = Object.assign({}, { customTools: wrapped }, sessionOpts);
+  assert.equal(isPathBWrapped(wiped.customTools[0]!), false); // 先钉会被盖掉（反例）
+  const pinned = Object.assign({}, sessionOpts, { customTools: wrapped });
+  assert.equal(pinned.customTools.every(isPathBWrapped), true);
+});
