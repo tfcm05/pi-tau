@@ -30,21 +30,21 @@ Path B（P1.5，已落地）：ALS 密封时包装 WorkflowAgent → session 的
 
 闸门对 bash 命令串做**静态 token** 抽取与模式匹配，**不是** bash AST / 完整 shell 求值。
 
-**已覆盖（P0/P1/P1.1 对抗测钉死的字面向量）示例：**
+**已覆盖（P0/P1/P1.1/P1.2 对抗测钉死的字面向量）示例：**
 
 - 相对敏感读写：`cat .env`、`tee .env`、相对 `.ssh/…`、`$HOME`/`~/` 展开后敏感路径
 - 写目标：`>` / `tee` / `cp|mv` 末参 / `dd of=`
 - 未解析间接：命令里出现 `$var` / ANSI-C `$''` / `$(…)` / 反引号 → 在 worktree-only / readonly-probe 下 **deny**
 - shell `-c` 包装（P1.1）：短名与绝对路径的 `bash|sh|zsh|dash`（含 `env`、`-lc` / `-cl`、`--noprofile` / `--norc` 等非取值 flag）→ 整段 `-c` 进不良模式；`-c` 串内含 `$` 等 → deny
+- shell `-c` 包装（P1.2）：取值 flag `-o`/`-O`/`+o`/`+O`/`--rcfile`/`--init-file`；`ash`/`ksh`/`busybox`；相对 `./bash`/`../bin/sh`；空白分隔的 `command|builtin|exec`（含 `command -p`）前缀
 
-因此路径闸不能理解成「任意 bash 间接 / 任意 argv / 任意解释器都已证明」。已知仍可能 **ALLOW** 的缝（accepted defer）：
+因此路径闸不能理解成「任意 bash 间接 / 任意 `-c` / 任意 argv / 任意解释器都已证明」。已知仍可能 **ALLOW** 的缝（accepted defer）：
 
 | 形态 | 说明 |
 | --- | --- |
-| 取值 flag：`-o` / `-O` / `--rcfile` 后再接 `-c` | flag 后跟词会打断当前「`-c` 前选项」匹配 |
-| `ash` / `ksh` / `busybox ash` | 未列入解释器短名表 |
-| 相对路径解释器：`./bash` / `../bash` | 路径前缀只认 `/…/` 绝对段 |
-| `command` / `exec` 粘连或别名形 | 常见空白分隔的 `command bash -c` 已命中；无空白粘连 / 别名仍属静态闸上限 |
+| shell **别名** | 例如把危险命令起别名后再 `-c`；静态闸看不到别名展开 |
+| 名表外解释器 | 如 `mksh` / `yash`（未列入 `bash|sh|zsh|dash|ash|ksh`） |
+| 无空白粘连形 | 常见空白分隔的 `command bash -c` 已命中；`commandbash` 这类粘连仍属静态闸上限 |
 | 纯 glob / 编码替身未落进已抽 token | 例如复杂 printf 编码，视具体串而定 |
 
 HMAC 与 Studio 红条：**本地同权**防手滑/无钥篡改，**不是**跨信任边界证明。权威拒绝 = sidecar 且校验 `ok`；主 logs 前缀只算 `policy.denied.claim`（log-only），不点亮已校验红条。
@@ -56,7 +56,8 @@ HMAC 与 Studio 红条：**本地同权**防手滑/无钥篡改，**不是**跨�
 | `capsule.ts` | 签发 / 落盘 / 加载 capsule（UUID 净化、读失败抛错） |
 | `derive.ts` | 从计划产物推导 TaskPolicy |
 | `seal.ts` / `bind.ts` | 密封写盘；bySession 绑定 |
-| `prepare-agent.ts` | `agent()` 前：断言 gate、密封、哈希复核 |
+| `prepare-agent.ts` | `agent()` 前：断言 gate、密封、哈希复核；async 串联真 loader |
+| `loader-probe.ts` | E2：宿主 `discoverAndLoadExtensions` 加载真 gate，要求 `tool_call` |
 | `enforce.ts` | 纯判定：工具名 / 路径 / bash / 网络 |
 | `gate-extension.ts` | 子会话 `tool_call` 钩子 |
 | `journal.ts` / `hmac.ts` | denied sidecar；本地 HMAC 签验 |
@@ -82,10 +83,19 @@ createCodingTools 的 read/bash/…、options.tools、systemTools、structured_o
 - 包装前泄漏的原始 `ToolDefinition` 引用（调用方责任）
 - 任意 `execute` 入口 / 任意绕过 session customTools 的旁路
 
+## E2 — 真 host loader
+
+`prepareAgentPolicyGate`（async）在工厂 `assertPolicyGateHandlersRegistered` **之后**，仍
+`await assertPolicyGateLoadedByHostLoader`：用宿主 `discoverAndLoadExtensions` 加载磁盘上的
+真 gate 路径，并要求扩展列表里该 path 挂上 `tool_call`。缺文件 / loader `errors` /
+无匹配扩展 / 无 `tool_call` → `WorkflowError` fail-closed。
+
+**已覆盖：** 受管 `agent()` 路径上「gate 文件可被宿主 loader 加载且注册 handler」。  
+**未覆盖（勿理解为已证明）：** 完整真 LLM `agent()` 回合 / 全会话 E2E；loader 探针 ≠ 磁盘
+gate 源码供应链完整性；工厂 mock 仍作快检，**不等于**「子会话已加载」。
+
 ## 依赖
 
-- → `infra/persistence`（runs 目录）、`infra/net/public-url`、`infra/runtime/errors`
+- → `infra/persistence`（runs 目录）、`infra/net/public-url`、`infra/runtime/errors`；E2 → `@mariozechner/pi-coding-agent` loader
 - ← `workflow/agent-call`（prepare）、`plan/artefact`（签发）、`ui/navigator/studio`（只读 sidecar）
 - **不**与 `plan/policy` 共用判定函数
-
-启动探测里的工厂 mock **不等于**「真子会话已加载 gate」；受管路径靠 ensure + 路径相等断言，真会话探测仍 defer。
