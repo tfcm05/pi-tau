@@ -328,6 +328,57 @@ test("P1.1: shell -c wrappers (-lc / flags / abs path / dash) deny $var under wo
   }
 });
 
+test("P1.2: value flags / ash|ksh / relative ./bash / command|exec prefix deny $var", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "p1.2-bashc-"));
+  try {
+    const policy = basePolicy(cwd);
+    const wrappers = [
+      'bash -o errexit -c "cat $f"',
+      'bash -O extglob -c "cat $f"',
+      'bash --rcfile /tmp/x -c "cat $f"',
+      'bash --init-file /tmp/y -c "cat ${f}"',
+      'bash --rcfile=/tmp/z -c "cat $f"',
+      'ash -c "cat $f"',
+      'ksh -c "cat $f"',
+      'busybox ash -c "cat $f"',
+      './bash -c "cat $f"',
+      '../bin/bash -c "cat $f"',
+      './bin/sh -c "cat $f"',
+      'command bash -c "cat $f"',
+      'command -p bash -c "cat $f"',
+      'exec bash -c "cat $f"',
+      'builtin bash -c "cat $f"',
+      'env ./bash -o errexit -c "cat $f"',
+      '/bin/bash -o pipefail --rcfile /tmp/r -c "cat $f"',
+    ];
+    for (const cmd of wrappers) {
+      assert.equal(hasUnresolvedPathIndirection(cmd), true, `indir ${cmd}`);
+      const d = evaluateToolCall(policy, {
+        toolName: "bash",
+        input: { command: cmd },
+        cwd,
+        projectRoot: cwd,
+      });
+      assert.equal(d.allow, false, cmd);
+      assert.match(
+        d.reason,
+        /indirection|ANSI-C|sensitive|escape|substitution|blocked/i,
+        `${cmd} → ${d.reason}`,
+      );
+    }
+    // value-flag plain -c without $ still blocked by WORKTREE_BASH_BAD
+    const plain = evaluateToolCall(policy, {
+      toolName: "bash",
+      input: { command: 'bash -o errexit -c "echo hello"' },
+      cwd,
+      projectRoot: cwd,
+    });
+    assert.equal(plain.allow, false);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
 test("P1-H1: forged policy.denied log without sidecar must not light verified red bar", () => {
   const cwd = mkdtempSync(join(tmpdir(), "p1-forge-"));
   try {

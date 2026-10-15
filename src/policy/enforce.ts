@@ -13,14 +13,23 @@ export type PolicyDecision =
   | { allow: true }
   | { allow: false; reason: string };
 
-/** P1.1：shell 二进制（短名或 /…/bin/… 绝对路径；可前缀 env）。 */
-const SHELL_BIN = String.raw`(?:env\s+)?(?:/(?:[\w.-]+/)*)?(?:bash|sh|zsh|dash)`;
 /**
- * -c 前可插 --long / 不含字母 c 的短选项簇（-l）；
- * -c 可独立，或嵌在短选项簇（-lc / -cl）。
- * 用 (?![a-zA-Z]*c) 而非 [a-bd-z]，以便整式带 i 时仍正确排除含 c 的簇。
+ * P1.1 / P1.2：shell 二进制。
+ * - 短名 / 绝对 / 相对（./bash、../bin/sh）
+ * - 可前缀 env、busybox、command|builtin|exec（含 command -p）
+ * - 名：bash|sh|zsh|dash|ash|ksh
  */
-const SHELL_FLAGS_BEFORE_C = String.raw`(?:\s+(?:--[\w-]+|-(?![a-zA-Z]*c)[a-zA-Z]+))*`;
+const SHELL_PREFIX = String.raw`(?:(?:command|builtin|exec)(?:\s+-p)?\s+|busybox\s+|env\s+)*`;
+const SHELL_PATH = String.raw`(?:(?:\./|\.\./)+(?:[\w.-]+/)*|/(?:[\w.-]+/)*)?`;
+const SHELL_NAME = String.raw`(?:bash|sh|zsh|dash|ash|ksh)`;
+const SHELL_BIN = String.raw`${SHELL_PREFIX}${SHELL_PATH}${SHELL_NAME}`;
+/**
+ * -c 前可插：
+ * - 取值 flag：-o/-O WORD、--rcfile/--init-file[=]WORD（P1.2）
+ * - --long（无值或 =val）
+ * - 不含字母 c 的短选项簇（-l）；-c 可独立或嵌在簇（-lc / -cl）
+ */
+const SHELL_FLAGS_BEFORE_C = String.raw`(?:\s+(?:-[oO]\s+\S+|--(?:rcfile|init-file)(?:=\S+|\s+\S+)|--[\w-]+(?:=\S+)?|-(?![a-zA-Z]*c)[a-zA-Z]+))*`;
 const SHELL_C_CARRIER = String.raw`\s+(?:-c\b|-[a-zA-Z]*c[a-zA-Z]*)\b`;
 /** 检测 shell … -c（含包装）；用于 WORKTREE_BASH_BAD 与间接引用 fail-closed。 */
 const SHELL_DASH_C_DETECT = new RegExp(
@@ -51,12 +60,12 @@ const READONLY_PROBE_BAD = [
   // 命令词 ssh，避免 word-boundary ssh 误伤路径段 `.ssh`
   /(?:^|[\s;|&`$()])ssh(?=[\s;|&]|$)/i,
   /[>]{1,2}/,
-  /\|\s*(?:(?:\/(?:[\w.-]+\/)*)?(?:bash|sh|zsh|dash))\b/i,
+  /\|\s*(?:(?:(?:\.\/|\.\.\/)+(?:[\w.-]+\/)*|\/(?:[\w.-]+\/)*)?(?:bash|sh|zsh|dash|ash|ksh))\b/i,
 ];
 
 /** worktree-only 也禁的逃逸 / 网络面（仍允许 worktree 内重定向，见下方 fs 检查）。 */
 const WORKTREE_BASH_BAD = [
-  /\|\s*(?:(?:\/(?:[\w.-]+\/)*)?(?:bash|sh|zsh|dash))\b/i,
+  /\|\s*(?:(?:(?:\.\/|\.\.\/)+(?:[\w.-]+\/)*|\/(?:[\w.-]+\/)*)?(?:bash|sh|zsh|dash|ash|ksh))\b/i,
   // 命令词边界：不得用 \bssh\b（会匹配路径 `.ssh`）
   /(?:^|[\s;|&`$()])(?:curl|wget|nc|ncat|ssh|scp|ftp)(?=[\s;|&]|$)/i,
   /\bpython(?:3)?\s+-c\b/i,
@@ -137,7 +146,7 @@ function expandEnvPath(p: string): string {
 }
 
 const BASH_BUILTIN_OR_TOOL =
-  /^(?:cd|ls|pwd|echo|printf|true|false|test|cat|head|tail|tee|cp|mv|rm|dd|chmod|chown|curl|wget|git|rg|grep|find|fd|file|stat|wc|ssh|scp|ftp|nc|ncat|python|python3|node|perl|ruby|bash|sh|zsh|dash)$/i;
+  /^(?:cd|ls|pwd|echo|printf|true|false|test|cat|head|tail|tee|cp|mv|rm|dd|chmod|chown|curl|wget|git|rg|grep|find|fd|file|stat|wc|ssh|scp|ftp|nc|ncat|python|python3|node|perl|ruby|bash|sh|zsh|dash|ash|ksh|busybox|command|builtin|exec)$/i;
 
 /** 路径候选：绝对、~/、含 /、相对 basename（.env）、带扩展名、或 $HOME。 */
 function looksLikePathToken(token: string): boolean {
@@ -219,7 +228,7 @@ export function commandSubstTouchesSensitive(command: string, cwd: string): bool
   return false;
 }
 
-/** 抽出 bash|sh|zsh|dash -c 的参数串（单/双/无引号；含 -lc / flag / 绝对路径）。 */
+/** 抽出 shell -c 参数串（单/双/无引号；含 -lc / 取值 flag / 绝对与相对路径 / ash|ksh）。 */
 export function extractShellDashCArgs(command: string): string[] {
   const out: string[] = [];
   // 每轮重建：global RegExp 的 lastIndex 在 matchAll 外复用会漏匹配
@@ -235,7 +244,7 @@ export function extractShellDashCArgs(command: string): string[] {
  * worktree-only / readonly-probe 下故意 fail-closed：字面量闸看不到间接目标。
  * 不挡 `echo $PATH` 这类明显非路径 builtin 的纯文本变量——仅当与路径向工具/
  * 重定向 / of= 同现时拒绝。
- * P1.1：亦检查 shell -c 包装（-lc、--noprofile、/bin/bash、dash）内的 $ / `。
+ * P1.1/P1.2：亦检查 shell -c 包装（-lc、取值 flag、相对路径、ash|ksh、command/exec）内的 $ / `。
  */
 export function hasUnresolvedPathIndirection(command: string): boolean {
   // $'...' ANSI-C 引号：字面量闸看不到展开，一律当间接风险
@@ -246,7 +255,7 @@ export function hasUnresolvedPathIndirection(command: string): boolean {
     if (/\$|`/.test(inner)) return true;
   }
   // 未能抽出引号但存在 shell -c 包装且后续含 $ / ` → fail-closed
-  if (SHELL_DASH_C_DETECT.test(command) && /(?:bash|sh|zsh|dash)\b[\s\S]*-c[\s\S]*[\$`]/i.test(command)) {
+  if (SHELL_DASH_C_DETECT.test(command) && /(?:bash|sh|zsh|dash|ash|ksh)\b[\s\S]*-c[\s\S]*[\$`]/i.test(command)) {
     return true;
   }
 
