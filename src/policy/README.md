@@ -39,7 +39,7 @@ P3：agent 循环 `beforeToolCall` 守卫挡住包装面之外的工具；opt-in
 - shell `-c` 包装（P1.1）：短名与绝对路径的 `bash|sh|zsh|dash`（含 `env`、`-lc` / `-cl`、`--noprofile` / `--norc` 等非取值 flag）→ 整段 `-c` 进不良模式；`-c` 串内含 `$` 等 → deny
 - shell `-c` 包装（P1.2）：取值 flag `-o`/`-O`/`+o`/`+O`/`--rcfile`/`--init-file`；`ash`/`ksh`/`busybox`；相对 `./bash`/`../bin/sh`；空格分隔的 `command|builtin|exec`（含 `command -p`）前缀
 
-因此路径闸不能理解成「任意 bash 间接 / 任意 `-c` / 任意 argv / 任意解释器都已证明」。已知仍可能 **ALLOW** 的缝（accepted defer）：
+因此路径闸不能理解成「任意 bash 间接 / 任意 `-c` / 任意 argv / 任意解释器都已证明」。已知仍可能 **ALLOW** 的缺口（已接受，暂不处理）：
 
 | 形态 | 说明 |
 | --- | --- |

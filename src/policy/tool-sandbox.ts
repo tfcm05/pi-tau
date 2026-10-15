@@ -5,7 +5,7 @@
  *
  * - bash `subprocess`：**受限 env 的子进程，不是隔离边界**。独立进程组；env 走 allowlist
  *   （`buildOrchestratorChildEnv`，不带宿主密钥）；HOME/TMPDIR 指向一次性空目录；cwd 必须 realpath
- *   落在 sealed readRoot∪writeRoot 内；超时/abort/输出超限杀整组；缺省有限 wall timeout。
+ *   落在 sealed readRoot∪writeRoot 内；超时/中止/输出超限杀整组；缺省有限 wall timeout。
  *   命令 `exit` 后给 stdio 短 grace，再尽力清扫同进程组并销毁管道（所以 `cmd &` 不会拖住 exec）。
  * - bash `container`：`docker run --network none --pull=never --cap-drop ALL --read-only`，
  *   仅挂 sealed 根（writeRoot rw / readRoot ro），`.git` / `.husky` / `.githooks` 叠只读。
@@ -540,7 +540,7 @@ export function createSandboxedBashOperations(
       try {
         // 以 `exit` 为准而非 `close`：`cmd &` 会让后台进程攥着 stdout，`close` 迟迟不来。
         // exit 后给 stdio 短 grace 排空，之后清扫同进程组并销毁管道。
-        // 清扫只覆盖同进程组：setsid/双 fork 脱离者存活（见文件头硬上限）。
+        // 清扫只覆盖同进程组：setsid/双 fork 脱离者存活（见文件头「已知上限」）。
         const result = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
           (resolveRun, rejectRun) => {
             let exited: { code: number | null; signal: NodeJS.Signals | null } | undefined;
