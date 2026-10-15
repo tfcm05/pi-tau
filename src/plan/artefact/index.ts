@@ -27,6 +27,7 @@ export {
 export {
   buildScriptFromArtefact,
   materializePlan,
+  type MaterializeOptions,
   planRefFromArtefact,
   savedNameForPlan,
 } from "./materialize.js";

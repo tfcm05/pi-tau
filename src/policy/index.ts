@@ -1,0 +1,95 @@
+export type {
+  DispatchCapsule,
+  TaskPolicy,
+  TaskBashMode,
+  TaskNetMode,
+  SealedTaskPolicy,
+  PolicyDeniedEvent,
+  ToolCallInspection,
+} from "./types.js";
+export { POLICY_GATE_MARKER } from "./marker.js";
+export { sha256Text, sha256Json } from "./hash.js";
+export { taskKeyForIndex, deriveTaskPolicies, tightResearchPolicy } from "./derive.js";
+export {
+  evaluateToolCall,
+  pathUnderRoots,
+  isSensitivePath,
+  extractBashPaths,
+  extractBashWriteTargets,
+  commandSubstTouchesSensitive,
+  hasUnresolvedPathIndirection,
+  extractShellDashCArgs,
+  type PolicyDecision,
+} from "./enforce.js";
+export {
+  runArtifactDir,
+  sealedPolicyPath,
+  writeSealedPolicy,
+  readSealedPolicy,
+  sealedPolicyExists,
+} from "./seal.js";
+export {
+  issueCapsule,
+  writeCapsule,
+  readCapsule,
+  loadCapsuleById,
+  capsulePath,
+  capsuleExists,
+  findPolicy,
+  capsuleArgsPointer,
+  assertValidCapsuleId,
+  type IssueCapsuleInput,
+} from "./capsule.js";
+export {
+  runWithPolicySeal,
+  getActivePolicySeal,
+  bindPolicySession,
+  unbindPolicySession,
+  resolvePolicySeal,
+  onPolicyDenied,
+  emitPolicyDenied,
+  type PolicySealBinding,
+} from "./bind.js";
+export {
+  assertCapsulePresent,
+  assertTaskPolicy,
+  assertGateExtensionConfigured,
+  assertPolicyGateHandlersRegistered,
+  assertSealedMatches,
+} from "./assert.js";
+export {
+  resolvePolicyGateExtensionPath,
+  capsulesDir,
+  ensurePolicyGateOnPaths,
+  isPolicyGatePath,
+  pathsIncludePolicyGate,
+} from "./paths.js";
+
+export {
+  policySidecarPath,
+  appendPolicyDenied,
+  readPolicyDenied,
+} from "./journal.js";
+
+export { prepareAgentPolicyGate } from "./prepare-agent.js";
+
+export {
+  scriptSha256Of,
+  assertScriptRevOrConfirm,
+  scriptPinFromArgs,
+  type ScriptRevCheckInput,
+} from "./script-rev.js";
+
+export {
+  journalHmacKeyPath,
+  loadJournalHmacKey,
+  ensureJournalHmacKey,
+  loadOrCreateJournalHmacKey,
+  macJournalLine,
+  verifyJournalMac,
+  signPolicyDenied,
+  verifyPolicyDenied,
+  canonicalDeniedLine,
+  type DeniedVerifyStatus,
+} from "./hmac.js";
+

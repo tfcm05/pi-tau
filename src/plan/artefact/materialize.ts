@@ -1,11 +1,19 @@
 /**
  * 规划产物 → saved 工作流的一等交接。
  * 批准分发 = 把这份包交给 WorkflowManager，而不是另起一套「规划运行时」。
+ * P0：同时签发瘦 DispatchCapsule（contentSha256 + scriptSha256 + policies[]）。
  */
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { generatePlanWorkflow } from "../../workflow/patterns/plan/index.js";
 import { generateDeepResearchWorkflow } from "../../workflow/patterns/research/index.js";
 import { buildDispatchArgs } from "../parse/dispatch.js";
+import {
+  capsuleArgsPointer,
+  issueCapsule,
+  type DispatchCapsule,
+} from "../../policy/index.js";
 import type { PlanArtefact, PlanDispatchPackage, PlanRef } from "./types.js";
 
 /** saved 名与 planId 绑定，便于 /workflows 与重跑对上。 */
@@ -54,14 +62,24 @@ export function planRefFromArtefact(doc: PlanArtefact): PlanRef {
   return { planId: doc.planId, rev: doc.rev, path: doc.path };
 }
 
+export interface MaterializeOptions {
+  /** 项目根（TaskPolicy readRoot/writeRoot 锚定）。缺省 process.cwd()。 */
+  projectRoot?: string;
+  issuer?: DispatchCapsule["issuer"];
+  /** 覆盖自动推导的策略卡（测试用）。 */
+  policies?: DispatchCapsule["policies"];
+  scriptRev?: number;
+}
+
 /**
- * 编译批准包：脚本 + args（必含 planRef）+ 预算旋钮。
- * 调用方负责 storage.save 与 startInBackground。
+ * 编译批准包：脚本 + args（必含 planRef + capsuleId）+ Capsule + 预算旋钮。
+ * 调用方负责 storage.save、writeCapsule 与 startInBackground。
  */
-export function materializePlan(doc: PlanArtefact): PlanDispatchPackage {
+export function materializePlan(doc: PlanArtefact, options: MaterializeOptions = {}): PlanDispatchPackage {
   if (!doc.tasks.length && doc.scriptTemplate !== "deep-research") {
     throw new Error(`计划 ${doc.planId}@${doc.rev} 没有可分发的 Tasks`);
   }
+  const projectRoot = options.projectRoot ?? process.cwd();
   const planRef = planRefFromArtefact(doc);
   const savedName = savedNameForPlan(doc.planId);
   const script = buildScriptFromArtefact(doc);
@@ -83,11 +101,31 @@ export function materializePlan(doc: PlanArtefact): PlanDispatchPackage {
   // 运行记录里靠它反链计划；不要被 scriptArgs 盖掉。
   args.planRef = planRef;
 
+  let planContent = "";
+  try {
+    planContent = readFileSync(join(projectRoot, doc.path), "utf8");
+  } catch {
+    planContent = `${doc.planId}@${doc.rev}\n${doc.task}\n${JSON.stringify(doc.tasks)}`;
+  }
+
+  const capsule = issueCapsule({
+    doc,
+    planContent,
+    script,
+    savedName,
+    scriptRev: options.scriptRev ?? doc.rev,
+    issuer: options.issuer ?? "user-approve",
+    projectRoot,
+    policies: options.policies,
+  });
+  Object.assign(args, capsuleArgsPointer(capsule));
+
   return {
     planRef,
     savedName,
     script,
     args,
+    capsule,
     description: `来自计划 ${planRef.planId}@${planRef.rev}`,
     ...(doc.budget.tokenBudget != null ? { tokenBudget: doc.budget.tokenBudget } : {}),
     ...(doc.budget.maxAgents != null ? { maxAgents: doc.budget.maxAgents } : {}),

@@ -12,6 +12,11 @@ import type { WorkflowManager } from "../../manager/index.js";
 import type { WorkflowStorage } from "../../infra/persistence/saved.js";
 import { openWorkflowNavigator } from "../../ui/navigator/index.js";
 import { FINAL_EVENTS, PROGRESS_EVENTS } from "../../workflow/events.js";
+import {
+  deliverRunSignal,
+  isSignalableStatus,
+  normalizeSignalPayload,
+} from "../../workflow/signal.js";
 
 const STATUS_ICON: Record<string, string> = {
   pending: "·",
@@ -23,7 +28,7 @@ const STATUS_ICON: Record<string, string> = {
 };
 
 const USAGE =
-  "用法：/workflows [list] | status <id> | watch <id> | stop <id> | pause <id> | resume <id> | rm <id> | save <name> [runId]";
+  "用法：/workflows [list] | status <id> | watch <id> | stop <id> | pause <id> | resume <id> | signal <id> <name> [json] | rm <id> | save <name> [runId]";
 
 function planRefLabel(args: unknown): string {
   if (!args || typeof args !== "object") return "";
@@ -228,8 +233,47 @@ export function registerWorkflowCommands(
         }
         case "resume": {
           if (!id) return ctx.ui.notify(USAGE, "warning");
-          const ok = await manager.resume(id);
-          ctx.ui.notify(ok ? `已恢复 ${id}` : `暂无法恢复 ${id}`, ok ? "info" : "warning");
+          const uiConfirm =
+            ctx.hasUI && ctx.ui?.confirm
+              ? async (message: string) => Boolean(await ctx.ui.confirm!("Script revision", message))
+              : undefined;
+          try {
+            const ok = await manager.resume(id, { confirm: uiConfirm });
+            ctx.ui.notify(ok ? `已恢复 ${id}` : `暂无法恢复 ${id}`, ok ? "info" : "warning");
+          } catch (error) {
+            ctx.ui.notify(`恢复失败：${error instanceof Error ? error.message : error}`, "error");
+          }
+          return;
+        }
+        case "signal": {
+          if (!id || !parts[2]) return ctx.ui.notify("用法：/workflows signal <runId> <name> [jsonPayload]", "warning");
+          const run = manager.getRun(id) ?? manager.listRuns().find((r) => r.runId === id);
+          if (!run) {
+            ctx.ui.notify(`不存在运行 ${id}（未建 signal bus）`, "warning");
+            return;
+          }
+          if (!isSignalableStatus(run.status)) {
+            ctx.ui.notify(`无法 signal ${id}：状态为 ${run.status}（仅 running/paused）`, "warning");
+            return;
+          }
+          const name = parts[2]!;
+          let payload: unknown;
+          const raw = parts.slice(3).join(" ").trim();
+          if (raw) {
+            try {
+              payload = JSON.parse(raw);
+            } catch {
+              payload = raw;
+            }
+          }
+          try {
+            payload = normalizeSignalPayload(payload);
+          } catch (error) {
+            ctx.ui.notify(`signal 拒绝：${error instanceof Error ? error.message : error}`, "error");
+            return;
+          }
+          const delivered = deliverRunSignal(id, name, payload);
+          ctx.ui.notify(`已投递 signal "${delivered.name}" → ${id} @ ${delivered.at}（DW 进程内，非 Pi waitForEvent）`, "info");
           return;
         }
         case "rm": {

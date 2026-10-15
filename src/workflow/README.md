@@ -19,6 +19,7 @@
 | `value.ts` | 322 | 值层工具：限流器、调用/检查点 sha256 哈希、无损 JSON 克隆、并发/重试/超时归一化、退避、`withTimeout` |
 | `types.ts` | 379 | 公开类型：`WorkflowMeta`/`WorkflowRunOptions`/`WorkflowRunResult`/`AgentOptions`/`JournalEntry`/`SharedRuntime` 等 |
 | `events.ts` | 209 | `WorkflowManager` 事件词汇表唯一来源：名字、载荷、订阅分组（`satisfies` 锁死），并对 `WorkflowManager` 做声明合并按键收窄 emit/on/off |
+| `signal.ts` | 210 | DW 进程内 `waitForSignal` 总线（按 runId）；**不是** Pi `waitForEvent`；slash/`workflow_control` signal 投递；仅 running/paused，未知 id 不建 bus |
 | `scopes.ts` | 25 | `fanoutScope`/`workflowNestingScope` 两个 AsyncLocalStorage 单例：必须共享同一实例，扇出级取消才能跨 `run.ts` 与 `agent-call/impl.ts` 生效 |
 | `index.ts` | 44 | 执行器对外汇总（有跨模块消费者） |
 | `contract/` | 1153 合计 | 能力契约（唯一真源）、运行时绑定组装与漂移诊断、参考文档生成 |
@@ -39,11 +40,11 @@ Worker(script-worker.ts)：DETERMINISM_PRELUDE + async IIFE 投入 vm context
   │  Date.now / Math.random / new Date() 被 prelude 改为抛错（重放确定性）
   ▼
 脚本可见全局分三类：
-  ├─ RPC 桩：agent/phase/checkpoint/workflow/verify/judgePanel/completenessCheck/log
+  ├─ RPC 桩：agent/phase/checkpoint/waitForSignal/workflow/verify/judgePanel/completenessCheck/log
   ├─ 本地组合子：parallel/pipeline/retry/gate/loopUntilDry（函数不能跨线程）
   └─ budget.spent/remaining：SharedArrayBuffer + Atomics 同步 RPC（保同步语义）
   ▼
-agent() → prepareCall（词法 callIndex、sha256 callHash、deltaKey=`${runId}:${callIndex}`）
+agent() → prepareCall（词法 callIndex、sha256 callHash、deltaKey=`${runId}:${callIndex}`；有 capsule 时经 `../policy` prepareAgentPolicyGate fail-closed）
        → replayFromJournal：prefix 在 callIndex < firstMiss 时重放；replay-completed 在编辑之前、且没被更早的缺口挡住时重放
        → runLiveCall：限流器 → worktree → 重试(0..3+退避) → 用量提交 → onAgentJournal
   ▼

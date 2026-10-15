@@ -42,6 +42,7 @@ const EXPECTED_RUNTIME_GLOBALS = [
   "process",
   "retry",
   "verify",
+  "waitForSignal",
   "workflow",
 ] as const;
 
@@ -57,6 +58,7 @@ const EXPECTED_RPC_GLOBALS = [
   "judgePanel",
   "completenessCheck",
   "checkpoint",
+  "waitForSignal",
   "log",
   "phase",
 ] as const;
