@@ -22,6 +22,17 @@ import {
 import { type PersistedJournalEntry, INTERRUPTED_AGENT_CAUSE } from "../infra/persistence/run.js";
 import type { WorkflowEvent, WorkflowEventName } from "../workflow/events.js";
 import { JOURNAL_RECORD_VERSION, journalAppendFailureMessage } from "../infra/persistence/journal.js";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { workflowProjectPaths } from "../infra/persistence/paths.js";
+import {
+  appendPolicyDenied,
+  capsulesDir,
+  ensurePolicyGateOnPaths,
+  readCapsule,
+  capsulePath,
+  type DispatchCapsule,
+  type PolicyDeniedEvent,
+} from "../policy/index.js";
 import { runWorkflow, type WorkflowRunResult } from "../workflow/index.js";
 import { clampSnapshotText, IN_MEMORY_TERMINAL_STATUSES } from "./persist.js";
 
@@ -144,7 +155,35 @@ export async function executeManagedRun(
         persistAgentSessions: host.config.persistAgentSessions,
         inheritMainModel: host.config.inheritMainModel,
         subagentSkillPaths: host.config.subagentSkillPaths,
-        subagentExtensionPaths: host.config.subagentExtensionPaths,
+        subagentExtensionPaths: (() => {
+          const capsule = resolveRunCapsule(exec, args);
+          return capsule
+            ? ensurePolicyGateOnPaths(host.config.subagentExtensionPaths)
+            : host.config.subagentExtensionPaths;
+        })(),
+        capsule: resolveRunCapsule(exec, args),
+        onPolicyDenied: (event: PolicyDeniedEvent) => {
+          const runsDir = workflowProjectPaths(host.config.cwd).runsDir;
+          appendPolicyDenied(
+            { appendFileSync, existsSync, readFileSync } as Parameters<typeof appendPolicyDenied>[0],
+            runsDir,
+            managed.runId,
+            event,
+          );
+          host.emitLive(managed, "policyDenied", {
+            runId: managed.runId,
+            capsuleId: event.capsuleId,
+            taskKey: event.taskKey,
+            cardId: event.cardId,
+            reason: event.reason,
+            toolName: event.toolName,
+            at: event.at,
+          });
+          host.emitLive(managed, "log", {
+            runId: managed.runId,
+            message: `policy.denied [${event.cardId}] ${event.toolName}: ${event.reason}`,
+          });
+        },
         parentSessionFile: managed.parentSessionFile,
         signal: managed.controller.signal,
         concurrency: resolvedConcurrency,
@@ -568,3 +607,19 @@ export async function executeManagedRun(
       }
     }
   }
+
+
+/** 从 ExecOptions 或 args.capsuleId 解析 capsule（整卡优先）。 */
+function resolveRunCapsule(exec: ExecOptions, args: unknown): DispatchCapsule | undefined {
+  if (exec.capsule && exec.capsule.v === 1) return exec.capsule;
+  const id =
+    args && typeof args === "object" && args !== null && "capsuleId" in args
+      ? String((args as { capsuleId?: unknown }).capsuleId ?? "")
+      : "";
+  if (!id) return undefined;
+  try {
+    return readCapsule(capsulePath(capsulesDir(), id));
+  } catch {
+    return undefined;
+  }
+}

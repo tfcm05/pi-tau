@@ -58,6 +58,7 @@ import {
   resolveResumeMaxAgents,
 } from "./construct.js";
 import { recoverJournal } from "./journal-recovery.js";
+import { assertScriptRevOrConfirm, scriptPinFromArgs } from "../policy/index.js";
 import {
   type ExecOptions,
   type ManagedRun,
@@ -681,6 +682,22 @@ export class WorkflowManager extends EventEmitter {
     // 提供时用编辑过的脚本，否则用持久化的脚本（向后兼容）。
     const script = opts?.script ?? persisted.script;
     const args = opts?.args !== undefined ? opts.args : persisted.args;
+    // P0 scriptRev：capsule 钉扎的脚本哈希漂移 → 无 confirm 回调则失败（测试/headless）。
+    {
+      const pin = scriptPinFromArgs(args);
+      try {
+        await assertScriptRevOrConfirm({
+          runScript: script,
+          expectedSha256: pin.scriptSha256,
+          scriptRev: pin.scriptRev,
+          // 管理器级暂无 UI confirm 钩子时直接失败；有 ExecOptions.confirm 的路径另接。
+          confirm: undefined,
+        });
+      } catch (error) {
+        this.persistence.releaseRunLease(lease);
+        throw error;
+      }
+    }
     const priorTokenUsage = normalizePriorTokenUsage(persisted.tokenUsage);
 
     // maxAgents 的「只允许调高」规则与理由见 construct.ts:resolveResumeMaxAgents。

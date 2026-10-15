@@ -1,5 +1,5 @@
 /**
- * 批准后的唯一执行入口：materialize → saved → WorkflowManager。
+ * 批准后的唯一执行入口：materialize → capsule → saved → WorkflowManager。
  * turn（交互批准）与 /plan approve（斜杠）共用，避免两套分发语义。
  */
 
@@ -9,7 +9,9 @@ import type { WorkflowManager } from "../../manager/index.js";
 import type { WorkflowStorage } from "../../infra/persistence/saved.js";
 import { createWebTools } from "../../workflow/patterns/research/index.js";
 import { materializePlan, type PlanArtefact } from "../artefact/index.js";
+import { capsulesDir, writeCapsule, assertCapsulePresent } from "../../policy/index.js";
 import type { PlanSessionState } from "./persist.js";
+import { PLAN_HEADLESS_AUTO_DISPATCH_ENV, resolveHeadlessDispatchChoice } from "./headless.js";
 
 export interface PlanDispatchDeps {
   getManager(): WorkflowManager;
@@ -24,14 +26,23 @@ export function bindArtefactToSession(session: PlanSessionState, doc: PlanArtefa
   session.planRev = doc.rev;
 }
 
+export interface StartPlanDispatchOptions {
+  /** 无 UI 自动批准时必须为 headless-auto。 */
+  issuer?: "user-approve" | "headless-auto" | "cascade";
+  /** 测试可注入；缺省 process.env 判定。 */
+  headless?: boolean;
+}
+
 /**
  * 物化并启动。成功返回 runId；失败已 notify，返回 undefined。
+ * Headless 缺 capsule → 拒绝（E4）。
  */
 export async function startPlanDispatch(
   deps: PlanDispatchDeps,
   ctx: Pick<ExtensionContext, "ui">,
   session: PlanSessionState,
   doc: PlanArtefact,
+  options: StartPlanDispatchOptions = {},
 ): Promise<string | undefined> {
   const storage = deps.getStorage();
   if (!storage) {
@@ -39,11 +50,51 @@ export async function startPlanDispatch(
     return undefined;
   }
 
+
   let pack;
   try {
-    pack = materializePlan(doc);
+    pack = materializePlan(doc, {
+      projectRoot: deps.getCwd(),
+      issuer: options.issuer ?? (session.cascade ? "cascade" : "user-approve"),
+    });
   } catch (error) {
     ctx.ui.notify(`物化计划失败：${error instanceof Error ? error.message : error}`, "error");
+    return undefined;
+  }
+
+  // E4：可证明路径必须带完整 capsule
+  try {
+    assertCapsulePresent(pack.capsule, "materialize");
+    if (!pack.capsule.policies.length && doc.scriptTemplate !== "deep-research") {
+      throw new Error("capsule.policies empty");
+    }
+  } catch (error) {
+    ctx.ui.notify(
+      `分发拒绝：缺少 DispatchCapsule（${error instanceof Error ? error.message : error}）。`,
+      "error",
+    );
+    return undefined;
+  }
+
+  // headless 自动分发与 Gate 同契约：无 capsule 已在上方拒；此处再钉 issuer
+  const headlessAuto =
+    options.headless === true ||
+    (options.headless !== false && resolveHeadlessDispatchChoice() === "dispatch");
+  if (headlessAuto && !pack.capsule) {
+    ctx.ui.notify(
+      `无 UI 分发拒绝：需要 DispatchCapsule（请检查 materialize；${PLAN_HEADLESS_AUTO_DISPATCH_ENV}）。`,
+      "error",
+    );
+    return undefined;
+  }
+
+  try {
+    writeCapsule(capsulesDir(), pack.capsule);
+  } catch (error) {
+    ctx.ui.notify(
+      `写入 capsule 失败：${error instanceof Error ? error.message : error}`,
+      "error",
+    );
     return undefined;
   }
 
@@ -68,6 +119,8 @@ export async function startPlanDispatch(
     exec.toolset = "web-research";
     exec.tools = [...createCodingTools(deps.getCwd()), ...createWebTools()];
   }
+  // 把完整 capsule 挂进运行选项（args 仅指针）；execute 侧解析
+  exec.capsule = pack.capsule;
 
   try {
     const { runId } = deps.getManager().startInBackground(pack.script, pack.args, exec);
@@ -76,8 +129,9 @@ export async function startPlanDispatch(
     session.round += 1;
     bindArtefactToSession(session, doc);
     deps.persistSession();
+    const cards = pack.capsule.policies.length;
     ctx.ui.notify(
-      `已批准 ${pack.planRef.planId}@${pack.planRef.rev} → saved「${pack.savedName}」→ 运行 ${runId}（第 ${session.round} 轮）。结果回传后继续规划；全部完成输出 [PLAN COMPLETE]，或 /plan exit。失败可用「重跑上一轮」或 /workflows resume。`,
+      `已批准 ${pack.planRef.planId}@${pack.planRef.rev} → capsule ${pack.capsule.capsuleId.slice(0, 8)}…（${cards} 张策略卡）→ saved「${pack.savedName}」→ 运行 ${runId}（第 ${session.round} 轮）。`,
       "info",
     );
     return runId;

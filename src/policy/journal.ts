@@ -1,0 +1,56 @@
+/**
+ * 策略拒绝侧文件：`<runId>.policy.jsonl`（与 agent journal 并列，不进重放键）。
+ */
+
+import { join } from "node:path";
+import { type PersistenceFsLayer } from "../infra/persistence/fs.js";
+import type { PolicyDeniedEvent } from "./types.js";
+
+const POLICY_SIDECAR_EXTENSION = ".policy.jsonl";
+
+export function policySidecarPath(runsDir: string, runId: string): string {
+  return join(runsDir, `${runId}${POLICY_SIDECAR_EXTENSION}`);
+}
+
+export function appendPolicyDenied(
+  fs: PersistenceFsLayer,
+  runsDir: string,
+  runId: string,
+  event: PolicyDeniedEvent,
+): boolean {
+  try {
+    fs.appendFileSync(policySidecarPath(runsDir, runId), `${JSON.stringify(event)}\n`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function readPolicyDenied(
+  fs: PersistenceFsLayer,
+  runsDir: string,
+  runId: string,
+): PolicyDeniedEvent[] {
+  const path = policySidecarPath(runsDir, runId);
+  let raw: string;
+  try {
+    if (!fs.existsSync(path)) return [];
+    raw = fs.readFileSync(path, "utf-8");
+  } catch {
+    return [];
+  }
+  const out: PolicyDeniedEvent[] = [];
+  for (const line of raw.split("\n")) {
+    const t = line.trim();
+    if (!t) continue;
+    try {
+      const ev = JSON.parse(t) as PolicyDeniedEvent;
+      if (ev?.type === "policy.denied" && ev.capsuleId && ev.taskKey && ev.cardId && ev.reason) {
+        out.push(ev);
+      }
+    } catch {
+      continue;
+    }
+  }
+  return out;
+}

@@ -57,6 +57,8 @@ export interface PlanDispatchPackage {
   script: string;
   args: Record<string, unknown>;
   description: string;
+  /** P0 签发的分发胶囊；缺则 headless / 可证明路径应拒绝。 */
+  capsule?: import("../../policy/types.js").DispatchCapsule;
   tokenBudget?: number | null;
   maxAgents?: number;
   toolset?: string;
