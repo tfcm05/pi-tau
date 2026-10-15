@@ -27,7 +27,7 @@ P3：agent 循环 `beforeToolCall` 守卫挡住包装面之外的工具；opt-in
 
 主会话放开 ≠ 子代理放开。详见 [`../plan/README.md`](../plan/README.md)。
 
-## 路径闸：字面量 / token 级（限制）
+## 路径闸：字面量 / token 级
 
 闸门对 bash 命令串做**静态 token** 抽取与模式匹配，**不是** bash AST / 完整 shell 求值。
 
@@ -78,7 +78,7 @@ emit `policy.denied` 且不调用原工具。无密封 → 不包装、不误伤
 
 **已覆盖：** 经 WorkflowAgent 组装并成功交给 session 的 customTools 表（含
 createCodingTools 的 read/bash/…、options.tools、systemTools、structured_output）。
-`sessionOptions.customTools` 不能盖掉该包装表（钉在 spread 之后）。
+`sessionOptions.customTools` 不能盖掉该包装表（固定在 spread 之后）。
 
 **未覆盖：**
 - 包装前泄漏的原始 `ToolDefinition` 引用（宿主代码直接调用，调用方责任）

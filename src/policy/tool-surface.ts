@@ -41,7 +41,7 @@ export interface SealedBaseOverride {
 }
 
 /**
- * 包装 baseToolsOverride：判定名钉成 record key（防 key=bash 而 tool.name=noop 的错位）。
+ * 包装 baseToolsOverride：判定名固定成 record key（防 key=bash 而 tool.name=noop 的错位）。
  * 空/缺省 → undefined（调用方不写该键）。
  */
 export function sealBaseToolsOverride(
