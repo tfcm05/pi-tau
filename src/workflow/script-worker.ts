@@ -230,7 +230,11 @@ const bridgeStubFactory = new vm.Script(`
 }
 `);
 
-const context = vm.createContext(Object.assign(Object.create(null), {}));
+// codeGeneration 关字符串/WASM 动态代码：挡 eval/new Function，减少非确定性
+// 旁路面。仍不是安全沙箱；外部编译的 vm.Script（prelude + 用户 body）照常跑。
+const context = vm.createContext(Object.assign(Object.create(null), {}), {
+  codeGeneration: { strings: false, wasm: false },
+});
 
 // 在 worker realm 调用 context 内工厂：桥（含 worker realm 的 call/void/sync）
 // 作为参数进入，被桩闭包捕获；脚本可见的全局只有上述桩。

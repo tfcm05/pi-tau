@@ -26,7 +26,7 @@
 export const meta = {
   name: 'auth_audit',
   description: '找到缺少鉴权检查的路由并验证发现',
-  phases: [{ title: 'Scan' }, { title: 'Review' }, { title: 'Verify' }],
+  phases: ['Scan', 'Review', { title: 'Verify' }], // string | {title}
 }
 
 phase('Scan')
