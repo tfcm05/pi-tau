@@ -1208,22 +1208,22 @@ test("N-1：容器根黑名单按前缀 + HOME 敏感子目录 + symlink 根（�
   }
 });
 
-test("N-2：嵌套 .git/.husky/.githooks 被发现并叠只读；不进 node_modules/.git；嵌套 symlink 拒", () => {
+test("N-2：只叠 writeRoot 顶层 .git/.husky/.githooks；嵌套不扫；顶层 symlink 拒", () => {
   const root = tmpRoot("p3-n2-");
   try {
+    mkdirSync(join(root, ".git", "hooks"), { recursive: true });
+    mkdirSync(join(root, ".husky"), { recursive: true });
     mkdirSync(join(root, "a", "b", ".githooks"), { recursive: true });
     mkdirSync(join(root, "sub", ".git", "hooks"), { recursive: true });
     mkdirSync(join(root, "node_modules", "pkg", ".git"), { recursive: true });
-    mkdirSync(join(root, ".git", "modules", "m", ".git"), { recursive: true });
+    mkdirSync(join(root, ".githooks"), { recursive: true });
     const found = findProtectedEntries(root).sort();
-    assert.deepEqual(found, [join(root, ".git"), join(root, "a/b/.githooks"), join(root, "sub/.git")].sort());
-    // 深度上限外不扫（诚实上限）
-    let deep = root;
-    for (let i = 0; i < 8; i++) deep = join(deep, `d${i}`);
-    mkdirSync(join(deep, ".git"), { recursive: true });
-    assert.ok(!findProtectedEntries(root).includes(join(deep, ".git")));
-    // 嵌套的 .git 是 symlink → fail-closed
-    symlinkSync(root, join(root, "a", ".git"));
+    assert.deepEqual(found, [join(root, ".git"), join(root, ".githooks"), join(root, ".husky")].sort());
+    assert.ok(!found.includes(join(root, "sub/.git")));
+    assert.ok(!found.includes(join(root, "a/b/.githooks")));
+    // 顶层 .git 是 symlink → fail-closed
+    rmSync(join(root, ".git"), { recursive: true, force: true });
+    symlinkSync(root, join(root, ".git"));
     assert.throws(() => findProtectedEntries(root), /protected entry is a symlink/);
     const binding = makeBinding(root, makePolicy(root));
     assert.throws(() => createToolSandboxContext({ mode: "container", binding }), /protected entry is a symlink/);
@@ -1320,7 +1320,7 @@ test("编排容器启动规格带隔离旗标与 --name（可按名 kill）", ()
   const joined = spec.args.join(" ");
   assert.match(spec.name, /^dw-orch-/);
   assert.match(joined, new RegExp(`--name ${spec.name}`));
-  for (const re of [/--cap-drop ALL/, /--security-opt no-new-privileges/, /--read-only/, /--pids-limit 512/, /--memory 2g/, /--cpus 2/, /--ipc none/, /--network none/, /--pull=never/, /-v \/r:\/r:ro/]) {
+  for (const re of [/--cap-drop ALL/, /--security-opt no-new-privileges/, /--read-only/, /--pids-limit 512/, /--memory 2g/, /--cpus 2/, /--ipc none/, /--network none/, /--pull=never/, /type=bind,src=\/r,dst=\/r,readonly/, /tmpfs \/tmp:rw,nosuid,nodev,noexec,size=256m/]) {
     assert.match(joined, re);
   }
   assert.ok(!spec.args.some((a) => /:rw$/.test(a)));
@@ -1357,19 +1357,16 @@ test("R3 L-1：宿主 write/edit/mkdir 不得进 .git/.husky/.githooks（任意�
   }
 });
 
-test("R3 L-2：扫描遇到读不了的目录 fail-closed（同步/异步一致）；mount 根必须已存在", async () => {
+test("R3 L-2：顶层扫描不因中层不可读目录失败；mount 根必须已存在", async () => {
   const root = tmpRoot("p3-l2-");
   const locked = join(root, "locked");
   try {
     mkdirSync(join(locked, "inner"), { recursive: true });
     chmodSync(locked, 0o000);
-    if (process.getuid?.() !== 0) {
-      assert.throws(() => findProtectedEntries(root), /unreadable|cannot scan|EACCES/i);
-      await assert.rejects(() => findProtectedEntriesAsync(root), /unreadable|cannot scan|EACCES/i);
-    }
-    chmodSync(locked, 0o755);
+    // 只扫顶层：中层 locked 不影响
     assert.deepEqual(findProtectedEntries(root), []);
     assert.deepEqual(await findProtectedEntriesAsync(root), []);
+    chmodSync(locked, 0o755);
 
     const binding = makeBinding(root, makePolicy(root));
     const ctx = createToolSandboxContext({ mode: "container", binding, image: "img:1" });
@@ -1401,22 +1398,13 @@ test("R4 L-8：段匹配大小写不敏感（.GIT / .Husky / .GitHooks）", asyn
   }
 });
 
-test("R4 L-5：扫描/叠加 fail-closed 的报错点名路径并带修复提示", async () => {
+test("R4 L-5：顶层 symlink / 非法叠加路径 fail-closed 并带修复提示", async () => {
   const root = tmpRoot("p3-l5-");
-  const locked = join(root, "locked");
   try {
-    mkdirSync(join(root, "s"), { recursive: true });
-    symlinkSync("/nonexistent", join(root, "s", ".git"));
-    assert.throws(() => findProtectedEntries(root), (e: Error) => e.message.includes(join(root, "s", ".git")) && /Fix:/.test(e.message));
-    await assert.rejects(() => findProtectedEntriesAsync(root), (e: Error) => e.message.includes(join(root, "s", ".git")) && /Fix:/.test(e.message));
-    rmSync(join(root, "s"), { recursive: true });
-
-    mkdirSync(join(locked, "inner"), { recursive: true });
-    chmodSync(locked, 0o000);
-    if (process.getuid?.() !== 0) {
-      await assert.rejects(() => findProtectedEntriesAsync(root), (e: Error) => e.message.includes(locked) && /Fix:/.test(e.message));
-    }
-    chmodSync(locked, 0o755);
+    symlinkSync("/nonexistent", join(root, ".git"));
+    assert.throws(() => findProtectedEntries(root), (e: Error) => e.message.includes(join(root, ".git")) && /Fix:/.test(e.message));
+    await assert.rejects(() => findProtectedEntriesAsync(root), (e: Error) => e.message.includes(join(root, ".git")) && /Fix:/.test(e.message));
+    rmSync(join(root, ".git"), { force: true });
 
     const ctx = createToolSandboxContext({ mode: "container", binding: makeBinding(root, makePolicy(root)), image: "img:1" });
     const bad = join(root, "a,b", ".git");
@@ -1426,9 +1414,6 @@ test("R4 L-5：扫描/叠加 fail-closed 的报错点名路径并带修复提示
       (e: Error) => e.message.includes("a,b") && /Fix:/.test(e.message),
     );
   } finally {
-    try {
-      chmodSync(locked, 0o755);
-    } catch {}
     rmSync(root, { recursive: true, force: true });
   }
 });
