@@ -107,7 +107,7 @@ test("name/description/phase title 不接受空串或控制字符，model 必须
   );
   assert.throws(
     () => parseWorkflowScript(script("return 1;", "{ name: 'a', description: 'd', phases: [{ title: 'p\\u0007' }] }")),
-    /phase title must not contain control or format characters/,
+    /meta\.phases\[0\] title must not contain control or format characters/,
   );
   assert.throws(
     () => parseWorkflowScript(script("return 1;", "{ name: 'a', description: 'd', model: 1 }")),
@@ -115,11 +115,37 @@ test("name/description/phase title 不接受空串或控制字符，model 必须
   );
   assert.throws(
     () => parseWorkflowScript(script("return 1;", "{ name: 'a', description: 'd', phases: 1 }")),
-    /meta.phases must be an array/,
+    /meta\.phases must be an array of string \| \{title: string\}; got 1/,
   );
   assert.throws(
     () => parseWorkflowScript(script("return 1;", "{ name: 'a', description: 'd', phases: [{}] }")),
-    /must have a title string/,
+    /meta\.phases\[0\] must be string \| \{title: string\}; got \{\}/,
+  );
+});
+
+test("meta.phases 接受字符串 shorthand，并规范成 { title }", () => {
+  const parsed = parseWorkflowScript(
+    script("return 1;", "{ name: 'a', description: 'd', phases: ['Scan', { title: 'Analyze', detail: 'x' }, 'Verify'] }"),
+  );
+  assert.deepEqual(parsed.meta.phases, [
+    { title: "Scan" },
+    { title: "Analyze", detail: "x" },
+    { title: "Verify" },
+  ]);
+});
+
+test("meta.phases 非法元素报错写出期望形状与 got", () => {
+  assert.throws(
+    () => parseWorkflowScript(script("return 1;", "{ name: 'a', description: 'd', phases: [42] }")),
+    /meta\.phases\[0\] must be string \| \{title: string\}; got 42/,
+  );
+  assert.throws(
+    () => parseWorkflowScript(script("return 1;", "{ name: 'a', description: 'd', phases: [[]] }")),
+    /meta\.phases\[0\] must be string \| \{title: string\}; got \[\]/,
+  );
+  assert.throws(
+    () => parseWorkflowScript(script("return 1;", "{ name: 'a', description: 'd', phases: [{ title: 1 }] }")),
+    /meta\.phases\[0\] must be string \| \{title: string\}; got \{"title":1\}/,
   );
 });
 
@@ -161,8 +187,9 @@ test("静态 blocklist 捕获三种非确定性 API，但放行带参 new Date",
 
 test("prelude 让 Math.random 与无参 Date 失效，同时保留 Date.UTC/parse 与带参构造", () => {
   // prelude 以字符串注入 vm realm，这里先核对它替换了什么。
-  assert.match(DETERMINISM_PRELUDE, /Math\.random = \(\) => \{ throw/);
-  assert.match(DETERMINISM_PRELUDE, /SafeDate\.now = \(\) => fail/);
+  assert.match(DETERMINISM_PRELUDE, /Object\.defineProperty\(Math, "random"/);
+  assert.match(DETERMINISM_PRELUDE, /Object\.defineProperty\(SafeDate, "now"/);
+  assert.match(DETERMINISM_PRELUDE, /Object\.defineProperty\(globalThis, "Date"/);
   assert.match(DETERMINISM_PRELUDE, /if \(a\.length === 0\) fail\("new Date\(\)"\)/);
   // 无参 Date() 调用（不带 new）同样要失效，否则拿得到当前时间。
   assert.match(DETERMINISM_PRELUDE, /if \(!new\.target\) fail\("Date\(\)"\)/);
@@ -172,8 +199,7 @@ test("prelude 让 Math.random 与无参 Date 失效，同时保留 Date.UTC/pars
   assert.match(DETERMINISM_PRELUDE, /SafeDate\.prototype = RealDate\.prototype/);
 
   // 真跑一遍 prelude：这是「注入后确实失效」而不是「文本里有这行」的证据。
-  // 必须用独立 vm realm —— prelude 里有 `globalThis.Date = SafeDate`，直接在
-  // 本进程求值会污染整个测试运行器的 Date。
+  // 必须用独立 vm realm —— prelude 改的是 realm 内 globalThis.Date。
   const context = vm.createContext({});
   const runPrelude = (expression: string): unknown =>
     new vm.Script(`${DETERMINISM_PRELUDE}\n(${expression})`).runInContext(context);
@@ -189,4 +215,26 @@ test("prelude 让 Math.random 与无参 Date 失效，同时保留 Date.UTC/pars
   assert.equal(runPrelude("new Date('2020-01-01T00:00:00Z').getTime()"), 1577836800000);
   // 宿主 realm 的 Date 未被波及：prelude 只改它自己那个 realm 的 globalThis。
   assert.equal(new Date(0).getTime(), 0);
+});
+
+test("prelude 别名与还原路径仍挡 Math.random / Date.now（resume 确定性，非安全沙箱）", () => {
+  const context = vm.createContext({});
+  const run = (body: string): unknown =>
+    new vm.Script(`${DETERMINISM_PRELUDE}\n"use strict";\n${body}`).runInContext(context);
+
+  // 别名：取出后再调用，仍是同一抛错函数。
+  assert.throws(() => run("const f = Math.random; f();"), /unavailable in a workflow/);
+  assert.throws(() => run("const { random } = Math; random();"), /unavailable in a workflow/);
+  assert.throws(() => run("const n = Date.now; n();"), /unavailable in a workflow/);
+
+  // 不可还原：delete / 再赋值在严格模式下抛错，桩仍在。
+  assert.throws(() => run("delete Math.random;"), /Cannot delete property 'random'/);
+  assert.throws(() => run("Math.random = () => 0.5;"), /Cannot assign to read only property 'random'/);
+  assert.throws(() => run("delete Date.now;"), /Cannot delete property 'now'/);
+  assert.throws(() => run("Date.now = () => 0;"), /Cannot assign to read only property 'now'/);
+  assert.throws(() => run("globalThis.Date = function(){};"), /Cannot assign to read only property 'Date'/);
+
+  // 还原失败后直接调用仍应抛业务错误，而不是静默恢复原生实现。
+  assert.throws(() => run("try { Math.random = () => 0.5; } catch (_) {} Math.random();"), /unavailable in a workflow/);
+  assert.throws(() => run("try { Date.now = () => 0; } catch (_) {} Date.now();"), /unavailable in a workflow/);
 });
