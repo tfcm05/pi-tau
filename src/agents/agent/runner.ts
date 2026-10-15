@@ -70,6 +70,7 @@ import {
   FilteredSkillsLoader,
   subagentExcludedTools,
 } from "./tools.js";
+import { maybeWrapToolsForActiveSeal } from "../../policy/path-b.js";
 
 /** 进程级子代理 id 计数器：跨并发工作流运行保持唯一。 */
 let workflowAgentSeq = 0;
@@ -323,7 +324,7 @@ export class WorkflowAgent {
     const baseTools = usesBaseDirectory ? this.baseTools : createCodingTools(runCwd);
     // 在追加 structured_output 之前应用 agentType 工具策略，
     // 这样限制性允许列表永远不会剥掉 schema 工具。
-    const customTools: ToolDefinition[] = applyToolPolicy(
+    let customTools: ToolDefinition[] = applyToolPolicy(
       [...baseTools, ...(options.tools ?? [])],
       options.toolNames,
       options.disallowedToolNames,
@@ -349,6 +350,9 @@ export class WorkflowAgent {
       }
       customTools.push(createStructuredOutputTool({ schema: options.schema, capture }) as unknown as ToolDefinition);
     }
+
+    // Path B：有密封 ALS 时包装 execute（补 tool_call 旁路）；无 capsule 不改表。
+    customTools = maybeWrapToolsForActiveSeal(customTools);
 
     // 按次运行的 modelRegistry 优先于构造函数的共享注册表，
     // 再回落到惰性构建的磁盘注册表。用于档位诊断、模型解析
@@ -492,7 +496,6 @@ export class WorkflowAgent {
         // 回落到第一个可用模型（如 openai-codex），该模型可能没有
         // 有效鉴权，导致静默的空响应。
         settingsManager: SettingsManager.create(runCwd, agentDir),
-        customTools,
         // 无宿主扩展的共享按次运行加载器——见 ./resource-loader.js。
         // 注入的 resourceLoader（测试/集成方）优先并完全跳过共享构建，
         // 下方 ...this.sessionOptions 展开会无害地重放同一注入值。
@@ -528,6 +531,9 @@ export class WorkflowAgent {
         // 之后以确保始终生效，并合并调用方设在 sessionOptions 上的
         // 拒绝列表，而非丢弃。
         excludeTools: subagentExcludedTools(this.excludeTools, this.sessionOptions.excludeTools),
+        // Path B 包装表必须钉在 sessionOptions 展开之后：集成方若在
+        // options.session.customTools 注入非空表，不得盖掉 ALS 密封下的 wrap。
+        customTools,
       }));
     } catch (error) {
       if (options.thread) this.restoreThreadLeaf(sessionManager, threadLeaf);

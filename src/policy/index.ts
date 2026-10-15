@@ -72,6 +72,10 @@ export {
 } from "./journal.js";
 
 export { prepareAgentPolicyGate } from "./prepare-agent.js";
+export {
+  assertPolicyGateLoadedByHostLoader,
+  type LoaderProbeResult,
+} from "./loader-probe.js";
 
 export {
   scriptSha256Of,
@@ -93,3 +97,14 @@ export {
   type DeniedVerifyStatus,
 } from "./hmac.js";
 
+export {
+  wrapToolWithTaskPolicy,
+  wrapToolsWithTaskPolicy,
+  maybeWrapToolsForActiveSeal,
+  isPathBWrapped,
+  PATH_B_WRAP_MARKER,
+  PATH_B_MILESTONE,
+  PATH_B_CUSTOM_TOOLS_TODO,
+} from "./path-b.js";
+
+export { evaluateSealedToolCall, type SealedToolDecision } from "./decide.js";

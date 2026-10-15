@@ -22,6 +22,7 @@ import { createAgentStoreTools, SharedStore } from "../infra/runtime/shared-stor
 import { WORKFLOW_CAPABILITY_CONTRACT, type WorkflowRuntimeImplementations } from "./contract/contract.js";
 import type { ScriptWorkerData } from "./script-worker.js";
 import { buildScriptWorkerOptions } from "./sandbox-limits.js";
+import { assertOrchestratorSandboxMode } from "./process-sandbox.js";
 import { createQualityHelpers } from "./quality.js";
 import { createAgentCaller } from "./agent-call.js";
 
@@ -660,6 +661,9 @@ export async function runWorkflow<T = unknown>(
   // 宿主 RPC 派发表：直接取契约派生结果，不再手抄白名单——入口的 transport
   // 声明是唯一事实源，声明与派发不可能漂移。
   const rpcDispatchNames = new Set(WORKFLOW_CAPABILITY_CONTRACT.rpcDispatchNames);
+  // P2：opt-in 进程/容器沙箱。非 worker 时 fail-closed（探针通过也不静默降级）。
+  await assertOrchestratorSandboxMode();
+
   // ---- 编排脚本：独立 Worker + vm ----
   // 保证确定性、把同步死循环关在 Worker 里；不是进程隔离，也不是防恶意
   // 脚本的安全边界（agent() 仍可达宿主工具）。脚本（含 DETERMINISM_PRELUDE

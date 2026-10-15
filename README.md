@@ -289,13 +289,23 @@ function parseOrFlag(text, requiredKeys) {
 - **信号：** 脚本里 `waitForSignal(name)`；用 `/workflows signal` 或 `workflow_control` 的 `signal` 投递。DW **进程内**总线，不是 Pi `waitForEvent`，也不是跨机器 durable sleep。
 - **Fork-from-journal：** 导航器 `f` = DW `resumeFromRunId` + `prefix` 重放，明确不是会话/`ctx.fork`。
 
-**路径闸上限（字面量 / token 级）：** 静态抽取命令里的路径与模式，**不是** bash AST，**不**声称任意间接引用已证明。在 `worktree-only` / `readonly-probe` 下，命令串里未解析的 `$var` / `$''` / `$(…)` / 反引号会 deny；短名 `bash|sh|zsh -c`（含串内 `$`）也已收紧。仍可能漏网：`bash -lc`、`--noprofile -c`、`/bin/bash -c`、`dash -c` 等（P1.1）。Path B（`customTools` 双轨）仍为 **TODO(P1.5)**。细节见 [`src/policy/README.md`](./src/policy/README.md)。
+**路径闸上限（字面量 / token 级）：** 静态抽取命令里的路径与模式，**不是** bash AST，**不**声称任意间接引用 / 任意 `-c` 已证明。在 `worktree-only` / `readonly-probe` 下，命令串里未解析的 `$var` / `$''` / `$(…)` / 反引号会 deny。
 
-模块说明与对抗边界见 [`src/policy/README.md`](./src/policy/README.md)。
+**已覆盖要点（P1.1/P1.2）：** shell `-c` 包装——短名与绝对/相对路径的 `bash|sh|zsh|dash|ash|ksh`（含 `env`/`busybox`、`command|builtin|exec` 空格前缀、`-lc`、`--noprofile`、取值 flag `-o`/`-O`/`+o`/`+O`/`--rcfile`/`--init-file`；串内 `$` → deny）。
+
+**仍可能漏网：** shell **别名**、名单外的解释器（如 `mksh`/`yash`）、命令粘在一起中间没空格的写法（常见空格分隔的 `command bash -c` 已命中）。
+
+**Path B（P1.5，已落地）：** ALS 密封下，WorkflowAgent 组装并交给 session 的 `customTools` 表会包装 `execute`，与 Path A `tool_call` 共用同一 `evaluateSealedToolCall`。覆盖面 = 该表内工具；**不**声称任意 `execute` / `registerTool` / 表外 MCP / 包装前原引用已证明。
+
+**E2 loader：** `prepareAgentPolicyGate` 在工厂断言之后仍经宿主 `discoverAndLoadExtensions` 加载真 gate，并要求注册 `tool_call`；缺路径 / 无 handler → fail-closed。工厂 mock **不等于**「子会话已加载」；带真 LLM 的完整 `agent()` 回合仍 defer。
+
+**P2 编排沙箱（骨架）：** 环境变量 `DW_ORCHESTRATOR_SANDBOX`（`worker`｜`subprocess`｜`container`）在 `runWorkflow` 入口断言。默认 `worker`；非 worker 先跑探针，再直接拒绝启动，不会悄悄降回 worker（全量编排还没接上）。这**不表示**进程/容器级的 OS 隔离已经交付——全量接线属 P2.1。
+
+模块说明与对抗边界见 [`src/policy/README.md`](./src/policy/README.md)；沙箱骨架见 [`src/workflow/process-sandbox.ts`](./src/workflow/process-sandbox.ts)。
 
 ## 确定性与限制
 
-工作流脚本在独立的 `worker_threads` Worker 里跑 Node `vm`（带堆内存 `resourceLimits`，同步执行最多 1000ms）。这保证编排确定、同步死循环不拖垮主线程，但**不是**进程级隔离，也不是防恶意脚本的安全沙箱——脚本仍可通过 `agent()` 用到宿主分配的工具。`Date.now()`、`Math.random()`、无参 `new Date()`、`require`、`import`、文件系统和网络在编排脚本里都不可用。子代理使用分配给它们的工具；编排器保持确定，日志重放才可靠。
+工作流脚本在独立的 `worker_threads` Worker 里跑 Node `vm`（带堆内存 `resourceLimits`，同步执行最多 1000ms）。这保证编排确定、同步死循环不拖垮主线程，但**不是**进程级隔离，也不是防恶意脚本的安全沙箱——脚本仍可通过 `agent()` 用到宿主分配的工具。`Date.now()`、`Math.random()`、无参 `new Date()`、`require`、`import`、文件系统和网络在编排脚本里都不可用。子代理使用分配给它们的工具；编排器保持确定，日志重放才可靠。可选的 `DW_ORCHESTRATOR_SANDBOX=subprocess|container` 目前只做能力探针 + fail-closed，**不会**把编排改到 OS 进程或容器里跑（见上「P2」）。
 
 journal 侧文件写失败时运行照常继续，但会打进运行日志；只有 `journalStatus: complete` 时，resume 才保证不必重花已付费 agent 的 token。
 
