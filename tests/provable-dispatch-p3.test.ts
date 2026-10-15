@@ -1024,3 +1024,96 @@ test("L6：FIFO 读/写被拒且不挂起", async () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+// ---------------------------------------------------------------------------
+// R2 nits：N-3 注册表复核跳过告警 / N-5 timeout 钳制 / dockerClientEnv / L4
+// ---------------------------------------------------------------------------
+
+test("N-3：会话缺 getToolDefinition 或名字未注册 → warn 且报告 registryUnconfirmed", () => {
+  const root = tmpRoot("p3-n3-");
+  const warns: string[] = [];
+  const origWarn = console.warn;
+  console.warn = (...a: unknown[]) => void warns.push(a.join(" "));
+  try {
+    const binding = makeBinding(root, makePolicy(root));
+    const noMethod = fakeSession(["read"]);
+    const r1 = installSealedToolSurfaceGuard(noMethod, { binding, covered: new Set(["read"]) });
+    assert.deepEqual(r1.registryUnconfirmed, ["read"]);
+    assert.equal(warns.length, 1);
+    assert.match(warns[0]!, /无法用会话注册表复核 read/);
+
+    const wrapped = wrapToolWithTaskPolicy(fakeTool("read"), { pinnedBinding: binding });
+    const unregistered = { ...fakeSession(["read"]), getToolDefinition: () => undefined };
+    const r2 = installSealedToolSurfaceGuard(unregistered, { binding, covered: new Set(["read"]) });
+    assert.deepEqual(r2.registryUnconfirmed, ["read"]);
+    assert.equal(warns.length, 2);
+
+    // 已注册且已包装 → 不告警
+    const confirmed = { ...fakeSession(["read"]), getToolDefinition: () => wrapped };
+    const r3 = installSealedToolSurfaceGuard(confirmed, { binding, covered: new Set(["read"]) });
+    assert.deepEqual(r3.registryUnconfirmed, []);
+    assert.equal(warns.length, 2);
+  } finally {
+    console.warn = origWarn;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("N-5：超大 timeout 钳到 setTimeout 上限，不会被 Node 截成 1ms 立即超时", async () => {
+  const root = tmpRoot("p3-n5-");
+  try {
+    const ctx = subprocessCtx(root);
+    const t0 = Date.now();
+    const { out, exitCode } = await runBash(ctx, "sleep 0.3; echo done", root, { timeout: 1e9 });
+    assert.equal(exitCode, 0);
+    assert.match(out, /done/);
+    assert.ok(Date.now() - t0 >= 250, "命令应跑完而不是 1ms 内被判超时");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("dockerClientEnv：只带 PATH + docker 连接变量；不带宿主密钥/其它变量", async () => {
+  const { dockerClientEnv } = await import("../src/workflow/process-sandbox.js");
+  const env = dockerClientEnv({
+    PATH: "/x/bin",
+    HOME: "/home/u",
+    DOCKER_HOST: "unix:///run/user/1/docker.sock",
+    DOCKER_CONFIG: "/c",
+    DOCKER_CONTEXT: "ctx",
+    DOCKER_TLS_VERIFY: "1",
+    DOCKER_CERT_PATH: "/certs",
+    XDG_RUNTIME_DIR: "/run/user/1",
+    AWS_SECRET_ACCESS_KEY: "leak",
+    GITHUB_TOKEN: "leak",
+    MY_VAR: "x",
+  });
+  assert.deepEqual(Object.keys(env).sort(), [
+    "DOCKER_CERT_PATH",
+    "DOCKER_CONFIG",
+    "DOCKER_CONTEXT",
+    "DOCKER_HOST",
+    "DOCKER_TLS_VERIFY",
+    "HOME",
+    "PATH",
+    "XDG_RUNTIME_DIR",
+  ]);
+  assert.equal(env.PATH, "/x/bin");
+  // 缺省：仅有 PATH 兜底，不凭空造 HOME/DOCKER_*
+  const bare = dockerClientEnv({});
+  assert.deepEqual(Object.keys(bare), ["PATH"]);
+  assert.equal(bare.PATH, "/usr/bin:/bin");
+});
+
+test("L4：baseToolsOverride 的键与沙箱接管的名字重名 → 拒；无重名/缺省通过", async () => {
+  const { assertBaseOverrideDoesNotShadowSandbox } = await import("../src/policy/index.js");
+  assert.doesNotThrow(() => assertBaseOverrideDoesNotShadowSandbox(undefined));
+  assert.doesNotThrow(() => assertBaseOverrideDoesNotShadowSandbox({ grep: {}, my_tool: {} }));
+  for (const name of ["bash", "read", "write", "edit"]) {
+    assert.throws(
+      () => assertBaseOverrideDoesNotShadowSandbox({ [name]: {} }),
+      /session\.baseToolsOverride provides tool .* bypass the tool sandbox/,
+      name,
+    );
+  }
+});

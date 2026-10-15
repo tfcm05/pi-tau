@@ -20,7 +20,7 @@
 | `types.ts` | 379 | 公开类型：`WorkflowMeta`/`WorkflowRunOptions`/`WorkflowRunResult`/`AgentOptions`/`JournalEntry`/`SharedRuntime` 等 |
 | `events.ts` | 209 | `WorkflowManager` 事件词汇表唯一来源：名字、载荷、订阅分组（`satisfies` 锁死），并对 `WorkflowManager` 做声明合并按键收窄 emit/on/off |
 | `signal.ts` | 210 | DW 进程内 `waitForSignal` 总线（按 runId）；**不是** Pi `waitForEvent`；slash/`workflow_control` signal 投递；仅 running/paused，未知 id 不建 bus |
-| `process-sandbox.ts` | — | P2.1 编排沙箱：模式解析、subprocess env 剥离探针、docker 能力探测、`buildContainerLaunchSpec`（含 `--pull=never`）；非 worker 能力不足 **fail-closed** |
+| `process-sandbox.ts` | — | P2.1 编排沙箱：模式解析、subprocess env 剥离探针、docker 能力探测、`buildContainerLaunchSpec`（含 `--pull=never`）、`dockerClientEnv`（docker 客户端 env）；非 worker 能力不足 **fail-closed** |
 | `sandbox-transport.ts` | — | 宿主侧传输：Worker / fork IPC / docker NDJSON；hello→ready 后由 `run.ts` 挂 listener 再发 init |
 | `script-subprocess.ts` | — | 子进程入口：内嵌 Worker + 本地 SAB；stdio 时协议走 stdout、console/日志走 stderr |
 | `sandbox-limits.ts` | — | worker/vm 资源上限（和 process-sandbox 各管各的：本文件管 heap/超时，不声称 OS 隔离） |
@@ -70,6 +70,14 @@ resume：缺省 prefix，首个未命中（firstMiss）后全部实时。replay-
 **启动顺序：** hello→ready 返回句柄 → 宿主挂业务 `onMessage` → 再发 `init`（避免早期 RPC 被 handshake 丢弃）。
 
 **诚实上限：** SharedArrayBuffer **不能**跨进程/容器；`agent()` 仍在宿主执行（不是完整工具沙箱）；subprocess 同 UID，并和宿主共用网络命名空间；`--pull=never` 只作用于本次 `docker run`，**不**声称任意进程隔离 / 任意工具沙箱 / 已禁一切 pull。容器把整仓只读挂进去——隔离的是 env/网络，不是「仓内无密」。
+
+## 工具沙箱 vs 编排沙箱（P3 补充）
+
+P2.1 的 `DW_ORCHESTRATOR_SANDBOX` 只搬**编排脚本**；`agent()` 里的 `bash`/`read`/`write`/`edit` 仍在宿主执行。P3 另有 opt-in 的 `DW_TOOL_SANDBOX=subprocess|container`（或 `WorkflowAgentOptions.toolSandbox`），由 `agents/agent/runner.ts` 在受管 `agent()` 装配工具时接入，实现与限制见 [`../policy/README.md`](../policy/README.md) 的「P3」两节。两个开关互相独立：开其一不代表另一个也开了。
+
+- 工具沙箱只对带密封的受管 `agent()` 生效；没有密封、缺 docker / 缺本地镜像、模式写错 → 抛错，不降回宿主直跑。
+- `subprocess` 工具沙箱是受限 env 的子进程，没有 OS 级文件系统 / 网络隔离；`container` 的写根是 rw 挂载，容器内写入落在宿主磁盘上；容器路径没有在真实 docker 上跑过。
+- docker CLI 进程的 env（`dockerClientEnv`）现在带 `DOCKER_HOST` 等连接变量，P2.1 的 `docker info` 探针与容器编排启动同样使用；这些变量只给 docker 客户端，不进容器。
 
 ## 对外接口与依赖
 

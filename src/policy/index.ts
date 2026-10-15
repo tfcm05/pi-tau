@@ -123,6 +123,7 @@ export {
 export {
   resolveToolSandboxMode,
   assertToolsDoNotShadowSandbox,
+  assertBaseOverrideDoesNotShadowSandbox,
   assertToolSandboxReady,
   createToolSandboxContext,
   createSandboxedBashOperations,
