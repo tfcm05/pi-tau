@@ -38,7 +38,6 @@ render.ts ──▶ render-frame / render-views / render-text（+ render-cache�
 ui/display（ThemeLike、token 格式化）
 ```
 
-
 ## Studio 时间轴与 Fork-from-journal
 
 - 运行详情按 `T` 进入 **Studio 时间轴**（denied + logs + agents）。已校验红条 = sidecar 且 `verify === ok`；伪造/未签名主 logs、坏 HMAC → claim（警告色），不点亮权威红条。

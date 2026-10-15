@@ -11,7 +11,7 @@ policy-gate 扩展在 `tool_call` 上执行。
 | **Capsule** | 批准瞬间钉住的分发信封：`planId@rev`、脚本哈希、`scriptRev`、逐任务 `TaskPolicy` |
 | **Fail-closed gate** | 缺 gate 扩展、缺密封、capsule/策略哈希漂移 → **禁止** `agent()` 启动，不降级放行 |
 | **Sealed TaskPolicy** | 每 task 写盘密封；子会话 bySession 绑定，运行期复核 `contentSha256` / `policySha256` |
-| **policy.denied** | 拒绝写入 sidecar（`<runId>.policy.jsonl`）并可镜像进主 logs；可选本地 HMAC |
+| **policy.denied** | 权威拒绝写入 sidecar（`<runId>.policy.jsonl`，可选本地 HMAC）；主 logs 若出现同名前缀只算 claim（log-only），不升格 |
 | **scriptRev confirm** | resume / Fork 时脚本哈希相对批准时漂移 → 有 UI 则 `ui.confirm`，无 UI 则失败 |
 
 路径 A（本里程碑）：`subagentExtensionPaths` + policy-gate。  
@@ -22,7 +22,7 @@ policy-gate 扩展在 `tool_call` 上执行。
 | 面 | 谁 | 放开什么 |
 | --- | --- | --- |
 | `/plan unlock` | **仅规划主会话** | 主会话 bash / 写入钩子（`session.allowPermission`） |
-| TaskPolicy | **分发后的子代理** | 由 capsule 卡固定；**没有** `inherit-unlock`，主会话 unlock **不会**传给子代理 |
+| TaskPolicy | **分发后的子代理** | 写进 capsule，运行期按密封策略执行；**没有** `inherit-unlock`，主会话 unlock **不会**传给子代理 |
 
 主会话放开 ≠ 子代理放开。详见 [`../plan/README.md`](../plan/README.md)。
 
@@ -37,11 +37,11 @@ policy-gate 扩展在 `tool_call` 上执行。
 - 未解析间接：命令里出现 `$var` / ANSI-C `$''` / `$(…)` / 反引号 → 在 worktree-only / readonly-probe 下 **deny**
 - `bash|sh|zsh -c`：整段 `-c` 进不良模式；`-c` 串内含 `$` 等 → deny
 
-**不要写成「任意 bash 间接引用 / 任意 `-c` 变体已证明」。** 已知仍可能 **ALLOW** 的缝（merge nit / P1.1）：
+因此路径闸不能理解成「任意 bash 间接 / 任意 `-c` 变体都已证明」。已知仍可能 **ALLOW** 的缝（P1.1）：
 
 | 形态 | 说明 |
 | --- | --- |
-| `bash -lc "…"` / `bash --noprofile -c "…"` | shell 与 `-c` 之间插 flag，当前模式未吃满 |
+| `bash -lc "…"` / `bash --noprofile -c "…"` | shell 与 `-c` 之间插了 flag，当前正则未覆盖 |
 | `/bin/bash -c "…"` | 绝对路径解释器未按短名匹配 |
 | `dash -c "…"` | 未列入 bash\|sh\|zsh |
 | 纯 glob / 编码替身未落进已抽 token | 例如复杂 printf 编码，视具体串而定 |

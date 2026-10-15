@@ -100,5 +100,5 @@ Deliver with `/workflows signal <runId> <name> [json]` or `workflow_control` act
 
 - **DW in-process only** — not Pi `waitForEvent`, not cross-machine durable sleep; process exit drops the bus.
 - Optional `timeoutMs` rejects with `AGENT_TIMEOUT`; run abort rejects with the run's abort.
-- Payload must be JSON-serializable and is size-capped on the control path.
+- Payload must be JSON-serializable and ≤ 8KB on the control path.
 

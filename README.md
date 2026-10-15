@@ -188,7 +188,7 @@ Pi 可以直接用 `workflow_control` 工具管理后台运行，而不必让你
 | `/workflows-progress compact\|detailed\|status\|max <N>` | 实时面板的详细程度（detailed 模式下每阶段最多显示的 agent 数） |
 | `/workflows-models` | 查看模型档位与思考层级的映射 |
 
-导航器按键：`↑/↓` 选择 · `PgUp/PgDn` 翻页 · `Home/End` 跳转 · `/` 过滤（运行按名称/ID/状态，已保存工作流按名称/描述）· `enter/→` 打开 · `esc/←` 返回。过滤即时更新可见列表，`enter` 提交草稿；过滤编辑中 `esc` 取消草稿但保留已提交的查询，浏览中 `esc` 先清过滤、再按一次才返回/关闭。运行上 `p` 暂停、`x` 停止（均再按确认）、`r` 重启、`s` 保存、`T` 打开 Studio 时间轴、`f` 做 DW Fork-from-journal（`resumeFromRunId` + prefix，**不是** Pi `ctx.fork`；先确认，脚本哈希漂移再 confirm），查看阶段/agent/详情时仍绑定该运行。已保存工作流上 `r` 重命名、`x` 删除（再按确认）；重命名 `enter` 提交、`esc` 取消；名称不能含空白、控制字符或路径分隔符。`q` 退出。
+导航器按键：`↑/↓` 选择 · `PgUp/PgDn` 翻页 · `Home/End` 跳转 · `/` 过滤（运行按名称/ID/状态，已保存工作流按名称/描述）· `enter/→` 打开 · `esc/←` 返回。过滤即时更新可见列表，`enter` 提交草稿；过滤编辑中 `esc` 取消草稿但保留已提交的查询，浏览中 `esc` 先清过滤、再按一次才返回/关闭。运行上 `p` 暂停、`x` 停止（均再按确认）、`r` 重启、`s` 保存，查看阶段/agent/详情时仍绑定该运行。运行详情还可：`T` 打开 Studio 时间轴；`f` 做 DW Fork-from-journal（`resumeFromRunId` + `prefix`，**不是** Pi `ctx.fork`；先确认，脚本哈希漂移再 confirm）。已保存工作流上 `r` 重命名、`x` 删除（再按确认）；重命名 `enter` 提交、`esc` 取消；名称不能含空白、控制字符或路径分隔符。`q` 退出。
 
 agent 详情默认使用紧凑摘要：已完成的 agent 显示最终结果，活跃 agent 显示提示词和最近两条历史事件。按 `enter` 打开完整的语法高亮翻页器；翻页器内用 `j/k` 或 `↑/↓` 逐行、`PgUp/PgDn` 翻页、`g/G` 跳到首尾、`t` 切换实时尾随模式。
 
@@ -284,12 +284,12 @@ function parseOrFlag(text, requiredKeys) {
 
 批准 `/plan` 分发时，扩展签发一份 **DispatchCapsule**（钉住计划内容哈希、脚本 `scriptRev`/sha256、逐任务 **TaskPolicy**）。每个 `agent()` 启动前写密封策略、断言 policy-gate 已挂上；缺 gate / 哈希漂移 → **fail-closed**，不启动子代理。
 
-- **观测：** 策略拒绝进 sidecar（`<runId>.policy.jsonl`），可带本地 HMAC；Studio 时间轴红条只认 **校验通过的 sidecar**。主 logs 里的 `policy.denied` 前缀只是 claim（log-only），不升格为已证明拒绝。HMAC 防本机无钥篡改，**不是**跨权证明。
+- **观测：** 策略拒绝进 sidecar（`<runId>.policy.jsonl`），可带本地 HMAC；Studio 时间轴红条只认 **校验通过的 sidecar**。主 logs 里的 `policy.denied` 前缀只是 claim（log-only），不升格为已校验拒绝。HMAC 防本机无钥篡改，**不是**跨权证明。
 - **脚本漂移：** resume / 导航器 Fork 时若脚本相对批准哈希变化 → UI `confirm`，无 UI 则失败。
 - **信号：** 脚本里 `waitForSignal(name)`；用 `/workflows signal` 或 `workflow_control` 的 `signal` 投递。DW **进程内**总线，不是 Pi `waitForEvent`，也不是跨机器 durable sleep。
 - **Fork-from-journal：** 导航器 `f` = DW `resumeFromRunId` + `prefix` 重放，明确不是会话/`ctx.fork`。
 
-**路径闸上限（字面量 / token 级）：** 静态抽取命令里的路径与模式，**不**声称任意 bash 间接引用已证明。`$var` / 部分 `$(…)` / `bash|sh|zsh -c` 含 `$` 等已 fail-closed；`bash -lc`、`--noprofile -c`、`/bin/bash -c`、`dash -c` 等包装仍可能漏网（P1.1）。Path B（`customTools` 双轨）仍为 **TODO(P1.5)**。
+**路径闸上限（字面量 / token 级）：** 静态抽取命令里的路径与模式，**不是** bash AST，**不**声称任意间接引用已证明。在 `worktree-only` / `readonly-probe` 下，命令串里未解析的 `$var` / `$''` / `$(…)` / 反引号会 deny；短名 `bash|sh|zsh -c`（含串内 `$`）也已收紧。仍可能漏网：`bash -lc`、`--noprofile -c`、`/bin/bash -c`、`dash -c` 等（P1.1）。Path B（`customTools` 双轨）仍为 **TODO(P1.5)**。细节见 [`src/policy/README.md`](./src/policy/README.md)。
 
 模块说明与对抗边界见 [`src/policy/README.md`](./src/policy/README.md)。
 
