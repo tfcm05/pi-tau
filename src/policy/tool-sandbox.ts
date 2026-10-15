@@ -1,6 +1,6 @@
 /**
  * P3 工具级沙箱（opt-in）：密封 TaskPolicy 下，bash/read/write/edit 的**执行体**可改走
- * 受限子进程 / 容器，而不是宿主进程内直接跑。经 SDK 的 `operations` 缝接入
+ * 受限子进程 / 容器，而不是宿主进程内直接跑。经 SDK 的 `operations` 接缝接入
  * （`createCodingTools(cwd, { bash: { operations }, … })`），保留原工具的截断/渲染语义。
  *
  * - bash `subprocess`：**受限 env 的子进程，不是隔离边界**。独立进程组；env 走 allowlist
@@ -14,18 +14,19 @@
  *   （挡 symlink 逃逸、FIFO 挂起）；写/编辑额外拒 `nlink>1`（硬链接写穿）。
  *   **不在子进程里执行**——这是约束，不是进程隔离。
  *
- * 硬上限（不写成已证明）：
+ * 已知上限（以下均未证明）：
  * - subprocess 没有 OS 级文件系统/网络隔离：同 uid 的命令仍能访问 cwd 之外的路径、发起网络；
- *   拦截靠 Path A/B 的词法判定 + 本文件的 cwd/env/HOME 约束。要真隔离用 container。
+ *   拦截靠 Path A/B 的词法判定 + 本文件的 cwd/env/HOME 约束。需要更强的隔离请选 container，但它也有下面列出的缺口，而且还没有在真实 docker 上验证过。
  * - subprocess 清扫只覆盖**同进程组**：`setsid` / `setsid -f` / 双 fork 脱离的后台进程会存活
- *   （我们只销毁自己这端的管道，不再等它）。真要杜绝残留只能 container / cgroup。
+ *   （我们只销毁自己这端的管道，不再等它）。要杜绝残留，只能靠 container / cgroup（container 路径尚未实机验证）。
  * - container 把 writeRoot 以 rw 挂进去：容器内命令的写入**会落到宿主磁盘**。即使 `.git`、
  *   `.husky`、`.githooks` 叠了只读，仍可写 `package.json` scripts、`Makefile`、`.vscode`、
  *   `.envrc`、CI 配置等宿主之后会执行的文件；`.env` 等根内敏感文件在容器内也可见。
  *   容器隔离的是 env / 网络 / 根以外的宿主路径，不是「容器内写入对宿主无副作用」。
  *   `.git` 叠只读意味着容器内 `git commit` 等写操作会失败。
- * - container 网络恒 none，比 net=public-http/allowlist 更严（无代理实现，不能精确放行）。
+ * - container 网络一律是 none；TaskPolicy 写了 public-http/allowlist 也放不开（无代理实现），实际比策略更严。
  *   DOCKER_HOST 指向远端 daemon 时，`-v` 路径按远端主机解析。
+ * - container 路径目前只测过 docker 参数和注入的 spawn，**没有在真实 docker 上跑过**。
  * - container 的只读叠加只覆盖 rw 根下**已存在**的一级 `.git` / `.husky` / `.githooks`：嵌套仓库
  *   （`sub/.git`、submodule）、`node_modules/.husky`、以及容器内之后新建的 `.git`（如 `git init`
  *   写出 `.git/config` 的 fsmonitor/sshCommand）都不在保护内。
