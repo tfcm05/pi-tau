@@ -311,9 +311,9 @@ function parseOrFlag(text, requiredKeys) {
 - `container` 的写入与只读叠加：
   - 写根以 rw 挂进去，容器内的写入**会落在宿主磁盘上**；`package.json` scripts、`Makefile`、`.envrc`、CI 配置等仍可写，根内 `.env` 在容器里也看得见；宿主预先建的、指向根外文件的硬链接在容器里可写穿。
   - `.git` 等只读叠加只覆盖写根下**已存在**、深度不超过 6 的目录；更深的嵌套（每个根只在第一次遇到时告警）、`node_modules/.husky` 或容器内新建的 `.git` 不在保护内。
-  - 叠加扫描每次 exec 重做、不缓存；读不了的目录、目录数超 20000 或耗时超 5 秒、嵌套 `.git` 是 symlink、含 `,` `"` 等字符的叠加路径都会 fail-closed 抛错，报错里点名路径并给修复提示。这也是自我 DoS 面：容器里的命令能造出这类路径（`chmod 000` 目录、symlink `.git`、名字含逗号的 `.git` 目录），之后该根上的容器 `bash` 会持续失败，需在宿主上手工清理或收窄根。
-  - 容器的清理：先等 `docker create` 执行完（避免 CLI 被杀后 daemon 才建出容器，留下 `Created` 状态的孤儿）；超时、中止或输出超限时按名 `docker kill`，返回前再 inspect → `rm -f` 重试，最多 10 秒；超时仍没删掉就放弃重试、不抛错，但会 `console.warn` 一次，此时可能残留容器。
-  - 容器创建阶段不可中断：超时 / 中止要等 `docker create`（及叠加扫描）结束才生效，所以 `timeout` 不等于 exec 的最大耗时；create 自身上限 120 秒，超过会杀掉 CLI，daemon 之后仍可能建出 `Created` 孤儿。宿主进程被强杀时，正在运行的容器会残留（容器内没有自带的 wall-clock 上限）。容器上的 `--label dw-tool-sandbox=<id>` 只用于观测，没有按标签的清扫。
+  - 叠加扫描每次 exec 重做、不缓存；读不了的目录、目录数超 20000 或耗时超 5 秒、嵌套 `.git` 是 symlink、含 `,` `"` 等字符的叠加路径都会 fail-closed 抛错，报错里点名路径并给修复提示。这也会带来副作用：容器里的命令能造出这类路径（`chmod 000` 目录、symlink `.git`、名字含逗号的 `.git` 目录），之后该根上的容器 `bash` 会一直失败，只能在宿主上手工清理或收窄根。
+  - 容器的清理：先等 `docker create` 执行完（避免 CLI 被杀后 daemon 才建出容器，留下 `Created` 状态的孤儿；前提是 create 在 120 秒内完成，见下一条）；超时、中止或输出超限时按名 `docker kill`，返回前再 inspect → `rm -f` 重试，最多 10 秒；超时仍没删掉就放弃重试、不抛错，但会 `console.warn` 一次，此时可能残留容器。
+  - 容器创建阶段不可中断：超时 / 中止要等 `docker create`（及叠加扫描）结束才生效，所以 `timeout` 不等于 exec 的最大耗时；create 自身上限 120 秒，超过会杀掉 CLI，daemon 之后仍可能建出 `Created` 孤儿。宿主进程被强杀时，正在运行的容器会残留（容器内没有自带的运行时长上限）。容器上的 `--label dw-tool-sandbox=<id>` 只用于观测，没有按标签的清扫。
 - `container` 的根路径校验是**有限名单**（精确 / 前缀 / `$HOME` 下的凭据目录 / symlink 根），名单外的敏感目录不会被拦。
 - `container` 的网络一律是 `none`；TaskPolicy 里写了 `public-http` / `allowlist` 也放不开（没有代理实现），实际比策略更严。
 - `container` 的实测范围：真实 docker 26.1.5（rootful、vfs）上实测过，其中网络只验证了容器内没有外部网卡，没有在有外网的宿主上做对照；rootless / podman / Docker Desktop / 远端 daemon 没验证。

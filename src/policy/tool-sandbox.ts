@@ -20,7 +20,7 @@
  *   但对该容器名 `console.warn` 一次，此时可能残留容器）。启动前探测超时的收尾上限是 5s。
  *   create 阶段不可中断：timeout/abort 要等 `docker create`（及叠加扫描）结束才生效，`timeout` 不等于 exec 的最大耗时；
  *   create 自身上限 120s，超时杀 CLI 后 daemon 仍可能建出 `Created` 孤儿；宿主进程被强杀时运行中的容器会残留
- *   （容器内无 wall-clock 上限）。`--label` 只用于观测，没有按标签的清扫。
+ *   （容器内没有自带的运行时长上限）。`--label` 只用于观测，没有按标签的清扫。
  * - read/write/edit：宿主进程内 realpath 根约束 + O_NOFOLLOW|O_NONBLOCK 打开 + 常规文件检查
  *   （挡 symlink 逃逸、FIFO 挂起）；写/编辑额外拒 `nlink>1`（硬链接写穿）；
  *   写/编辑/mkdir 还拒绝路径里含 `.git` / `.husky` / `.githooks` 目录的目标（大小写不敏感），根以下任意深度都算
@@ -45,11 +45,11 @@
  * - container 的只读叠加只覆盖 rw 根下**已存在**、深度 ≤ 6、且不在 `node_modules` / `.git` 内的 `.git` / `.husky` /
  *   `.githooks`（含 worktree 的 `.git` 文件）：更深的嵌套、`node_modules/.husky`、以及容器内之后新建的
  *   `.git`（如 `git init` 写出 `.git/config` 的 fsmonitor/sshCommand）都不在保护内。深度 >6 的目录不扫描，
- *   只在每个根首次出现时 `console.warn` 一次（不 fail-closed，否则会拒绝常见的深层仓库）。
+ *   每个根只在第一次遇到时用 `console.warn` 告警一次（不 fail-closed，否则会拒绝常见的深层仓库）。
  *   扫描每次 exec 都重做（异步，不阻塞事件循环，不缓存）：遇到读不了的目录、目录数 >20000 或耗时 >5s、
  *   嵌套的 `.git` 是 symlink、或叠加路径含 `,` `"` 等字符，一律 fail-closed 抛错（报错点名路径并给修复提示）；
- *   因此超大 writeRoot 会让每次 exec 先花最多 5s 后失败。自我 DoS 面：容器内命令能造出 `chmod 000` 目录、symlink `.git`、
- *   含逗号的 `.git` 目录，之后该根上的容器 bash 持续失败，需在宿主上手工清理或收窄根。
+ *   因此超大 writeRoot 会让每次 exec 先花最多 5s 后失败。副作用：容器内命令能造出 `chmod 000` 目录、symlink `.git`、
+ *   含逗号的 `.git` 目录，之后该根上的容器 bash 会一直失败，只能在宿主上手工清理或收窄根。
  * - container 根校验：精确拒 `/`、`/home`、`/var`、`/opt`、`/srv`、tmpdir、HOME 及其祖先；前缀拒系统目录
  *   （`/etc`、`/usr`、`/proc`、`/sys`、`/var/lib` 等）与 HOME 下的凭据/配置目录（`~/.ssh`、`~/.aws`、`~/.config`…）；
  *   根本身是 symlink 拒（中间段 symlink 经 realpath 后再校验）。这仍是纵深防御的**有限名单**：
