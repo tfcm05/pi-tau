@@ -65,7 +65,7 @@ resume：缺省 prefix，首个未命中（firstMiss）后全部实时。replay-
 | --- | --- |
 | `worker`（默认） | 宿主 Worker + 宿主 SAB；沿用原来的路径 |
 | `subprocess` | env 剥离探针通过后 `fork(script-subprocess)`；子进程内 Worker + **本地** SAB；跨进程 `sync-result`；失败不降回 worker |
-| `container` | 需 docker CLI；`docker create` + `docker start -a -i`，旗标 `--network none --pull=never --cap-drop ALL --read-only --security-opt no-new-privileges` + pids / memory / cpus 上限 + `--name`（终止时按名 kill，再 inspect → `rm -f` 重试，最多 10 秒；超时仍没删掉就放弃，可能残留容器），stdout NDJSON / stderr 日志；缺 docker / 缺镜像 / 缺入口 → fail-closed，不降回 worker；容器在握手前退出会立即失败，不等 60 秒超时 |
+| `container` | 需 docker CLI；`docker create` + `docker start -a -i`，旗标 `--network none --pull=never --cap-drop ALL --read-only --security-opt no-new-privileges` + pids / memory / cpus 上限 + `--entrypoint node`（覆盖镜像自带 ENTRYPOINT）+ `--name`（终止时按名 kill，再 inspect → `rm -f` 重试，最多 10 秒；超时仍没删掉就放弃并 `console.warn` 一次，可能残留容器），stdout NDJSON / stderr 日志；缺 docker / 缺镜像 / 缺入口 → fail-closed，不降回 worker；容器在握手前退出会立即失败，不等 60 秒超时 |
 
 **启动顺序：** hello→ready 返回句柄 → 宿主挂业务 `onMessage` → 再发 `init`（避免早期 RPC 被 handshake 丢弃）。
 

@@ -304,20 +304,21 @@ function parseOrFlag(text, requiredKeys) {
 | 工具 | `subprocess` | `container` |
 | --- | --- | --- |
 | `bash` | 受限 env 的子进程。env 用白名单（不带宿主密钥），`HOME`/`TMPDIR` 指向一次性空目录，cwd 必须落在密封的读写根内。超时、中止或输出超限时杀整个进程组；没给 timeout 时默认 600 秒上限 | `docker create` + `docker start -a`：`--network none --pull=never --cap-drop ALL --read-only --entrypoint bash`，另带 pids / memory / cpus 上限；用 `--mount type=bind` 只挂密封根（写根 rw、读根 ro；根必须已存在），写根下的 `.git` / `.husky` / `.githooks`（含嵌套）叠只读 |
-| `read` / `write` / `edit` | 宿主进程内按 realpath 限根，`O_NOFOLLOW` 打开；写 / 编辑拒 `nlink>1`；写 / 编辑 / mkdir 还会拒绝路径里含 `.git` / `.husky` / `.githooks` 目录的目标（根以下任意深度）；非常规文件（FIFO 等）拒 | 同 `subprocess`（这三个工具不进容器） |
+| `read` / `write` / `edit` | 宿主进程内按 realpath 限根，`O_NOFOLLOW` 打开；写 / 编辑拒 `nlink>1`；写 / 编辑 / mkdir 还会拒绝路径里含 `.git` / `.husky` / `.githooks` 目录的目标（根以下任意深度，目录名大小写不敏感）；非常规文件（FIFO 等）拒 | 同 `subprocess`（这三个工具不进容器） |
 
 **P3 诚实上限：**
 - `subprocess` **没有**操作系统级的文件系统 / 网络隔离，同 UID 的命令仍能读 cwd 之外的路径、发起网络；只靠 Path A/B 词法判定加 cwd / env / `HOME` 约束。命令退出后只会清扫**同一进程组**，`setsid` / 双 fork 脱离出去的后台进程会继续活着；退出 250ms 之后才产生的后台输出会丢。
 - `container` 的写入与只读叠加：
   - 写根以 rw 挂进去，容器内的写入**会落在宿主磁盘上**；`package.json` scripts、`Makefile`、`.envrc`、CI 配置等仍可写，根内 `.env` 在容器里也看得见；宿主预先建的、指向根外文件的硬链接在容器里可写穿。
   - `.git` 等只读叠加只覆盖写根下**已存在**、深度不超过 6 的目录；更深的嵌套（每个根只在第一次遇到时告警）、`node_modules/.husky` 或容器内新建的 `.git` 不在保护内。
-  - 叠加扫描每次 exec 重做、不缓存；读不了的目录、目录数超 20000 或耗时超 5 秒、嵌套 `.git` 是 symlink 都会 fail-closed 抛错（超大写根需收窄）。
-  - 容器的清理：先等 `docker create` 执行完（避免 CLI 被杀后 daemon 才建出容器，留下 `Created` 状态的孤儿）；超时、中止或输出超限时按名 `docker kill`，返回前再 inspect → `rm -f` 重试，最多 10 秒；超时仍没删掉就放弃重试、不抛错，此时可能残留容器。
+  - 叠加扫描每次 exec 重做、不缓存；读不了的目录、目录数超 20000 或耗时超 5 秒、嵌套 `.git` 是 symlink、含 `,` `"` 等字符的叠加路径都会 fail-closed 抛错，报错里点名路径并给修复提示。这也是自我 DoS 面：容器里的命令能造出这类路径（`chmod 000` 目录、symlink `.git`、名字含逗号的 `.git` 目录），之后该根上的容器 `bash` 会持续失败，需在宿主上手工清理或收窄根。
+  - 容器的清理：先等 `docker create` 执行完（避免 CLI 被杀后 daemon 才建出容器，留下 `Created` 状态的孤儿）；超时、中止或输出超限时按名 `docker kill`，返回前再 inspect → `rm -f` 重试，最多 10 秒；超时仍没删掉就放弃重试、不抛错，但会 `console.warn` 一次，此时可能残留容器。
+  - 容器创建阶段不可中断：超时 / 中止要等 `docker create`（及叠加扫描）结束才生效，所以 `timeout` 不等于 exec 的最大耗时；create 自身上限 120 秒，超过会杀掉 CLI，daemon 之后仍可能建出 `Created` 孤儿。宿主进程被强杀时，正在运行的容器会残留（容器内没有自带的 wall-clock 上限）。容器上的 `--label dw-tool-sandbox=<id>` 只用于观测，没有按标签的清扫。
 - `container` 的根路径校验是**有限名单**（精确 / 前缀 / `$HOME` 下的凭据目录 / symlink 根），名单外的敏感目录不会被拦。
 - `container` 的网络一律是 `none`；TaskPolicy 里写了 `public-http` / `allowlist` 也放不开（没有代理实现），实际比策略更严。
 - `container` 的实测范围：真实 docker 26.1.5（rootful、vfs）上实测过，其中网络只验证了容器内没有外部网卡，没有在有外网的宿主上做对照；rootless / podman / Docker Desktop / 远端 daemon 没验证。
 - 读写类工具只做 realpath 限根，**不是**在子进程里执行；realpath 检查与 open 之间有目录级竞态；读不拒硬链接（硬链接可能读到同盘根外文件的内容）。沙箱模式下注入 `grep`/`find`/`ls` 会被拒（它们在宿主上执行、没法做 realpath 约束）；其它保留的宿主构造期基础工具不受 realpath 约束。
-- `isSensitivePath` 是词法名单：已覆盖 `.env*`、`.ssh`、`.gnupg`、`.git/config`、`.git/hooks`、`.npmrc`、`.netrc`、`.git-credentials`、`id_rsa*` 一类私钥名（`.pub` 公钥与 `id_rsa_test.go` 之类普通文件放行）、`.aws/credentials`；名单外的凭据文件（如 `~/.config/gh/hosts.yml`、云厂商 CLI 的其它 token 文件）不算敏感。这份名单对所有密封运行生效（含默认的非沙箱 Path A/B），不只是工具沙箱。
+- `isSensitivePath` 是词法名单：已覆盖 `.env*`、`.ssh`、`.gnupg`、`.git/config`、`.git/hooks`、`.npmrc`、`.netrc`、`.git-credentials`、`id_rsa` / `id_dsa` / `id_ecdsa` / `id_ed25519` 开头的文件名（任意后缀，如 `id_ed25519_github`、`id_rsa2`；只放行 `.pub` 公钥，不按源码扩展名放行，所以 `id_rsa_test.go` 之类也会被拒）、`.aws/credentials`；名单外的凭据文件（如 `~/.config/gh/hosts.yml`、云厂商 CLI 的其它 token 文件）不算敏感。这份名单对所有密封运行生效（含默认的非沙箱 Path A/B），不只是工具沙箱。
 
 **E2 loader：** `prepareAgentPolicyGate` 在工厂断言之后仍经宿主 `discoverAndLoadExtensions` 加载真 gate，并要求注册 `tool_call`；缺路径 / 无 handler → fail-closed。工厂 mock **不等于**「子会话已加载」；带真 LLM 的完整 `agent()` 回合仍 defer。
 

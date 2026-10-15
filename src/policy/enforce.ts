@@ -128,8 +128,10 @@ export function isSensitivePath(filePath: string, cwd: string): boolean {
   if (base === ".env" || base.startsWith(".env.")) return true;
   // 凭据类文件名（任意目录下）：npm/netrc/git-credentials 与 ssh 私钥（id_rsa*、id_ed25519* 等）。
   if (base === ".npmrc" || base === ".netrc" || base === ".git-credentials" || base === ".pgpass") return true;
-  // 私钥：id_rsa、id_rsa.old / id_rsa.pem、id_rsa-backup 一类；公钥 `.pub` 与 id_rsa_test.go 这类普通文件名放行。
-  if (/^id_(?:rsa|dsa|ecdsa|ed25519)(?:\.(?!pub$).*|[-_](?:bak|backup|old|orig|key|private|copy)(?:\..*)?)?$/.test(base)) return true;
+  // ssh 私钥名：`id_rsa` / `id_dsa` / `id_ecdsa` / `id_ed25519` 开头的文件名一律拒（含 id_ed25519_github、id_rsa2、
+  // id_ecdsa_sk、id_rsa.old 等任意后缀），只放行以 `.pub` 结尾的公钥。不按扩展名放行源码文件：
+  // `id_rsa_test.go` 这类名字会被误拒，取 fail-closed。
+  if (/^id_(?:rsa|dsa|ecdsa|ed25519)/.test(base) && !base.endsWith(".pub")) return true;
   if (abs.includes(`${sep}.aws${sep}credentials`)) return true;
   // git 配置与 hooks：写入即宿主侧执行（fsmonitor/sshCommand/hook），读也不放。
   if (/\/\.git\/config(?:\.[^/]*)?$/.test(abs.split(sep).join("/"))) return true;
