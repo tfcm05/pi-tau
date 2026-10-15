@@ -355,11 +355,11 @@ export function createAgentImpl(ctx: AgentCallerContext): (
             const capsule = options.capsule;
             const taskKey =
               (typeof agentOptions.taskKey === "string" && agentOptions.taskKey.trim()) || label;
-            let policyBinding: ReturnType<typeof prepareAgentPolicyGate>["binding"] | undefined;
+            let policyBinding: Awaited<ReturnType<typeof prepareAgentPolicyGate>>["binding"] | undefined;
             if (capsule) {
               // prepared.extensionPaths 与 loader 共用同一份确保列表（绝对路径相等）；
               // 不得丢弃 prepared 结果——断言 loader 路径含真 gate。
-              const prepared = prepareAgentPolicyGate({
+              const prepared = await prepareAgentPolicyGate({
                 capsule,
                 taskKey,
                 runId,

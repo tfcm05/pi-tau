@@ -100,7 +100,7 @@ test("Path B 绕过 Path A：直接 execute 仍 deny 敏感读 + emit policy.den
     const pack = materializePoison(cwd);
     const capsule = pack.capsule!;
     const loaderPaths = ensurePolicyGateOnPaths([]);
-    const prepared = prepareAgentPolicyGate({
+    const prepared = await prepareAgentPolicyGate({
       capsule,
       taskKey: "Task-1",
       runId: "run-pathb-1",
@@ -153,7 +153,7 @@ test("Path B：bash curl metadata 直接 execute → deny（无 tool_call）", a
     process.env.HOME = cwd;
     const pack = materializePoison(cwd);
     const loaderPaths = ensurePolicyGateOnPaths([]);
-    const prepared = prepareAgentPolicyGate({
+    const prepared = await prepareAgentPolicyGate({
       capsule: pack.capsule!,
       taskKey: "Task-1",
       runId: "run-pathb-curl",
@@ -195,7 +195,7 @@ test("Path B：密封漂移 → execute deny（fail-closed，不跑原工具）"
     process.env.HOME = cwd;
     const pack = materializePoison(cwd);
     const loaderPaths = ensurePolicyGateOnPaths([]);
-    const prepared = prepareAgentPolicyGate({
+    const prepared = await prepareAgentPolicyGate({
       capsule: pack.capsule!,
       taskKey: "Task-1",
       runId: "run-pathb-drift",
@@ -246,7 +246,7 @@ test("maybeWrapToolsForActiveSeal：仅 ALS 有密封时包装", async () => {
 
     const pack = materializePoison(cwd);
     const loaderPaths = ensurePolicyGateOnPaths([]);
-    const prepared = prepareAgentPolicyGate({
+    const prepared = await prepareAgentPolicyGate({
       capsule: pack.capsule!,
       taskKey: "Task-1",
       runId: "run-pathb-maybe",
@@ -297,7 +297,7 @@ test("Path B 允许面：worktree 内只读探测可过（pwd）", async () => {
     writeFileSync(join(cwd, path), formatPlanArtefact(doc), "utf8");
     const pack = materializePlan(doc, { projectRoot: cwd, issuer: "user-approve" });
     const loaderPaths = ensurePolicyGateOnPaths([]);
-    const prepared = prepareAgentPolicyGate({
+    const prepared = await prepareAgentPolicyGate({
       capsule: pack.capsule!,
       taskKey: "Task-1",
       runId: "run-pathb-allow",
@@ -345,7 +345,7 @@ test("wrap 钉死 toolName：执行期篡改原 tool.name 仍按包装时名字�
     process.env.HOME = cwd;
     const pack = materializePoison(cwd);
     const loaderPaths = ensurePolicyGateOnPaths([]);
-    const prepared = prepareAgentPolicyGate({
+    const prepared = await prepareAgentPolicyGate({
       capsule: pack.capsule!,
       taskKey: "Task-1",
       runId: "run-pathb-name",

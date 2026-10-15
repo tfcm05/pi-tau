@@ -72,6 +72,10 @@ export {
 } from "./journal.js";
 
 export { prepareAgentPolicyGate } from "./prepare-agent.js";
+export {
+  assertPolicyGateLoadedByHostLoader,
+  type LoaderProbeResult,
+} from "./loader-probe.js";
 
 export {
   scriptSha256Of,
