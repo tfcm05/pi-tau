@@ -83,36 +83,28 @@ test("P2: subprocess isolation probe strips parent secret env", async () => {
   }
 });
 
-test("P2: worker mode assert passes; subprocess refuses silent downgrade", async () => {
+test("P2: worker mode assert passes; subprocess wires (P2.1)", async () => {
   const plan = await assertOrchestratorSandboxMode({ DW_ORCHESTRATOR_SANDBOX: "worker" });
   assert.equal(plan.requested, "worker");
   assert.equal(plan.effectiveWired, "worker");
   assert.ok(plan.limits.length >= 1);
 
-  await assert.rejects(
-    async () => assertOrchestratorSandboxMode({ DW_ORCHESTRATOR_SANDBOX: "subprocess" }),
-    (err: unknown) =>
-      err instanceof WorkflowError &&
-      /subprocess probe passed|not wired|Refusing silent downgrade/i.test(err.message),
-  );
+  const sub = await assertOrchestratorSandboxMode({ DW_ORCHESTRATOR_SANDBOX: "subprocess" });
+  assert.equal(sub.effectiveWired, "subprocess");
 });
 
-test("P2: container mode assert refuses (docker unavailable or not wired; no silent worker)", async () => {
+test("P2: container mode assert refuses without docker (no silent worker)", async () => {
   await assert.rejects(
     async () => assertOrchestratorSandboxMode({ DW_ORCHESTRATOR_SANDBOX: "container" }),
     (err: unknown) =>
       err instanceof WorkflowError &&
-      /docker unavailable|not wired|Refusing silent downgrade|containerized orchestrator/i.test(
-        err.message,
-      ),
+      /docker unavailable|Refusing silent downgrade/i.test(err.message),
   );
   await assert.rejects(
     async () => assertOrchestratorSandboxMode({ DW_ORCHESTRATOR_SANDBOX: "docker" }),
     (err: unknown) =>
       err instanceof WorkflowError &&
-      /docker unavailable|not wired|Refusing silent downgrade|containerized orchestrator/i.test(
-        err.message,
-      ),
+      /docker unavailable|Refusing silent downgrade/i.test(err.message),
   );
 });
 

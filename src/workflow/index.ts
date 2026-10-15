@@ -51,9 +51,12 @@ export {
   runSubprocessIsolationProbe,
   buildOrchestratorSandboxPlan,
   assertOrchestratorSandboxMode,
+  buildOrchestratorChildEnv,
+  buildContainerLaunchSpec,
   type OrchestratorSandboxMode,
   type OrchestratorSandboxPlan,
   type SandboxCapabilities,
+  type ContainerLaunchSpec,
 } from "./process-sandbox.js";
 
 export {

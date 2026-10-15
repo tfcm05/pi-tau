@@ -1,4 +1,3 @@
-import { Worker } from "node:worker_threads";
 import { isDeepStrictEqual } from "node:util";
 import { WorkflowAgent } from "../agents/agent/index.js";
 import type { AgentHistoryEntry } from "../infra/runtime/agent-history.js";
@@ -21,8 +20,21 @@ import { validateThinkingLevel } from "../infra/models/spec.js";
 import { createAgentStoreTools, SharedStore } from "../infra/runtime/shared-store.js";
 import { WORKFLOW_CAPABILITY_CONTRACT, type WorkflowRuntimeImplementations } from "./contract/contract.js";
 import type { ScriptWorkerData } from "./script-worker.js";
-import { buildScriptWorkerOptions } from "./sandbox-limits.js";
-import { assertOrchestratorSandboxMode } from "./process-sandbox.js";
+import {
+  assertOrchestratorSandboxMode,
+  buildContainerLaunchSpec,
+  resolveRepoRootFromModule,
+  resolveScriptSubprocessEntry,
+} from "./process-sandbox.js";
+import {
+  launchContainerSandbox,
+  launchSubprocessSandbox,
+  launchWorkerSandbox,
+  type SandboxHandle,
+} from "./sandbox-transport.js";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createQualityHelpers } from "./quality.js";
 import { createAgentCaller } from "./agent-call.js";
 
@@ -57,7 +69,10 @@ type WorkerToHostMessage =
   // 沙箱实测注入面：worker 在 vm context 组装完成后、执行脚本前回报的
   // globalThis 自有属性名。宿主用它喂 diagnoseAlignment，让「契约声明」与
   // 「真实注入」的分叉在运行期就显形（新建的全局忘了登记会立即报错）。
-  | { type: "observed-globals"; names: readonly string[] };
+  | { type: "observed-globals"; names: readonly string[] }
+  | { type: "ready" }
+  | { type: "hello" }
+  | { type: "child-error"; message: string };
 
 // 错误线格式与两端编解码住在 ./error-wire.js（宿主/worker 共用单源）。
 
@@ -661,35 +676,54 @@ export async function runWorkflow<T = unknown>(
   // 宿主 RPC 派发表：直接取契约派生结果，不再手抄白名单——入口的 transport
   // 声明是唯一事实源，声明与派发不可能漂移。
   const rpcDispatchNames = new Set(WORKFLOW_CAPABILITY_CONTRACT.rpcDispatchNames);
-  // P2：opt-in 进程/容器沙箱。非 worker 时 fail-closed（探针通过也不静默降级）。
-  await assertOrchestratorSandboxMode();
+  // P2.1：opt-in 进程/容器沙箱。非 worker 且能力不足时 fail-closed（不静默降级）。
+  const sandboxPlan = await assertOrchestratorSandboxMode();
 
-  // ---- 编排脚本：独立 Worker + vm ----
-  // 保证确定性、把同步死循环关在 Worker 里；不是进程隔离，也不是防恶意
-  // 脚本的安全边界（agent() 仍可达宿主工具）。脚本（含 DETERMINISM_PRELUDE
-  // 的 async IIFE）丢给独立 Worker；Worker 内再建 null 原型的 vm context
-  // （同步最多 1000ms），并用 resourceLimits 限制堆。与宿主只走显式 RPC：
-  //   1. await 型（agent/phase/checkpoint/workflow/verify/.../log）；
-  //   2. 同步预算（SharedArrayBuffer + Atomics）。
-  // parallel/pipeline/retry/gate/loopUntilDry 因函数不能跨线程，在 worker
-  // 本地实现（见 script-worker.ts），内部调 agent() 时经桩回宿主。
+  // ---- 编排脚本：Worker（默认）或 subprocess/container（P2.1）----
+  // worker：host 内 worker_threads + vm + SAB 同步预算。
+  // subprocess/container：独立 OS 进程（剥敏感 env）；子进程内再开 Worker +
+  // 本地 SAB；跨进程 sync 走 sync-result（SAB 不能跨进程共享）。
   const wrapped = `${DETERMINISM_PRELUDE}\n(async () => {\n${body}\n})()`;
-  const syncBuffer = new SharedArrayBuffer(SYNC_CHANNEL_BYTES);
-  const worker = new Worker(
-    new URL("./script-worker.js", import.meta.url),
-    buildScriptWorkerOptions({
-      wrapped,
-      globals: {
-        args: options.args,
-        cwd: options.cwd ?? process.cwd(),
-        budgetTotal: budget.total,
-      },
-      metaName: meta.name,
-      syncBuffer,
-    } satisfies ScriptWorkerData),
-  );
+  const initPayload = {
+    wrapped,
+    globals: {
+      args: options.args,
+      cwd: options.cwd ?? process.cwd(),
+      budgetTotal: budget.total,
+    },
+    metaName: meta.name,
+  } satisfies Omit<ScriptWorkerData, "syncBuffer">;
 
-  // 宿主端 RPC 分发：worker 的每条消息都走这一个入口。
+  let sandbox: SandboxHandle;
+  if (sandboxPlan.effectiveWired === "subprocess") {
+    sandbox = await launchSubprocessSandbox(initPayload);
+  } else if (sandboxPlan.effectiveWired === "container") {
+    const repoRoot = resolveRepoRootFromModule();
+    const distEntry = join(repoRoot, "dist", "script-subprocess.js");
+    const hostEntry = fileURLToPath(resolveScriptSubprocessEntry());
+    const entryTs = hostEntry.replace(/\.js$/, ".ts");
+    const entry = existsSync(distEntry) ? distEntry : existsSync(hostEntry) ? hostEntry : entryTs;
+    if (!existsSync(entry)) {
+      throw new WorkflowError(
+        `provable dispatch P2.1: container entry missing (tried ${distEntry}). Build dist or refuse. No worker downgrade.`,
+        WorkflowErrorCode.SCRIPT_VALIDATION_ERROR,
+        { recoverable: false },
+      );
+    }
+    sandbox = await launchContainerSandbox(
+      initPayload,
+      buildContainerLaunchSpec({
+        hostEntry: entry,
+        hostCwd: options.cwd ?? process.cwd(),
+        repoRoot,
+      }),
+    );
+  } else {
+    const syncBuffer = new SharedArrayBuffer(SYNC_CHANNEL_BYTES);
+    sandbox = await launchWorkerSandbox({ ...initPayload, syncBuffer } satisfies ScriptWorkerData);
+  }
+
+  // 宿主端 RPC 分发：沙箱的每条消息都走这一个入口。
   let settled = false;
   const fanoutBatches = new Map<number, FanoutBatch>();
   const fanoutBatch = (id: number): FanoutBatch => {
@@ -701,10 +735,26 @@ export async function runWorkflow<T = unknown>(
     return batch;
   };
   const sandboxExecution = new Promise<unknown>((resolveExecution, rejectExecution) => {
-    worker.on("message", (message) => {
+    sandbox.onMessage((message) => {
       const msg = message as WorkerToHostMessage;
       if (!msg || typeof msg !== "object") return;
       switch (msg.type) {
+        case "ready":
+        case "hello":
+          return;
+        case "child-error": {
+          if (!settled) {
+            settled = true;
+            rejectExecution(
+              new WorkflowError(
+                `workflow sandbox child error: ${msg.message}`,
+                WorkflowErrorCode.AGENT_EXECUTION_ERROR,
+                { recoverable: false },
+              ),
+            );
+          }
+          return;
+        }
         case "fanout-close": {
           const batch = fanoutBatches.get(msg.id);
           if (batch) batch.dispatchOpen = false;
@@ -712,9 +762,8 @@ export async function runWorkflow<T = unknown>(
         }
         case "call": {
           const impl = (runtimeImplementations as Record<string, unknown>)[msg.fn];
-          // 仅允许已声明的实现；其余（未声明内部函数）一律拒绝。
           if (!rpcDispatchNames.has(msg.fn) || typeof impl !== "function") {
-            worker.postMessage({
+            sandbox.postMessage({
               type: "call-result",
               id: msg.id,
               ok: false,
@@ -727,16 +776,13 @@ export async function runWorkflow<T = unknown>(
               const invoke = () => (impl as (...args: unknown[]) => unknown)(...(msg.args ?? []));
               return msg.fanout === undefined ? invoke() : fanoutScope.run(fanoutBatch(msg.fanout), invoke);
             })
-            .then((value) => worker.postMessage({ type: "call-result", id: msg.id, ok: true, value }))
+            .then((value) => sandbox.postMessage({ type: "call-result", id: msg.id, ok: true, value }))
             .catch((error: unknown) =>
-              worker.postMessage({ type: "call-result", id: msg.id, ok: false, error: serializeErrorForWorker(error) }),
+              sandbox.postMessage({ type: "call-result", id: msg.id, ok: false, error: serializeErrorForWorker(error) }),
             );
           return;
         }
         case "observed-globals": {
-          // 契约声明对沙箱实测：worker 回报的是脚本真实看得见的全局，喂给
-          // diagnoseAlignment 后任何分叉都会以诊断形式出现。这是该诊断分支的
-          // 真实消费者（而非仅存在于测试里的死码路径）。
           for (const diagnostic of WORKFLOW_CAPABILITY_CONTRACT.diagnoseAlignment({
             observedProjectGlobals: msg.names,
           })) {
@@ -745,20 +791,23 @@ export async function runWorkflow<T = unknown>(
           return;
         }
         case "sync-request": {
-          // 预算同步查询：宿主此刻必须同步应答（worker 正 Atomics.wait）。
-          const view = syncHeader(syncBuffer);
-          const payload = syncPayload(syncBuffer);
           let value = 0;
           try {
             value = msg.fn === "spent" ? budget.spent() : budget.remaining();
           } catch {
             value = 0;
           }
-          const bytes = Buffer.from(encodeSyncValue(value), "utf-8");
-          view[2] = bytes.byteLength <= payload.byteLength ? bytes.byteLength : 0;
-          payload.set(bytes.subarray(0, view[2]), 0);
-          Atomics.store(view, 1, SYNC_STATE_RESPONSE);
-          Atomics.notify(view, 1);
+          if (sandbox.syncBuffer) {
+            const view = syncHeader(sandbox.syncBuffer);
+            const payload = syncPayload(sandbox.syncBuffer);
+            const bytes = Buffer.from(encodeSyncValue(value), "utf-8");
+            view[2] = bytes.byteLength <= payload.byteLength ? bytes.byteLength : 0;
+            payload.set(bytes.subarray(0, view[2]), 0);
+            Atomics.store(view, 1, SYNC_STATE_RESPONSE);
+            Atomics.notify(view, 1);
+          } else {
+            sandbox.postMessage({ type: "sync-result", id: msg.id, value });
+          }
           return;
         }
         case "execute-done": {
@@ -769,14 +818,13 @@ export async function runWorkflow<T = unknown>(
         }
       }
     });
-    worker.on("error", (error) => rejectExecution(error));
-    // 兜底：worker 未发 execute-done 就退出（被 kill/崩溃）时不能悬挂运行。
-    worker.on("exit", (code) => {
+    sandbox.onError((error) => rejectExecution(error));
+    sandbox.onExit((code) => {
       if (!settled) {
         settled = true;
         rejectExecution(
           new WorkflowError(
-            `workflow sandbox worker exited unexpectedly (code ${code})`,
+            `workflow sandbox exited unexpectedly (code ${code}, mode=${sandbox.mode})`,
             WorkflowErrorCode.AGENT_EXECUTION_ERROR,
             { recoverable: false },
           ),
@@ -853,7 +901,7 @@ export async function runWorkflow<T = unknown>(
   } finally {
     clearRunSignalBus(runId);
     // 终止沙箱 worker（同步等待线程退出；worker 中的 vm 已结束，无等待中任务）。
-    await worker.terminate().catch(() => {});
+    await sandbox.terminate();
     // 只有顶层帧执行排空/回收（见 isTopLevelRun）——嵌套 workflow() 的飞行
     // 中 agent 仍在同一共享集合里，整个运行结束时在此排空一次。
     if (isTopLevelRun) {

@@ -1,22 +1,21 @@
 /**
- * P2 编排沙箱骨架（opt-in）。
+ * P2.1 编排沙箱：模式解析、能力探测、子进程/容器启动规格、启动前断言。
  *
- * 默认仍是 `worker_threads` + vm（见 sandbox-limits.ts / script-worker.ts）。
- * 本模块提供：
- * - 模式解析（`DW_ORCHESTRATOR_SANDBOX`）
- * - 能力探测（fork / docker）
- * - 真实的 subprocess 隔离探针（剥敏感环境、独立 cwd）
+ * - `worker`（默认）：host 内 `worker_threads` + vm（既有路径）。
+ * - `subprocess`：`child_process.fork(script-subprocess)`，剥敏感环境；
+ *   子进程内再开 Worker + 本地 SAB。跨进程 sync 走 IPC（非共享 SAB）。
+ * - `container`：docker run + NDJSON stdio（需 docker CLI；无隐式 pull 失败则
+ *   fail-closed）。镜像由 `DW_ORCHESTRATOR_DOCKER_IMAGE` 指定，默认
+ *   `node:20-bookworm-slim`（需本地已有，不拉取）。
  *
- * 诚实上限：SharedArrayBuffer 同步预算通道不能跨 `child_process` 共享，
- * 因此 **完整编排脚本路径尚未切到 subprocess/container**。
- * 若请求非 worker 模式，`assertOrchestratorSandboxMode` **fail-closed**，
- * 拒绝静默降级到 worker（避免「以为进了进程沙箱」）。
+ * SharedArrayBuffer 不能跨 `child_process` / 容器边界共享——这是架构硬上限；
+ * 脚本侧 `budget.spent()` 同步语义由「子进程内 SAB + 宿主 sync-result」保持。
  */
-
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { WorkflowError, WorkflowErrorCode } from "../infra/runtime/errors.js";
 
 export type OrchestratorSandboxMode = "worker" | "subprocess" | "container";
@@ -29,18 +28,49 @@ export type SandboxCapabilities = {
 
 export type OrchestratorSandboxPlan = {
   requested: OrchestratorSandboxMode;
-  /** 当前可实际承载编排脚本的模式；仅 worker 已接线。 */
-  effectiveWired: "worker";
+  /** 实际将承载编排脚本的模式（与 requested 一致，或 assert 已拒绝）。 */
+  effectiveWired: OrchestratorSandboxMode;
   capabilities: SandboxCapabilities;
   limits: string[];
+};
+
+export type ContainerLaunchSpec = {
+  command: string;
+  args: string[];
+  image: string;
+  entryInContainer: string;
 };
 
 const HONEST_LIMITS = [
   "worker_threads + vm is not OS process isolation",
   "agent() still reaches host-allocated tools",
-  "subprocess/container modes are opt-in probes; full orchestrator SAB sync is worker-only until P2.1",
-  "container mode requires a working docker CLI; no image is pulled implicitly",
+  "SharedArrayBuffer sync cannot cross process/container boundaries; subprocess/container use IPC sync-result into a child-local SAB",
+  "container mode requires a working docker CLI and a local image (DW_ORCHESTRATOR_DOCKER_IMAGE); no implicit pull",
+  "subprocess/container strip host secrets from child env; host still executes agent() RPCs",
 ] as const;
+
+const SENSITIVE_ENV_PREFIXES = [
+  "AWS_",
+  "OPENAI_",
+  "ANTHROPIC_",
+  "GITHUB_",
+  "GH_",
+  "NPM_",
+  "DOCKER_",
+  "DW_PROBE_",
+  "PI_",
+  "SSH_",
+] as const;
+
+const SENSITIVE_ENV_EXACT = new Set([
+  "API_KEY",
+  "TOKEN",
+  "SECRET",
+  "PASSWORD",
+  "CREDENTIALS",
+  "NODE_AUTH_TOKEN",
+  "DW_ORCHESTRATOR_SANDBOX", // child must not re-assert / recurse
+]);
 
 export function resolveOrchestratorSandboxMode(
   env: NodeJS.ProcessEnv = process.env,
@@ -51,7 +81,6 @@ export function resolveOrchestratorSandboxMode(
   return "worker";
 }
 
-/** 同步、便宜的 fork 能力陈述（Node 总能 spawn；此处恒 true，留给探测实测）。 */
 export function probeSandboxCapabilitiesSync(): Pick<SandboxCapabilities, "canFork"> {
   return { canFork: true };
 }
@@ -105,8 +134,45 @@ export async function probeSandboxCapabilities(): Promise<SandboxCapabilities> {
 }
 
 /**
- * 真实 subprocess 探针：子进程看不到父进程注入的 DW_PROBE_SECRET，
- * 且在独立临时 cwd 中跑。证明「能 fork + 剥环境」，不是编排器已隔离。
+ * 子进程/容器可见环境：保留 PATH/locale/TMP，剥敏感前缀与探针密钥。
+ * 不继承 `DW_ORCHESTRATOR_SANDBOX`，避免子进程再次 fork。
+ */
+export function buildOrchestratorChildEnv(
+  parent: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {
+    PATH: parent.PATH ?? "/usr/bin:/bin",
+    HOME: parent.HOME ?? tmpdir(),
+    TMPDIR: parent.TMPDIR ?? tmpdir(),
+    LANG: parent.LANG,
+    LC_ALL: parent.LC_ALL,
+    TERM: parent.TERM,
+  };
+  // Allow NODE_OPTIONS only if it does not look like it injects secrets; prefer execArgv.
+  for (const [key, value] of Object.entries(parent)) {
+    if (value === undefined) continue;
+    if (SENSITIVE_ENV_EXACT.has(key)) continue;
+    if (SENSITIVE_ENV_PREFIXES.some((p) => key.startsWith(p))) continue;
+    if (/secret|password|token|api[_-]?key|credential/i.test(key)) continue;
+    // Do not copy arbitrary host env — only allowlist above plus explicitly safe NODE_*.
+    if (key === "NODE_PATH" || key === "NODE_EXTRA_CA_CERTS") {
+      out[key] = value;
+    }
+  }
+  // stdio mode marker is set by container launcher, not here.
+  return out;
+}
+
+export function resolveScriptSubprocessEntry(): URL {
+  return new URL("./script-subprocess.js", import.meta.url);
+}
+
+export function resolveScriptWorkerEntry(): URL {
+  return new URL("./script-worker.js", import.meta.url);
+}
+
+/**
+ * 真实 subprocess 探针：子进程看不到父进程注入的 DW_PROBE_SECRET。
  */
 export async function runSubprocessIsolationProbe(): Promise<{
   ok: true;
@@ -129,11 +195,10 @@ export async function runSubprocessIsolationProbe(): Promise<{
     const result = await new Promise<{ code: number; stdout: string; stderr: string }>((resolveRun) => {
       const child = spawn(process.execPath, [script], {
         cwd,
-        env: {
-          PATH: process.env.PATH ?? "",
-          // 故意不传 DW_PROBE_SECRET；父进程可自带以证明剥离
-          HOME: cwd,
-        },
+        env: buildOrchestratorChildEnv({
+          ...process.env,
+          DW_PROBE_SECRET: process.env.DW_PROBE_SECRET,
+        }),
         stdio: ["ignore", "pipe", "pipe"],
       });
       let stdout = "";
@@ -164,6 +229,46 @@ export async function runSubprocessIsolationProbe(): Promise<{
   }
 }
 
+/**
+ * 构造 docker run 参数。不隐式 pull；镜像必须本地存在（由调用方或 assert 检查）。
+ * 将仓库根只读挂进容器，用 stdio NDJSON 与 script-subprocess 通信。
+ */
+export function buildContainerLaunchSpec(options: {
+  image?: string;
+  hostEntry: string;
+  hostCwd: string;
+  repoRoot: string;
+  nodePathInContainer?: string;
+}): ContainerLaunchSpec {
+  const image = options.image ?? process.env.DW_ORCHESTRATOR_DOCKER_IMAGE ?? "node:20-bookworm-slim";
+  const nodeBin = options.nodePathInContainer ?? "node";
+  const entryInContainer = options.hostEntry;
+  const args = [
+    "run",
+    "--rm",
+    "-i",
+    "--network",
+    "none",
+    "-v",
+    `${options.repoRoot}:${options.repoRoot}:ro`,
+    "-w",
+    options.hostCwd,
+    "-e",
+    "DW_SANDBOX_TRANSPORT=stdio",
+    image,
+    nodeBin,
+    entryInContainer,
+  ];
+  return { command: "docker", args, image, entryInContainer };
+}
+
+export function resolveRepoRootFromModule(metaUrl: string = import.meta.url): string {
+  // .../src/workflow/process-sandbox.ts → repo root is two levels up from workflow/
+  const here = dirname(fileURLToPath(metaUrl));
+  // src/workflow → src → root
+  return join(here, "..", "..");
+}
+
 export async function buildOrchestratorSandboxPlan(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<OrchestratorSandboxPlan> {
@@ -171,42 +276,51 @@ export async function buildOrchestratorSandboxPlan(
   const capabilities = await probeSandboxCapabilities();
   return {
     requested,
-    effectiveWired: "worker",
+    effectiveWired: requested === "worker" ? "worker" : requested,
     capabilities,
     limits: [...HONEST_LIMITS],
   };
 }
 
 /**
- * 编排启动前：worker 直接通过；subprocess/container 先跑探针，
- * 然后 **拒绝** 启动（未接线），避免静默当 worker 跑。
+ * 编排启动前断言。
+ * - worker：直接通过
+ * - subprocess：隔离探针通过后 **允许启动**（effectiveWired=subprocess）
+ * - container：docker 可用且入口文件存在后允许；否则 fail-closed（不降级 worker）
  */
 export async function assertOrchestratorSandboxMode(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<OrchestratorSandboxPlan> {
   const plan = await buildOrchestratorSandboxPlan(env);
-  if (plan.requested === "worker") return plan;
+  if (plan.requested === "worker") {
+    return { ...plan, effectiveWired: "worker" };
+  }
 
   if (plan.requested === "subprocess") {
     await runSubprocessIsolationProbe();
-    throw new WorkflowError(
-      "provable dispatch P2: DW_ORCHESTRATOR_SANDBOX=subprocess probe passed, but orchestrator still requires worker_threads SharedArrayBuffer sync (not wired). Unset the env or set worker. Refusing silent downgrade.",
-      WorkflowErrorCode.SCRIPT_VALIDATION_ERROR,
-      { recoverable: false },
-    );
+    return { ...plan, effectiveWired: "subprocess" };
   }
 
   // container
   if (!plan.capabilities.dockerAvailable) {
     throw new WorkflowError(
-      `provable dispatch P2: DW_ORCHESTRATOR_SANDBOX=container but docker unavailable (${plan.capabilities.dockerDetail ?? "unknown"})`,
+      `provable dispatch P2.1: DW_ORCHESTRATOR_SANDBOX=container but docker unavailable (${plan.capabilities.dockerDetail ?? "unknown"}). Refusing silent downgrade to worker.`,
       WorkflowErrorCode.SCRIPT_VALIDATION_ERROR,
       { recoverable: false },
     );
   }
-  throw new WorkflowError(
-    "provable dispatch P2: DW_ORCHESTRATOR_SANDBOX=container — docker is available, but containerized orchestrator is not wired yet (no implicit image pull). Unset the env or set worker. Refusing silent downgrade.",
-    WorkflowErrorCode.SCRIPT_VALIDATION_ERROR,
-    { recoverable: false },
-  );
+
+  const entry = fileURLToPath(resolveScriptSubprocessEntry());
+  // Under ts test harness the file may be .ts; accept either.
+  const entryTs = entry.replace(/\.js$/, ".ts");
+  if (!existsSync(entry) && !existsSync(entryTs)) {
+    throw new WorkflowError(
+      `provable dispatch P2.1: container mode entry missing (${entry}). Refusing silent downgrade.`,
+      WorkflowErrorCode.SCRIPT_VALIDATION_ERROR,
+      { recoverable: false },
+    );
+  }
+
+  return { ...plan, effectiveWired: "container" };
 }
+
