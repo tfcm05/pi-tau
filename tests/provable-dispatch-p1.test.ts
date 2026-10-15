@@ -16,10 +16,26 @@ import {
   verifyPolicyDenied,
   appendPolicyDenied,
   readPolicyDenied,
+  loadJournalHmacKey,
   type TaskPolicy,
 } from "../src/policy/index.js";
-import { buildStudioProjection } from "../src/ui/navigator/studio.js";
-import { clearRunSignalBus, createWaitForSignal, deliverRunSignal } from "../src/workflow/signal.js";
+import {
+  buildStudioProjection,
+  runHasPolicyDenied,
+  latestVerifiedDeniedCardId,
+} from "../src/ui/navigator/studio.js";
+import {
+  clearRunSignalBus,
+  createWaitForSignal,
+  deliverRunSignal,
+  hasRunSignalBus,
+  signalBusCount,
+  normalizeSignalPayload,
+  MAX_SIGNAL_PAYLOAD_BYTES,
+} from "../src/workflow/signal.js";
+import { createWorkflowControlTool } from "../src/commands/tools/control.js";
+import type { WorkflowManager } from "../src/manager/index.js";
+import type { PersistedRunState, RunStatus } from "../src/infra/persistence/run.js";
 import { workflowProjectPaths } from "../src/infra/persistence/paths.js";
 import { WorkflowError } from "../src/infra/runtime/errors.js";
 
@@ -173,8 +189,11 @@ test("P1 sidecar + studio projection surfaces denied + hmac", () => {
       } as never,
     });
     assert.ok(studio.denied.length >= 1);
-    assert.ok(studio.timeline.some((e) => e.kind === "policy.denied" && e.cardId === "card-studio"));
-    assert.ok(studio.timeline.some((e) => e.kind === "policy.denied" && e.hmacStatus === "ok"));
+    assert.ok(studio.timeline.some((e) => e.kind === "policy.denied" && e.cardId === "card-studio" && e.hmacStatus === "ok"));
+    // M3: matching log prefix deduped against sidecar — no duplicate claim row
+    assert.equal(studio.timeline.filter((e) => e.kind === "policy.denied.claim").length, 0);
+    assert.equal(runHasPolicyDenied(cwd, "run-studio-1", studio.timeline.map((e) => e.label)), true);
+    assert.equal(latestVerifiedDeniedCardId(cwd, "run-studio-1"), "card-studio");
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
@@ -217,4 +236,222 @@ test("P1 scriptRev confirm: accept continues; reject throws", async () => {
       }),
     (err: unknown) => err instanceof WorkflowError && /不一致/.test(err.message),
   );
+});
+
+
+test("P1-H3: bash|sh|zsh -c with $var / ANSI-C / $( denied under worktree-only", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "p1-bashc-"));
+  try {
+    const policy = basePolicy(cwd);
+    for (const cmd of [
+      'bash -c "cat $f"',
+      "bash -c 'cat $f'",
+      'sh -c "cat $f"',
+      'zsh -c "cat ${f}"',
+      "bash -c \"cat $'\\x2eenv'\"",
+      'bash -c "export $(cat .env)"',
+    ]) {
+      assert.equal(hasUnresolvedPathIndirection(cmd), true, `indir ${cmd}`);
+      const d = evaluateToolCall(policy, {
+        toolName: "bash",
+        input: { command: cmd },
+        cwd,
+        projectRoot: cwd,
+      });
+      assert.equal(d.allow, false, cmd);
+      assert.match(d.reason, /indirection|ANSI-C|sensitive|escape|substitution|blocked/i, `${cmd} → ${d.reason}`);
+    }
+    // literal shell -c without indirection still blocked by WORKTREE_BASH_BAD (python -c peer)
+    const plain = evaluateToolCall(policy, {
+      toolName: "bash",
+      input: { command: 'bash -c "echo hello"' },
+      cwd,
+      projectRoot: cwd,
+    });
+    assert.equal(plain.allow, false);
+    assert.match(plain.reason, /escape|blocked|indirection/i);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("P1-H1: forged policy.denied log without sidecar must not light verified red bar", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "p1-forge-"));
+  try {
+    const forged = "policy.denied [forged] task=x bash: sensitive path blocked (.env)";
+    assert.equal(runHasPolicyDenied(cwd, "run-forge-1", [forged]), false);
+    assert.equal(latestVerifiedDeniedCardId(cwd, "run-forge-1"), undefined);
+
+    const studio = buildStudioProjection({
+      cwd,
+      run: {
+        runId: "run-forge-1",
+        workflowName: "demo",
+        status: "failed",
+        logs: [forged],
+        agents: [],
+        tokenUsage: undefined,
+        phases: [],
+        script: "",
+        startedAt: "",
+        updatedAt: "",
+      } as never,
+    });
+    assert.equal(studio.denied.length, 0);
+    assert.ok(studio.timeline.some((e) => e.kind === "policy.denied.claim" && e.hmacStatus === "log-only"));
+    assert.ok(!studio.timeline.some((e) => e.kind === "policy.denied"));
+    assert.equal(studio.hasUnverifiedDenied, true);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("P1-H1: tampered sidecar hmac → bad claim, not verified red bar", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "p1-tamper-"));
+  try {
+    const signed = signPolicyDenied(cwd, {
+      type: "policy.denied",
+      capsuleId: "00000000-0000-4000-8000-000000000099",
+      taskKey: "t0",
+      cardId: "card-bad",
+      reason: "orig",
+      toolName: "bash",
+      at: "2026-10-15T00:00:00.000Z",
+    });
+    const tampered = { ...signed, reason: "tampered-in-file" };
+    // keep old hmac → verify bad
+    assert.equal(verifyPolicyDenied(cwd, tampered), "bad");
+    const runsDir = workflowProjectPaths(cwd).runsDir;
+    mkdirSync(runsDir, { recursive: true });
+    const fs = { appendFileSync, existsSync, readFileSync } as Parameters<typeof appendPolicyDenied>[0];
+    assert.equal(appendPolicyDenied(fs, runsDir, "run-bad-1", tampered), true);
+
+    assert.equal(runHasPolicyDenied(cwd, "run-bad-1"), false);
+    const studio = buildStudioProjection({
+      cwd,
+      run: {
+        runId: "run-bad-1",
+        workflowName: "demo",
+        status: "failed",
+        logs: [],
+        agents: [],
+        phases: [],
+        script: "",
+        startedAt: "",
+        updatedAt: "",
+      } as never,
+    });
+    assert.ok(studio.timeline.some((e) => e.kind === "policy.denied.claim" && e.hmacStatus === "bad"));
+    assert.ok(!studio.timeline.some((e) => e.kind === "policy.denied"));
+    assert.equal(studio.hasUnverifiedDenied, true);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("P1-M5: verify path does not create hmac key", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "p1-nokey-"));
+  try {
+    assert.equal(loadJournalHmacKey(cwd), null);
+    assert.equal(
+      verifyPolicyDenied(cwd, {
+        type: "policy.denied",
+        capsuleId: "00000000-0000-4000-8000-000000000010",
+        taskKey: "t",
+        cardId: "c",
+        reason: "r",
+        toolName: "bash",
+        at: "2026-10-15T00:00:00.000Z",
+        hmac: "a".repeat(64),
+      }),
+      "no-key",
+    );
+    assert.equal(loadJournalHmacKey(cwd), null);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("P1-H2: unknown runId via workflow_control must not create signal bus", async () => {
+  const before = signalBusCount();
+  const ghost = `ghost-${Date.now()}`;
+  assert.equal(hasRunSignalBus(ghost), false);
+
+  const manager = {
+    listRuns: () => [],
+    listAllRuns: () => [],
+    getSnapshot: () => null,
+    pause: () => false,
+    async resume() {
+      return false;
+    },
+    stop: () => false,
+  } as unknown as WorkflowManager;
+
+  const tool = createWorkflowControlTool({ manager });
+  const result = await (tool.execute as any)("c", { action: "signal", runId: ghost, signalName: "x" }, undefined, undefined, {});
+  const textOut = result.content[0].text as string;
+  assert.match(textOut, /run not found/);
+  assert.equal(hasRunSignalBus(ghost), false);
+  assert.equal(signalBusCount(), before);
+});
+
+test("P1-H2: completed run rejects signal; allowedActions omit signal", async () => {
+  const completed: PersistedRunState = {
+    runId: "done-1",
+    workflowName: "w",
+    script: "export const meta = { name: 'w', description: 'w' };",
+    status: "completed" as RunStatus,
+    phases: [],
+    agents: [],
+    logs: [],
+    startedAt: "",
+    updatedAt: "",
+  };
+  const running: PersistedRunState = { ...completed, runId: "live-1", status: "running" };
+  const manager = {
+    listRuns: () => [completed, running],
+    listAllRuns: () => [completed, running],
+    getSnapshot: () => null,
+    pause: () => false,
+    async resume() {
+      return false;
+    },
+    stop: () => false,
+  } as unknown as WorkflowManager;
+
+  clearRunSignalBus("done-1");
+  clearRunSignalBus("live-1");
+  const before = signalBusCount();
+
+  const tool = createWorkflowControlTool({ manager });
+  const bad = await (tool.execute as any)(
+    "c",
+    { action: "signal", runId: "done-1", signalName: "go" },
+    undefined,
+    undefined,
+    {},
+  );
+  assert.match(bad.content[0].text, /cannot signal run with status completed/);
+  assert.match(bad.content[0].text, /allowed=status/);
+  assert.equal(hasRunSignalBus("done-1"), false);
+  assert.equal(signalBusCount(), before);
+
+  // running is allowed and may create bus (known signalable)
+  const ok = await (tool.execute as any)(
+    "c",
+    { action: "signal", runId: "live-1", signalName: "go", signalPayload: { n: 1 } },
+    undefined,
+    undefined,
+    {},
+  );
+  assert.match(ok.content[0].text, /result=ok/);
+  assert.equal(hasRunSignalBus("live-1"), true);
+  clearRunSignalBus("live-1");
+});
+
+test("P1-H2: oversized signal payload rejected", () => {
+  const big = "x".repeat(MAX_SIGNAL_PAYLOAD_BYTES + 1);
+  assert.throws(() => normalizeSignalPayload(big), /exceeds/);
+  assert.equal(normalizeSignalPayload({ ok: true }) != null, true);
 });

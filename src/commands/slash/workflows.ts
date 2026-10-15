@@ -12,7 +12,11 @@ import type { WorkflowManager } from "../../manager/index.js";
 import type { WorkflowStorage } from "../../infra/persistence/saved.js";
 import { openWorkflowNavigator } from "../../ui/navigator/index.js";
 import { FINAL_EVENTS, PROGRESS_EVENTS } from "../../workflow/events.js";
-import { deliverRunSignal } from "../../workflow/signal.js";
+import {
+  deliverRunSignal,
+  isSignalableStatus,
+  normalizeSignalPayload,
+} from "../../workflow/signal.js";
 
 const STATUS_ICON: Record<string, string> = {
   pending: "·",
@@ -243,6 +247,15 @@ export function registerWorkflowCommands(
         }
         case "signal": {
           if (!id || !parts[2]) return ctx.ui.notify("用法：/workflows signal <runId> <name> [jsonPayload]", "warning");
+          const run = manager.getRun(id) ?? manager.listRuns().find((r) => r.runId === id);
+          if (!run) {
+            ctx.ui.notify(`不存在运行 ${id}（未建 signal bus）`, "warning");
+            return;
+          }
+          if (!isSignalableStatus(run.status)) {
+            ctx.ui.notify(`无法 signal ${id}：状态为 ${run.status}（仅 running/paused）`, "warning");
+            return;
+          }
           const name = parts[2]!;
           let payload: unknown;
           const raw = parts.slice(3).join(" ").trim();
@@ -252,6 +265,12 @@ export function registerWorkflowCommands(
             } catch {
               payload = raw;
             }
+          }
+          try {
+            payload = normalizeSignalPayload(payload);
+          } catch (error) {
+            ctx.ui.notify(`signal 拒绝：${error instanceof Error ? error.message : error}`, "error");
+            return;
           }
           const delivered = deliverRunSignal(id, name, payload);
           ctx.ui.notify(`已投递 signal "${delivered.name}" → ${id} @ ${delivered.at}（DW 进程内，非 Pi waitForEvent）`, "info");

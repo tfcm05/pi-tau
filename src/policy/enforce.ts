@@ -43,6 +43,8 @@ const WORKTREE_BASH_BAD = [
   /\bnode\s+-e\b/i,
   /\bperl\s+-e\b/i,
   /\bruby\s+-e\b/i,
+  // P1 H3：shell -c 与 python -c 同级——字面量闸看不到 -c 串内真实目标
+  /(?:^|[\s;|&])(?:bash|sh|zsh)\s+-c\b/i,
 ];
 
 function asString(v: unknown): string {
@@ -203,9 +205,29 @@ export function commandSubstTouchesSensitive(command: string, cwd: string): bool
  * 不挡 `echo $PATH` 这类明显非路径 builtin 的纯文本变量——仅当与路径向工具/
  * 重定向 / of= 同现时拒绝。
  */
+/** 抽出 bash|sh|zsh -c 的参数串（单/双/无引号）。 */
+export function extractShellDashCArgs(command: string): string[] {
+  const out: string[] = [];
+  const re = /(?:^|[\s;|&])(?:bash|sh|zsh)\s+-c\s+(?:'([^']*)'|"([^"]*)"|(\S+))/gi;
+  for (const m of command.matchAll(re)) {
+    out.push(m[1] ?? m[2] ?? m[3] ?? "");
+  }
+  return out;
+}
+
 export function hasUnresolvedPathIndirection(command: string): boolean {
   // $'...' ANSI-C 引号：字面量闸看不到展开，一律当间接风险
   if (/\$'/.test(command)) return true;
+
+  // P1 H3：`bash -c "cat $f"` —— 外层看不到引号内的 cat\b，须检查 -c 串本身
+  for (const inner of extractShellDashCArgs(command)) {
+    if (/\$|`/.test(inner)) return true;
+  }
+  // 未能抽出引号但存在 shell -c 且后续含 $ / ` → fail-closed
+  if (/(?:^|[\s;|&])(?:bash|sh|zsh)\s+-c\b/i.test(command) && /(?:bash|sh|zsh)\s+-c\b[\s\S]*[\$`]/i.test(command)) {
+    return true;
+  }
+
   const varRe = /\$\{?(?!HOME\b)([A-Za-z_][A-Za-z0-9_]*)\}?/g;
   if (!varRe.test(command)) return false;
   // 路径向：读写工具、重定向、dd of=、source/.

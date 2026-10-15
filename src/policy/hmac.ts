@@ -1,6 +1,7 @@
 /**
  * Journal / policy.denied 行完整性：本地 HMAC-SHA256。
- * 密钥落在项目工作流根目录（非 ed25519 capsule 剧场）。
+ * 密钥落在项目工作流根目录（与 runs 同级，本机同权——防手滑/无钥篡改，
+ * **不是**跨信任边界证明；能改 sidecar 的通常也能读 key）。
  * 读侧校验失败 → 标记 unverified，不静默吞掉。
  */
 
@@ -16,25 +17,30 @@ export function journalHmacKeyPath(projectRoot: string): string {
   return join(workflowProjectPaths(projectRoot).rootDir, KEY_FILE);
 }
 
-/** 读取或惰性创建本地 HMAC 密钥（32 字节 hex）。 */
-export function loadOrCreateJournalHmacKey(projectRoot: string): Buffer {
+/** 只读加载本地 HMAC 密钥；不存在则 null（verify 路径不得建键）。 */
+export function loadJournalHmacKey(projectRoot: string): Buffer | null {
   const path = journalHmacKeyPath(projectRoot);
-  if (existsSync(path)) {
-    const raw = readFileSync(path, "utf8").trim();
-    if (/^[0-9a-fA-F]{64}$/.test(raw)) return Buffer.from(raw, "hex");
-    // 非预期格式：仍用文件字节当密钥材料（稳定），不覆盖用户文件
-    return Buffer.from(raw);
-  }
+  if (!existsSync(path)) return null;
+  const raw = readFileSync(path, "utf8").trim();
+  if (/^[0-9a-fA-F]{64}$/.test(raw)) return Buffer.from(raw, "hex");
+  // 非预期格式：仍用文件字节当密钥材料（稳定），不覆盖用户文件
+  return Buffer.from(raw);
+}
+
+/** 确保密钥存在（签名路径）；仅在缺失时写盘一次。 */
+export function ensureJournalHmacKey(projectRoot: string): Buffer {
+  const existing = loadJournalHmacKey(projectRoot);
+  if (existing) return existing;
+  const path = journalHmacKeyPath(projectRoot);
   mkdirSync(dirname(path), { recursive: true });
   const key = randomBytes(32);
   writeFileSync(path, `${key.toString("hex")}\n`, { mode: 0o600 });
-  try {
-    // best-effort 收紧权限
-    writeFileSync(path, `${key.toString("hex")}\n`, { mode: 0o600 });
-  } catch {
-    /* */
-  }
   return key;
+}
+
+/** @deprecated 兼容别名：签名侧请用 ensureJournalHmacKey；校验侧用 loadJournalHmacKey。 */
+export function loadOrCreateJournalHmacKey(projectRoot: string): Buffer {
+  return ensureJournalHmacKey(projectRoot);
 }
 
 /** 对已序列化的 journal 行（无尾换行）计算 HMAC hex。 */
@@ -57,7 +63,7 @@ export function canonicalDeniedLine(event: Omit<PolicyDeniedEvent, "hmac">): str
 }
 
 export function signPolicyDenied(projectRoot: string, event: PolicyDeniedEvent): PolicyDeniedEvent {
-  const key = loadOrCreateJournalHmacKey(projectRoot);
+  const key = ensureJournalHmacKey(projectRoot);
   const { hmac: _drop, ...rest } = event;
   const line = canonicalDeniedLine(rest);
   return { ...rest, hmac: macJournalLine(key, line) };
@@ -70,10 +76,9 @@ export function verifyPolicyDenied(
   event: PolicyDeniedEvent,
 ): DeniedVerifyStatus {
   if (!event.hmac) return "missing";
-  const keyPath = journalHmacKeyPath(projectRoot);
-  if (!existsSync(keyPath)) return "no-key";
+  const key = loadJournalHmacKey(projectRoot);
+  if (!key) return "no-key";
   try {
-    const key = loadOrCreateJournalHmacKey(projectRoot);
     const { hmac, ...rest } = event;
     const line = canonicalDeniedLine(rest);
     return verifyJournalMac(key, line, hmac) ? "ok" : "bad";

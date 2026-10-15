@@ -4,7 +4,11 @@ import { aggregateAgentUsage, tokenFigures } from "../../ui/display/index.js";
 import type { WorkflowAgentSnapshot, WorkflowSnapshot } from "../../infra/runtime/snapshot.js";
 import { runSummary, type PersistedRunState, type RunStatus } from "../../infra/persistence/run.js";
 import type { WorkflowManager } from "../../manager/index.js";
-import { deliverRunSignal } from "../../workflow/signal.js";
+import {
+  deliverRunSignal,
+  isSignalableStatus,
+  normalizeSignalPayload,
+} from "../../workflow/signal.js";
 
 // 工具顶层参数 schema 必须是 JSON Schema 对象（`type: "object"`）。两个对象的判别式
 // Type.Union 会序列化为无 `type` 的顶层 `anyOf`，严格的提供方（如 DeepSeek）会以
@@ -161,9 +165,20 @@ export function createWorkflowControlTool(
             if (!manager.stop(run.runId)) return invalidTransition("stop", run);
             return actionSuccess("stop", "stopped", currentSummary(manager, run));
           case "signal": {
+            // H2: lifecycle gate — only running/paused; never poison buses for unknown/terminal.
+            if (!isSignalableStatus(run.status)) return invalidTransition("signal", run);
             const name = params.signalName?.trim();
-            if (!name) return controlError("signal", run.runId, "signalName is required", ["signal"]);
-            const delivered = deliverRunSignal(run.runId, name, params.signalPayload);
+            if (!name) {
+              return controlError("signal", run.runId, "signalName is required", allowedActions(run.status));
+            }
+            let payload: unknown;
+            try {
+              payload = normalizeSignalPayload(params.signalPayload);
+            } catch (err) {
+              const message = err instanceof Error ? err.message : String(err);
+              return controlError("signal", run.runId, message, allowedActions(run.status));
+            }
+            const delivered = deliverRunSignal(run.runId, name, payload);
             return result(
               `action=signal result=ok runId=${run.runId} name=${delivered.name} at=${delivered.at}`,
               { action: "signal", result: "ok", runId: run.runId, signal: delivered },
@@ -263,9 +278,9 @@ function controlError(action: string, runId: string, message: string, allowed: s
 function allowedActions(status: RunStatus): string[] {
   switch (status) {
     case "running":
-      return ["status", "pause", "stop"];
+      return ["status", "pause", "stop", "signal"];
     case "paused":
-      return ["status", "resume", "stop"];
+      return ["status", "resume", "stop", "signal"];
     case "failed":
     case "pending":
       return ["status", "resume"];

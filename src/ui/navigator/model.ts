@@ -17,7 +17,12 @@ import type {
   RunRow,
   VisibleNavigatorItem,
 } from "./types.js";
-import { buildStudioProjection, runHasPolicyDenied, type StudioRunProjection } from "./studio.js";
+import {
+  buildStudioProjection,
+  latestVerifiedDeniedCardId,
+  runHasPolicyDenied,
+  type StudioRunProjection,
+} from "./studio.js";
 
 /**
  * 把持久化运行里可能不是字符串的值收成字符串，避免下游
@@ -140,17 +145,8 @@ export class NavigatorModel {
       const fromAgents = live ? aggregateAgentUsage(agents) : summary.usage;
       const figures =
         fromAgents.fresh + fromAgents.cacheRead > fromUsage.fresh + fromUsage.cacheRead ? fromAgents : fromUsage;
-      const logs = live?.snapshot.logs ?? p.logs;
-      const denied = runHasPolicyDenied(this.getCwd(), p.runId, logs);
-      let deniedCardId: string | undefined;
-      if (denied) {
-        const studio = buildStudioProjection({
-          cwd: this.getCwd(),
-          run: p,
-          live: live ? { snapshot: live.snapshot, status: live.status } : undefined,
-        });
-        deniedCardId = studio.denied[studio.denied.length - 1]?.cardId;
-      }
+      const denied = runHasPolicyDenied(this.getCwd(), p.runId);
+      const deniedCardId = denied ? latestVerifiedDeniedCardId(this.getCwd(), p.runId) : undefined;
       return {
         runId: p.runId,
         name: asText(live?.snapshot.name ?? p.workflowName),

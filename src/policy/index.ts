@@ -18,6 +18,7 @@ export {
   extractBashWriteTargets,
   commandSubstTouchesSensitive,
   hasUnresolvedPathIndirection,
+  extractShellDashCArgs,
   type PolicyDecision,
 } from "./enforce.js";
 export {
@@ -81,6 +82,8 @@ export {
 
 export {
   journalHmacKeyPath,
+  loadJournalHmacKey,
+  ensureJournalHmacKey,
   loadOrCreateJournalHmacKey,
   macJournalLine,
   verifyJournalMac,

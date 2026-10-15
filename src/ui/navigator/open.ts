@@ -359,6 +359,19 @@ export function openWorkflowNavigator(
                 ui.notify(id ? `无法 Fork ${id}（无脚本）` : "未选择可 Fork 的运行", "warning");
                 break;
               }
+              // M4：误触 f 会重启跑——先确认是否 Fork，再走 scriptRev confirm
+              if (typeof ui.confirm === "function") {
+                const forkOk = Boolean(
+                  await ui.confirm(
+                    "DW Fork-from-journal",
+                    `确认从 journal Fork 运行 ${id}？（resume prefix，非 Pi ctx.fork）`,
+                  ),
+                );
+                if (!forkOk) {
+                  ui.notify("已取消 Fork", "info");
+                  break;
+                }
+              }
               const uiConfirm =
                 typeof ui.confirm === "function"
                   ? async (message: string) => Boolean(await ui.confirm!("DW Fork-from-journal", message))

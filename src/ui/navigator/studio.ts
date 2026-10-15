@@ -15,7 +15,16 @@ import {
 import type { PersistedRunState } from "../../infra/persistence/run.js";
 import type { WorkflowSnapshot } from "../../infra/runtime/snapshot.js";
 
-export type TimelineKind = "log" | "policy.denied" | "agent" | "phase" | "fresh" | "replayed";
+export type TimelineHmacStatus = DeniedVerifyStatus | "log-only";
+
+export type TimelineKind =
+  | "log"
+  | "policy.denied"
+  | "policy.denied.claim"
+  | "agent"
+  | "phase"
+  | "fresh"
+  | "replayed";
 
 export interface TimelineEntry {
   kind: TimelineKind;
@@ -25,7 +34,8 @@ export interface TimelineEntry {
   taskKey?: string;
   toolName?: string;
   reason?: string;
-  hmacStatus?: DeniedVerifyStatus;
+  /** ok = verified sidecar; log-only/missing/bad/no-key = not authoritative for red bar. */
+  hmacStatus?: TimelineHmacStatus;
   tokens?: number;
   cost?: number;
   taskKeyCost?: string;
@@ -68,10 +78,21 @@ export function buildStudioProjection(options: {
     timeline.push({ kind: "phase", label: `phase: ${String(phase)}` });
   }
 
+  // Sidecar is authoritative for provenance. Unsigned main-log prefixes are
+  // claims only (hmacStatus=log-only) — never kind policy.denied / red bar.
+  const sidecarCardIds = new Set(denied.map((ev) => ev.cardId));
   for (const line of logs) {
     if (typeof line !== "string") continue;
     if (line.startsWith("policy.denied")) {
-      timeline.push({ kind: "policy.denied", label: line });
+      // M3: skip log row when sidecar already covers this cardId (avoid double-count).
+      const cardMatch = line.match(/\[([^\]]+)\]/);
+      if (cardMatch && sidecarCardIds.has(cardMatch[1]!)) continue;
+      timeline.push({
+        kind: "policy.denied.claim",
+        label: line,
+        hmacStatus: "log-only",
+        cardId: cardMatch?.[1],
+      });
       continue;
     }
     if (/replay|重放|cached/i.test(line)) {
@@ -83,8 +104,9 @@ export function buildStudioProjection(options: {
 
   for (const ev of denied) {
     const hmacStatus = verifyPolicyDenied(cwd, ev);
+    // Verified → policy.denied (red). Unverified → claim (warning), not same provenance.
     timeline.push({
-      kind: "policy.denied",
+      kind: hmacStatus === "ok" ? "policy.denied" : "policy.denied.claim",
       at: ev.at,
       label: `DENIED [${ev.cardId}] ${ev.toolName}: ${ev.reason}`,
       cardId: ev.cardId,
@@ -122,17 +144,39 @@ export function buildStudioProjection(options: {
     status,
     denied,
     timeline,
-    hasUnverifiedDenied: denied.some((ev) => {
-      const s = verifyPolicyDenied(cwd, ev);
-      return s === "bad" || s === "missing" || s === "no-key";
-    }),
+    hasUnverifiedDenied:
+      denied.some((ev) => {
+        const s = verifyPolicyDenied(cwd, ev);
+        return s === "bad" || s === "missing" || s === "no-key";
+      }) ||
+      logs.some((l) => {
+        if (typeof l !== "string" || !l.startsWith("policy.denied")) return false;
+        const cardMatch = l.match(/\[([^\]]+)\]/);
+        // Mirror of a sidecar row is not an unverified claim.
+        if (cardMatch && sidecarCardIds.has(cardMatch[1]!)) return false;
+        return true;
+      }),
   };
 }
 
-/** 该 run 是否有策略拒绝（列表红条）。 */
-export function runHasPolicyDenied(cwd: string, runId: string, logs?: string[]): boolean {
-  if (logs?.some((l) => typeof l === "string" && l.startsWith("policy.denied"))) return true;
+/**
+ * 列表红条：仅当 sidecar 存在且 HMAC verify === "ok"。
+ * 未签名 logs / 坏 hmac 不得点亮与已校验同色的红条。
+ */
+export function runHasPolicyDenied(cwd: string, runId: string, _logs?: string[]): boolean {
   const runsDir = workflowProjectPaths(cwd).runsDir;
-  return readPolicyDenied(fsLayer, runsDir, runId).length > 0;
+  const denied = readPolicyDenied(fsLayer, runsDir, runId);
+  return denied.some((ev) => verifyPolicyDenied(cwd, ev) === "ok");
+}
+
+/** 最近一条校验通过的 denied cardId（钉列表用）。 */
+export function latestVerifiedDeniedCardId(cwd: string, runId: string): string | undefined {
+  const runsDir = workflowProjectPaths(cwd).runsDir;
+  const denied = readPolicyDenied(fsLayer, runsDir, runId);
+  for (let i = denied.length - 1; i >= 0; i--) {
+    const ev = denied[i]!;
+    if (verifyPolicyDenied(cwd, ev) === "ok") return ev.cardId;
+  }
+  return undefined;
 }
 

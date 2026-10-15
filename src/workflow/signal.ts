@@ -115,6 +115,23 @@ class RunSignalBus {
 
 const buses = new Map<string, RunSignalBus>();
 
+/** 仅 running/paused 可收 signal（与 pause/stop 同级生命周期门）。 */
+export const SIGNALABLE_STATUSES = new Set(["running", "paused"] as const);
+
+export type SignalableStatus = "running" | "paused";
+
+/** Optional JSON payload 上限（字节，UTF-8 序列化后）。防 slash/tool 灌大对象。 */
+export const MAX_SIGNAL_PAYLOAD_BYTES = 8 * 1024;
+
+export function hasRunSignalBus(runId: string): boolean {
+  return buses.has(runId);
+}
+
+/** 测试用：当前进程内 bus 数量（未知 id 不得懒增）。 */
+export function signalBusCount(): number {
+  return buses.size;
+}
+
 export function getRunSignalBus(runId: string): RunSignalBus {
   let bus = buses.get(runId);
   if (!bus) {
@@ -124,13 +141,56 @@ export function getRunSignalBus(runId: string): RunSignalBus {
   return bus;
 }
 
+/**
+ * 投递 signal。调用方须先通过存在性+生命周期门（running/paused）。
+ * 未知 runId 的 slash/tool 路径禁止调用本函数（否则会懒建 bus → 投毒/泄漏）。
+ */
 export function deliverRunSignal(runId: string, name: string, payload?: unknown): DeliveredSignal {
   return getRunSignalBus(runId).deliver(name, payload);
+}
+
+/**
+ * 仅向**已存在**的 bus 投递——不懒创建。
+ * 用于外部控制面：未知 id / 已清总线的终态 run 不得因此建 Map 项。
+ */
+export function deliverRunSignalIfBusExists(
+  runId: string,
+  name: string,
+  payload?: unknown,
+): DeliveredSignal | undefined {
+  const bus = buses.get(runId);
+  if (!bus) return undefined;
+  return bus.deliver(name, payload);
 }
 
 export function clearRunSignalBus(runId: string): void {
   buses.get(runId)?.clear();
   buses.delete(runId);
+}
+
+/** 校验并规范化 signal payload；超限抛错。 */
+export function normalizeSignalPayload(payload: unknown): unknown {
+  if (payload === undefined) return undefined;
+  let encoded: string;
+  try {
+    encoded = typeof payload === "string" ? payload : JSON.stringify(payload);
+  } catch {
+    throw new WorkflowError("signal payload is not JSON-serializable", WorkflowErrorCode.SCRIPT_VALIDATION_ERROR, {
+      recoverable: false,
+    });
+  }
+  if (Buffer.byteLength(encoded, "utf8") > MAX_SIGNAL_PAYLOAD_BYTES) {
+    throw new WorkflowError(
+      `signal payload exceeds ${MAX_SIGNAL_PAYLOAD_BYTES} bytes`,
+      WorkflowErrorCode.SCRIPT_VALIDATION_ERROR,
+      { recoverable: false },
+    );
+  }
+  return payload;
+}
+
+export function isSignalableStatus(status: string): status is SignalableStatus {
+  return status === "running" || status === "paused";
 }
 
 /**

@@ -271,14 +271,15 @@ export function renderTimelineView(ctx: ViewContext): void {
   const body: string[] = [];
   for (const entry of studio.timeline) {
     if (entry.kind === "policy.denied") {
-      const hmac =
-        entry.hmacStatus === "ok"
-          ? ""
-          : entry.hmacStatus
-            ? dim(` · hmac=${entry.hmacStatus}`)
-            : "";
-      body.push(theme.fg("error", `⛔ ${entry.label}${hmac}`));
+      // Verified sidecar only — true provenance red bar.
+      body.push(theme.fg("error", `⛔ ${entry.label}`));
       if (entry.cardId) body.push(theme.fg("error", `   cardId=${entry.cardId} taskKey=${entry.taskKey ?? "?"}`));
+      continue;
+    }
+    if (entry.kind === "policy.denied.claim") {
+      const hmac = entry.hmacStatus ? dim(` · hmac=${entry.hmacStatus}`) : "";
+      body.push(theme.fg("warning", `⚠ claim ${entry.label}${hmac}`));
+      if (entry.cardId) body.push(theme.fg("warning", `   cardId=${entry.cardId} taskKey=${entry.taskKey ?? "?"}`));
       continue;
     }
     const cost = entry.cost != null && entry.cost > 0 ? dim(` · $${entry.cost.toFixed(4)}`) : "";
