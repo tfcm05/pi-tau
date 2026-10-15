@@ -100,6 +100,22 @@ test("name/description/phase title 不接受空串或控制字符，model 必须
     () => parseWorkflowScript(script("return 1;", "{ name: 'a', description: '' }")),
     /meta.description must be a non-empty string/,
   );
+  assert.throws(
+    () => parseWorkflowScript(script("return 1;", "{ name: 'a', description: 'd', phases: [''] }")),
+    /meta\.phases\[0\] title must be a non-empty string/,
+  );
+  assert.throws(
+    () => parseWorkflowScript(script("return 1;", "{ name: 'a', description: 'd', phases: ['   '] }")),
+    /meta\.phases\[0\] title must be a non-empty string/,
+  );
+  assert.throws(
+    () => parseWorkflowScript(script("return 1;", "{ name: 'a', description: 'd', phases: [{ title: '' }] }")),
+    /meta\.phases\[0\] title must be a non-empty string/,
+  );
+  assert.throws(
+    () => parseWorkflowScript(script("return 1;", "{ name: 'a', description: 'd', phases: [{ title: '   ' }] }")),
+    /meta\.phases\[0\] title must be a non-empty string/,
+  );
   // 控制字符会在渲染与日志里伪造结构，必须挡在解析期。
   assert.throws(
     () => parseWorkflowScript(script("return 1;", "{ name: 'a\\u0007', description: 'd' }")),
@@ -196,7 +212,10 @@ test("prelude 让 Math.random 与无参 Date 失效，同时保留 Date.UTC/pars
   // 但确定性的静态方法必须原样透传，否则脚本连已知时间戳都算不了。
   assert.match(DETERMINISM_PRELUDE, /SafeDate\.UTC = RealDate\.UTC/);
   assert.match(DETERMINISM_PRELUDE, /SafeDate\.parse = RealDate\.parse/);
-  assert.match(DETERMINISM_PRELUDE, /SafeDate\.prototype = RealDate\.prototype/);
+  assert.match(DETERMINISM_PRELUDE, /SafeDate\.prototype = Object\.create\(RealDate\.prototype\)/);
+  assert.match(DETERMINISM_PRELUDE, /Object\.defineProperty\(SafeDate\.prototype, "constructor"/);
+  assert.match(DETERMINISM_PRELUDE, /Object\.defineProperty\(globalThis, "Math"/);
+  assert.match(DETERMINISM_PRELUDE, /Object\.defineProperty\(RealDate, "now"/);
 
   // 真跑一遍 prelude：这是「注入后确实失效」而不是「文本里有这行」的证据。
   // 必须用独立 vm realm —— prelude 改的是 realm 内 globalThis.Date。
@@ -237,4 +256,23 @@ test("prelude 别名与还原路径仍挡 Math.random / Date.now（resume 确定
   // 还原失败后直接调用仍应抛业务错误，而不是静默恢复原生实现。
   assert.throws(() => run("try { Math.random = () => 0.5; } catch (_) {} Math.random();"), /unavailable in a workflow/);
   assert.throws(() => run("try { Date.now = () => 0; } catch (_) {} Date.now();"), /unavailable in a workflow/);
+
+  // H-1：经实例 .constructor 不得漏出原生 Date.now / Date()。
+  assert.throws(() => run("(new Date(0)).constructor.now();"), /unavailable in a workflow/);
+  assert.throws(() => run("(new Date(0)).constructor();"), /unavailable in a workflow/);
+  assert.throws(
+    () => run("Object.getPrototypeOf(new Date(0)).constructor.now();"),
+    /unavailable in a workflow/,
+  );
+  // 带参构造与 instanceof 仍正常。
+  assert.equal(run("new Date(0).getTime()"), 0);
+  assert.equal(run("new Date(0) instanceof Date"), true);
+
+  // M-1：globalThis.Math 不可整对象替换 / 删除后重定义。
+  assert.throws(() => run("Math = { random: () => 0.42 };"), /Cannot assign to read only property 'Math'/);
+  assert.equal(run("Reflect.deleteProperty(globalThis, 'Math')"), false);
+  assert.throws(
+    () => run("try { Math = { random: () => 0.42 }; } catch (_) {} Math.random();"),
+    /unavailable in a workflow/,
+  );
 });

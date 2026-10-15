@@ -347,9 +347,10 @@ Each fact below is projected from the installed extension's capability contract.
 
 - Classification: `script-contract`
 - Support: `supported`
-- Signature: `export const meta = { name: string, description: string, phases?: Array<{ title: string; detail?: string; model?: string }>, model?: string }`
+- Signature: `export const meta = { name: string, description: string, phases?: Array<string \| { title: string; detail?: string; model?: string }>, model?: string }`
 - Constraints: must be the first statement
 - Constraints: name and description must be non-empty strings
+- Constraints: phases entries may be a non-empty string shorthand or { title } (empty/whitespace title rejected)
 - Constraints: metadata must use literal values; expressions such as string concatenation and template interpolation are rejected
 - Constraints: the meta declaration is the only legal export because the rest of the body runs inside an async function
 
