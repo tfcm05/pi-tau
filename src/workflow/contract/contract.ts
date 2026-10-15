@@ -124,6 +124,7 @@ export interface WorkflowRuntimeImplementations {
   retry: unknown;
   gate: unknown;
   checkpoint: unknown;
+  waitForSignal: unknown;
   log: unknown;
   phase: unknown;
   args: unknown;

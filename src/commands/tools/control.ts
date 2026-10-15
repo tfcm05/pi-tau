@@ -4,6 +4,7 @@ import { aggregateAgentUsage, tokenFigures } from "../../ui/display/index.js";
 import type { WorkflowAgentSnapshot, WorkflowSnapshot } from "../../infra/runtime/snapshot.js";
 import { runSummary, type PersistedRunState, type RunStatus } from "../../infra/persistence/run.js";
 import type { WorkflowManager } from "../../manager/index.js";
+import { deliverRunSignal } from "../../workflow/signal.js";
 
 // 工具顶层参数 schema 必须是 JSON Schema 对象（`type: "object"`）。两个对象的判别式
 // Type.Union 会序列化为无 `type` 的顶层 `anyOf`，严格的提供方（如 DeepSeek）会以
@@ -19,8 +20,12 @@ const workflowControlSchema = Type.Object(
         Type.Literal("pause"),
         Type.Literal("resume"),
         Type.Literal("stop"),
+        Type.Literal("signal"),
       ],
-      { description: "list = all runs (no runId); status/pause/resume/stop act on one run and require runId." },
+      {
+        description:
+          "list = all runs (no runId); status/pause/resume/stop/signal act on one run and require runId. signal delivers a DW in-process waitForSignal (not Pi waitForEvent).",
+      },
     ),
     runId: Type.Optional(
       Type.String({
@@ -38,6 +43,17 @@ const workflowControlSchema = Type.Object(
       Type.Union([Type.Literal("prefix"), Type.Literal("replay-completed")], {
         description:
           "Journal replay policy. For resume only. prefix (default): the first changed, new, or never-completed call onward re-runs. replay-completed: completed calls in the same parallel() or pipeline() window also replay across a never-completed gap. Omitted keeps the policy stored on the run.",
+      }),
+    ),
+    signalName: Type.Optional(
+      Type.String({
+        minLength: 1,
+        description: "Signal name for action=signal (matches waitForSignal(name) in the workflow script).",
+      }),
+    ),
+    signalPayload: Type.Optional(
+      Type.Unknown({
+        description: "Optional JSON payload delivered with action=signal.",
       }),
     ),
   },
@@ -89,7 +105,7 @@ export function createWorkflowControlTool(
     name: "workflow_control",
     label: "Workflow Control",
     description:
-      "List and inspect workflow runs, or pause, resume, and stop them directly without the user issuing a slash command. Prefer it inside /plan; the tool stays registered outside planning mode, and /workflows remains available.",
+      "List and inspect workflow runs, or pause, resume, stop, and signal them directly without the user issuing a slash command. Prefer it inside /plan; the tool stays registered outside planning mode, and /workflows remains available. signal = DW in-process waitForSignal delivery (not Pi waitForEvent).",
     promptSnippet: "Inspect and manage workflow runs directly by canonical run ID",
     promptGuidelines: [
       "Use workflow_control for workflow run lifecycle management inside /plan; do not ask the user to type /workflows when this tool can perform the action.",
@@ -144,6 +160,15 @@ export function createWorkflowControlTool(
           case "stop":
             if (!manager.stop(run.runId)) return invalidTransition("stop", run);
             return actionSuccess("stop", "stopped", currentSummary(manager, run));
+          case "signal": {
+            const name = params.signalName?.trim();
+            if (!name) return controlError("signal", run.runId, "signalName is required", ["signal"]);
+            const delivered = deliverRunSignal(run.runId, name, params.signalPayload);
+            return result(
+              `action=signal result=ok runId=${run.runId} name=${delivered.name} at=${delivered.at}`,
+              { action: "signal", result: "ok", runId: run.runId, signal: delivered },
+            );
+          }
         }
       } catch (err) {
         // 瞬态持久化 I/O 错误（或管理器的任何意外抛出）不应以原始堆栈跟踪呈现给模型，
@@ -160,9 +185,9 @@ function normalizeInput(value: unknown): WorkflowControlInput {
     throw new Error("workflow_control requires an object argument");
   }
   const input = value as Record<string, unknown>;
-  const actions = new Set(["list", "status", "pause", "resume", "stop"]);
+  const actions = new Set(["list", "status", "pause", "resume", "stop", "signal"]);
   if (typeof input.action !== "string" || !actions.has(input.action)) {
-    throw new Error("workflow_control requires action: list|status|pause|resume|stop");
+    throw new Error("workflow_control requires action: list|status|pause|resume|stop|signal");
   }
 
   const allowedKeys =
@@ -170,7 +195,9 @@ function normalizeInput(value: unknown): WorkflowControlInput {
       ? new Set(["action"])
       : input.action === "resume"
         ? new Set(["action", "runId", "checkpointId", "resumeMode"])
-        : new Set(["action", "runId"]);
+        : input.action === "signal"
+          ? new Set(["action", "runId", "signalName", "signalPayload"])
+          : new Set(["action", "runId"]);
   const extraKey = Object.keys(input).find((key) => !allowedKeys.has(key));
   if (extraKey) throw new Error(`workflow_control action "${input.action}" does not accept ${extraKey}`);
 
@@ -183,6 +210,7 @@ function normalizeInput(value: unknown): WorkflowControlInput {
     (typeof input.checkpointId !== "string" || input.checkpointId.length === 0)
   ) {
     throw new Error('workflow_control action "resume" requires a non-empty checkpointId');
+  }
   if (
     input.action === "resume" &&
     Object.hasOwn(input, "resumeMode") &&
@@ -191,6 +219,11 @@ function normalizeInput(value: unknown): WorkflowControlInput {
   ) {
     throw new Error('workflow_control action "resume" requires resumeMode "prefix" or "replay-completed"');
   }
+  if (
+    input.action === "signal" &&
+    (typeof input.signalName !== "string" || !input.signalName.trim())
+  ) {
+    throw new Error('workflow_control action "signal" requires signalName');
   }
   return input as WorkflowControlInput;
 }

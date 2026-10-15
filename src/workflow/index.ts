@@ -44,3 +44,11 @@ export {
 export type { ScriptWorkerData } from "./script-worker.js";
 export { runWorkflow } from "./run.js";
 export { SCRIPT_WORKER_RESOURCE_LIMITS, buildScriptWorkerOptions } from "./sandbox-limits.js";
+
+export {
+  deliverRunSignal,
+  clearRunSignalBus,
+  getRunSignalBus,
+  createWaitForSignal,
+  type DeliveredSignal,
+} from "./signal.js";

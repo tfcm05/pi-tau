@@ -216,6 +216,7 @@ const bridgeStubFactory = new vm.Script(`
   g.agent = (prompt, opts) => bridge.call("agent", [prompt, opts]);
   g.phase = (title, phaseOptions) => bridge.call("phase", [title, phaseOptions]);
   g.checkpoint = (promptText, opts) => bridge.call("checkpoint", [promptText, opts]);
+  g.waitForSignal = (name, opts) => bridge.call("waitForSignal", [name, opts]);
   g.workflow = (nameOrScript, args) => bridge.call("workflow", [nameOrScript, args]);
   g.verify = (item, opts) => bridge.call("verify", [item, opts]);
   g.judgePanel = (candidates, opts) => bridge.call("judgePanel", [candidates, opts]);
