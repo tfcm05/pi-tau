@@ -5,10 +5,10 @@
  * - `subprocess`：`child_process.fork(script-subprocess)`，剥敏感环境；
  *   子进程内再开 Worker + 本地 SAB。跨进程 sync 走 IPC（非共享 SAB）。
  * - `container`：docker run + NDJSON stdio（需 docker CLI；`--pull=never`，
- *   镜像缺失 fail-closed）。带 `--network none --cap-drop ALL --read-only --no-new-privileges
+ *   镜像缺失 fail-closed）。带 `--network none --cap-drop ALL --read-only --security-opt no-new-privileges
  *   --pids-limit/--memory/--cpus --ipc none --user <host uid:gid>` 与 `--name`（按名 kill）；仓库根只读挂入。
- *   已在 docker 26.1.5（rootful、vfs）上实测（tests/provable-dispatch-p2.1-live-docker.test.ts）；其它运行时未验证。镜像由 `DW_ORCHESTRATOR_DOCKER_IMAGE` 指定，默认
- *   `node:20-bookworm-slim`（须本地已有）。
+ *   已在 docker 26.1.5（rootful、vfs）上实测（tests/provable-dispatch-p2.1-live-docker.test.ts），其它运行时未验证。
+ *   镜像由 `DW_ORCHESTRATOR_DOCKER_IMAGE` 指定，默认 `node:20-bookworm-slim`（须本地已有）。
  *
  * SharedArrayBuffer 不能跨 `child_process` / 容器边界共享——这是架构硬上限；
  * 脚本侧 `budget.spent()` 同步语义由「子进程内 SAB + 宿主 sync-result」保持。
