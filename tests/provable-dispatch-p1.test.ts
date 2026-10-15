@@ -335,6 +335,8 @@ test("P1.2: value flags / ash|ksh / relative ./bash / command|exec prefix deny $
     const wrappers = [
       'bash -o errexit -c "cat $f"',
       'bash -O extglob -c "cat $f"',
+      'bash +O extglob -c "cat $f"',
+      'bash +o errexit -c "cat $f"',
       'bash --rcfile /tmp/x -c "cat $f"',
       'bash --init-file /tmp/y -c "cat ${f}"',
       'bash --rcfile=/tmp/z -c "cat $f"',

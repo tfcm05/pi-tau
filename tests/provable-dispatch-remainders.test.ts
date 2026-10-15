@@ -97,6 +97,25 @@ test("P2: worker mode assert passes; subprocess refuses silent downgrade", async
   );
 });
 
+test("P2: container mode assert refuses (docker unavailable or not wired; no silent worker)", async () => {
+  await assert.rejects(
+    async () => assertOrchestratorSandboxMode({ DW_ORCHESTRATOR_SANDBOX: "container" }),
+    (err: unknown) =>
+      err instanceof WorkflowError &&
+      /docker unavailable|not wired|Refusing silent downgrade|containerized orchestrator/i.test(
+        err.message,
+      ),
+  );
+  await assert.rejects(
+    async () => assertOrchestratorSandboxMode({ DW_ORCHESTRATOR_SANDBOX: "docker" }),
+    (err: unknown) =>
+      err instanceof WorkflowError &&
+      /docker unavailable|not wired|Refusing silent downgrade|containerized orchestrator/i.test(
+        err.message,
+      ),
+  );
+});
+
 test("P2: buildOrchestratorSandboxPlan exposes capabilities", async () => {
   const plan = await buildOrchestratorSandboxPlan({ DW_ORCHESTRATOR_SANDBOX: "worker" });
   assert.equal(plan.capabilities.canFork, true);

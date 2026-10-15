@@ -25,11 +25,11 @@ const SHELL_NAME = String.raw`(?:bash|sh|zsh|dash|ash|ksh)`;
 const SHELL_BIN = String.raw`${SHELL_PREFIX}${SHELL_PATH}${SHELL_NAME}`;
 /**
  * -c 前可插：
- * - 取值 flag：-o/-O WORD、--rcfile/--init-file[=]WORD（P1.2）
+ * - 取值 flag：-o/-O/+o/+O WORD、--rcfile/--init-file[=]WORD（P1.2；+O 关 shopt）
  * - --long（无值或 =val）
  * - 不含字母 c 的短选项簇（-l）；-c 可独立或嵌在簇（-lc / -cl）
  */
-const SHELL_FLAGS_BEFORE_C = String.raw`(?:\s+(?:-[oO]\s+\S+|--(?:rcfile|init-file)(?:=\S+|\s+\S+)|--[\w-]+(?:=\S+)?|-(?![a-zA-Z]*c)[a-zA-Z]+))*`;
+const SHELL_FLAGS_BEFORE_C = String.raw`(?:\s+(?:[+-][oO]\s+\S+|--(?:rcfile|init-file)(?:=\S+|\s+\S+)|--[\w-]+(?:=\S+)?|-(?![a-zA-Z]*c)[a-zA-Z]+))*`;
 const SHELL_C_CARRIER = String.raw`\s+(?:-c\b|-[a-zA-Z]*c[a-zA-Z]*)\b`;
 /** 检测 shell … -c（含包装）；用于 WORKTREE_BASH_BAD 与间接引用 fail-closed。 */
 const SHELL_DASH_C_DETECT = new RegExp(
