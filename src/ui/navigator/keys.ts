@@ -24,6 +24,7 @@ export type NavAction =
   | { type: "rename" }
   | { type: "timeline" }
   | { type: "forkJournal" }
+  | { type: "rerunFrom" }
   | { type: "none" };
 
 export function keyToAction(keyId: string | undefined, kind: ViewKind, itemKind?: "run" | "saved"): NavAction {
@@ -78,6 +79,8 @@ export function keyToAction(keyId: string | undefined, kind: ViewKind, itemKind?
     case "/":
       return kind === "runs" ? { type: "filter" } : { type: "none" };
     case "r":
+      // timeline：从选中行重跑；saved：重命名；其余：重启新 run
+      if (kind === "timeline") return { type: "rerunFrom" };
       return kind === "savedDetail" || itemKind === "saved" ? { type: "rename" } : { type: "restart" };
     case "s":
       if (itemKind === "saved") return { type: "none" };

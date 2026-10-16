@@ -140,6 +140,9 @@ export interface RuntimeState {
   firstEdit: number;
   /** replay-completed：没有 journal 条目的缺口。同一次扇出窗口里的兄弟不受它遮挡。 */
   gaps: Array<{ index: number; gen: object | undefined }>;
+  /** 本次强制 live 下界（与 resumeMode 正交）。 */
+  forceLiveFromIndex?: number;
+  forceLiveFromRunId?: string;
 }
 
 export async function runWorkflow<T = unknown>(
@@ -207,6 +210,8 @@ export async function runWorkflow<T = unknown>(
     firstMiss: Number.POSITIVE_INFINITY,
     firstEdit: Number.POSITIVE_INFINITY,
     gaps: [],
+    forceLiveFromIndex: options.forceLiveFromIndex,
+    forceLiveFromRunId: options.forceLiveFromRunId,
   };
 
   const agentRunner = options.agent ?? new WorkflowAgent(options);
@@ -475,7 +480,12 @@ export async function runWorkflow<T = unknown>(
             sharedRuntime: shared,
             // 传递父级的 store，让嵌套 agent 共享同一键值空间。
             sharedStore: store,
-            resumeJournal: prefixIntact ? options.resumeJournal : undefined,
+            // MF3-A：本帧是 forceLive 目标 ⇒ 子帧禁止 journal 重放（forceLive 不 noteMiss，不能靠 prefixIntact）
+            resumeJournal:
+              prefixIntact &&
+              !(state.forceLiveFromRunId === runId && state.forceLiveFromIndex !== undefined)
+                ? options.resumeJournal
+                : undefined,
             resumeFromRunId: undefined,
             // 复用同一 runner，让命名线程跨父/子帧延续，但仍随本次顶层
             // runWorkflow 调用一起终结。
@@ -564,7 +574,7 @@ export async function runWorkflow<T = unknown>(
       !shared.resumeBarrierReached &&
       cached != null &&
       cached.hash === callHash &&
-      journalReplayAllowed(state, resolvedResumeMode, callIndex, replayGen) &&
+      journalReplayAllowed(state, resolvedResumeMode, callIndex, replayGen, runId) &&
       !replayingActiveCheckpoint
     ) {
       shared.agentCount++;
@@ -626,6 +636,8 @@ export async function runWorkflow<T = unknown>(
         ...durableInput,
         status: "waiting",
         createdAt: new Date().toISOString(),
+        callIndex,
+        frameRunId: runId,
       };
       options.onWorkflowCheckpoint?.(waiting);
       shared.checkpointSuspension = new WorkflowCheckpointSuspensionError(waiting.checkpointId);

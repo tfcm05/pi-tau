@@ -60,6 +60,12 @@ import {
 import { recoverJournal } from "./journal-recovery.js";
 import { assertScriptRevOrConfirm, scriptPinFromArgs } from "../policy/index.js";
 import {
+  buildMaxIndexByRunId,
+  collectKnownRunIds,
+  resolveForceLiveFrom,
+  type CheckpointCallSite,
+} from "../workflow/force-live.js";
+import {
   type ExecOptions,
   type ManagedRun,
   type WorkflowManagerOptions,
@@ -645,6 +651,26 @@ export class WorkflowManager extends EventEmitter {
 
     const persisted = this.persistence.load(runId);
     const resumeCheckpoint = persisted?.checkpoint;
+
+    // —— forceLiveFrom 前置（MF1-A / MF2-N3 / 与 HITL 互斥）——
+    if (opts?.forceLiveFrom !== undefined) {
+      if (opts.persistForceLiveFrom === true) {
+        throw new Error(
+          "persistForceLiveFrom is not supported in MVP; omit it or pass false (sticky lower-bound not implemented)",
+        );
+      }
+      if (opts.checkpointId !== undefined) {
+        throw new Error(
+          "forceLiveFrom cannot be combined with checkpointId (HITL attach); clear HITL first, then rerun",
+        );
+      }
+      if (resumeCheckpoint && !checkpointIsSettled(resumeCheckpoint)) {
+        throw new Error(
+          `forceLiveFrom is not allowed while checkpoint ${JSON.stringify(resumeCheckpoint.checkpointId)} is ${resumeCheckpoint.status}; finish HITL (attach+resume) or abort first`,
+        );
+      }
+    }
+
     if (opts?.checkpointId !== undefined) {
       // 与 attachCheckpointResponse() 同一对文案：存在性 + id 一致性。
       requireResumableCheckpoint(persisted, opts.checkpointId);
@@ -710,6 +736,50 @@ export class WorkflowManager extends EventEmitter {
       return false;
     }
 
+    // journal 先读：forceLive 解析（H1）依赖 maxObserved，且必须在标 running / 落盘之前完成，
+    // 否则解析失败会把 paused 跑写成 running。
+    const journalRecovery = recoverJournal({
+      runId,
+      sidecarEntries: this.persistence.readJournal(runId),
+      sidecarPath: this.persistence.journalSidecarPath(runId),
+      sidecarCount: persisted.journalSidecarCount,
+    });
+
+    let forceLiveFromIndex: number | undefined;
+    let forceLiveFromRunId: string | undefined;
+    let forceLiveLog: string | undefined;
+    if (opts?.forceLiveFrom !== undefined) {
+      try {
+        const sites = new Map<string, CheckpointCallSite>();
+        for (const [id, site] of Object.entries(persisted.checkpointCallSites ?? {})) {
+          sites.set(id, site);
+        }
+        if (
+          resumeCheckpoint &&
+          typeof resumeCheckpoint.callIndex === "number" &&
+          typeof resumeCheckpoint.frameRunId === "string"
+        ) {
+          sites.set(resumeCheckpoint.checkpointId, {
+            runId: resumeCheckpoint.frameRunId,
+            callIndex: resumeCheckpoint.callIndex,
+          });
+        }
+        const resolved = resolveForceLiveFrom(opts.forceLiveFrom, {
+          topRunId: runId,
+          knownRunIds: collectKnownRunIds(runId, journalRecovery.entries),
+          maxIndexByRunId: buildMaxIndexByRunId(runId, journalRecovery.entries),
+          checkpointSites: sites,
+          hasUnsettledCheckpoint: false, // 前置已拒
+        });
+        forceLiveFromIndex = resolved.forceLiveFromIndex;
+        forceLiveFromRunId = resolved.forceLiveFromRunId;
+        forceLiveLog = `forceLiveFrom ${resolved.source} runId=${resolved.forceLiveFromRunId} index=${resolved.forceLiveFromIndex}`;
+      } catch (error) {
+        this.persistence.releaseRunLease(lease);
+        throw error;
+      }
+    }
+
     const managed = buildResumedRun({
       runId,
       persisted,
@@ -721,16 +791,13 @@ export class WorkflowManager extends EventEmitter {
       defaults: this.runDefaults(),
     });
     this.registry.set(runId, managed);
-    // journal 只住追加式侧文件：读出来即是完整的重放缓存。
-    const journalRecovery = recoverJournal({
-      runId,
-      sidecarEntries: this.persistence.readJournal(runId),
-      sidecarPath: this.persistence.journalSidecarPath(runId),
-      sidecarCount: persisted.journalSidecarCount,
-    });
     if (journalRecovery.warning) {
       managed.snapshot.logs.push(journalRecovery.warning);
       this.emit("log", { runId, message: journalRecovery.warning });
+    }
+    if (forceLiveLog) {
+      managed.snapshot.logs.push(forceLiveLog);
+      this.emit("log", { runId, message: forceLiveLog });
     }
     // 内存里的 journal 取侧文件读出的条目：计数哨兵要从这里起算，
     // 否则下一次 save 会少报应当有多少条。
@@ -740,6 +807,7 @@ export class WorkflowManager extends EventEmitter {
     this.persistRun(managed);
 
     const resumeJournal = buildResumeJournal(runId, journalRecovery.entries);
+
     this.emit("resumed", { runId });
     // 在后台运行，executeRun 记录受管运行上的状态/错误。
     // initialTokenUsage 用暂停时持久化的总量初始化全新 SharedRuntime.spent
@@ -756,6 +824,8 @@ export class WorkflowManager extends EventEmitter {
       // 认领持久化的阶段子预算基线，让阶段天花板跨这次恢复累计生效
       // 初值在盘上没记过表时为 undefined，合成本行0。
       initialPhaseBudgets: persisted?.phaseBudgets,
+      forceLiveFromIndex,
+      forceLiveFromRunId,
     });
     this.registry.setExecution(managed, execution);
     void execution.catch(() => {});

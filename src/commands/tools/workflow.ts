@@ -117,6 +117,20 @@ const workflowToolSchema = Type.Object({
         "Replay policy, only together with resumeFromRunId. prefix (default): the first changed, new, or never-completed call and everything after it re-runs. replay-completed: a completed call also replays across a never-completed gap when both were dispatched in the same parallel() or pipeline() window; calls after an await, including workflow() children outside that window, still re-run, and a changed call still re-runs its suffix. The choice is stored on the run and kept on later resumes unless overridden. Shared-store and file results are not part of the call hash and can replay stale across a gap.",
     }),
   ),
+  forceLiveFromCallId: Type.Optional(
+    Type.String({
+      minLength: 1,
+      description:
+        "Rerun from this callId (runId:callIndex): prefix may still replay; from this step onward force live. Only with resumeFromRunId. Mutually exclusive with forceLiveFromCheckpointId. Not HITL attach.",
+    }),
+  ),
+  forceLiveFromCheckpointId: Type.Optional(
+    Type.String({
+      minLength: 1,
+      description:
+        "Rerun from a historical durable checkpoint anchor (not HITL attach). Only with resumeFromRunId. Mutually exclusive with forceLiveFromCallId.",
+    }),
+  ),
 });
 
 /**
@@ -245,6 +259,19 @@ export function createWorkflowTool(options: WorkflowToolOptions = {}): ToolDefin
       if (params.resumeMode !== undefined && !params.resumeFromRunId) {
         throw new Error("workflow: `resumeMode` only applies together with `resumeFromRunId`.");
       }
+      if (
+        (params.forceLiveFromCallId !== undefined || params.forceLiveFromCheckpointId !== undefined) &&
+        !params.resumeFromRunId
+      ) {
+        throw new Error(
+          "workflow: `forceLiveFromCallId` / `forceLiveFromCheckpointId` only apply together with `resumeFromRunId`.",
+        );
+      }
+      if (params.forceLiveFromCallId !== undefined && params.forceLiveFromCheckpointId !== undefined) {
+        throw new Error(
+          "workflow: pass only one of `forceLiveFromCallId` or `forceLiveFromCheckpointId`.",
+        );
+      }
       if (params.resumeFromRunId) {
         const runId = params.resumeFromRunId;
         // P1 scriptRev：有 UI 时用 ui.confirm；无 UI → assertScriptRevOrConfirm fail-closed。
@@ -253,6 +280,12 @@ export function createWorkflowTool(options: WorkflowToolOptions = {}): ToolDefin
             ? async (message: string) =>
                 Boolean(await (ctx as CheckpointUiContext).ui!.confirm!("Script revision", message))
             : undefined;
+        const forceLiveFrom =
+          params.forceLiveFromCallId !== undefined
+            ? { callId: params.forceLiveFromCallId }
+            : params.forceLiveFromCheckpointId !== undefined
+              ? { checkpointId: params.forceLiveFromCheckpointId }
+              : undefined;
         const resumed = await manager.resume(runId, {
           script,
           args: params.args,
@@ -260,6 +293,7 @@ export function createWorkflowTool(options: WorkflowToolOptions = {}): ToolDefin
           // maxAgents（见 WorkflowManager.resume）。
           maxAgents: params.maxAgents,
           resumeMode: params.resumeMode,
+          forceLiveFrom,
           confirm: uiConfirm,
         });
         if (!resumed) {

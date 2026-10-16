@@ -239,6 +239,12 @@ export interface WorkflowRunOptions extends WorkflowAgentOptions {
    * 同一次 parallel()/pipeline() 同步窗口里已经做完的兄弟仍重放。
    */
   resumeMode?: WorkflowResumeMode;
+  /**
+   * 从指定点起强制 live（与 resumeMode 正交）。
+   * 仅当 forceLiveFromRunId === 本帧 runId 时 journalReplayAllowed 门闩生效。
+   */
+  forceLiveFromIndex?: number;
+  forceLiveFromRunId?: string;
   /** 嵌套 workflow() 用它计数子帧自己的未命中。prefix 下不会触发。 */
   onJournalMiss?: () => void;
   /** 每个实时 agent 完成后调用，让调用方能持久化 journal。 */

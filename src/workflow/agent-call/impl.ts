@@ -314,7 +314,7 @@ export function createAgentImpl(ctx: AgentCallerContext): (
       !shared.resumeBarrierReached &&
       hashMatches &&
       !cachedEmptyOutput &&
-      journalReplayAllowed(state, resolvedResumeMode, callIndex, replayGen)
+      journalReplayAllowed(state, resolvedResumeMode, callIndex, replayGen, runId)
     ) {
       // 回放不跑 agent，不会触发 onModelResolved。用当初落盘的模型；旧条目没有则退回解析前猜测。
       const replayModel = cached.model ?? displayModel;

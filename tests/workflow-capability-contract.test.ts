@@ -70,6 +70,8 @@ const EXPECTED_TOOL_INPUTS = [
   "background",
   "concurrency",
   "costBudget",
+  "forceLiveFromCallId",
+  "forceLiveFromCheckpointId",
   "maxAgents",
   "name",
   "resumeFromRunId",

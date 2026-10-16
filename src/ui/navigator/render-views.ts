@@ -260,7 +260,7 @@ export function renderTimelineView(ctx: ViewContext): void {
   if (!runId) return;
   const studio = model.studio(runId);
   lines.push(theme.bold(`Studio 时间轴 · ${studio?.name ?? runId}`));
-  lines.push(dim("DW journal 投影（非 Pi ctx.fork）。f = Fork-from-journal（resume prefix）。"));
+  lines.push(dim("DW journal 投影（非 Pi ctx.fork）。f = Fork-from-journal；r = 从这里重跑（force live）。"));
   if (!studio) {
     lines.push(dim("  无数据。"));
     return;
