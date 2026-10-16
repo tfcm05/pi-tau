@@ -433,6 +433,16 @@ const capabilities: readonly CapabilityDescriptor[] = [
     "an explicit choice persists on the run; later resumes keep it unless overridden",
     "shared-store and filesystem results are not hash-checked and can replay stale across a gap",
   ]),
+  toolInput("forceLiveFromCallId", "forceLiveFromCallId?: string", [
+    "applies only together with resumeFromRunId",
+    "forces live execution from this callId (runId:callIndex) onward; earlier matching calls may still replay",
+    "mutually exclusive with forceLiveFromCheckpointId; not HITL attach",
+  ]),
+  toolInput("forceLiveFromCheckpointId", "forceLiveFromCheckpointId?: string", [
+    "applies only together with resumeFromRunId",
+    "forces live from a historical durable checkpoint anchor; never attaches a HITL response",
+    "mutually exclusive with forceLiveFromCallId",
+  ]),
   {
     id: "workflow.script.metadata",
     label: "export const meta",

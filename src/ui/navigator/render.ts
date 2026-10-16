@@ -109,7 +109,7 @@ function footerHint(
       parts.push("↑/↓ 移动", "PgUp/PgDn 翻页", "g/G 末尾", "esc 返回", "r 重命名", "x 删除");
       break;
     case "timeline":
-      parts.push("↑/↓ 滚动", "f Fork-from-journal", "esc 返回");
+      parts.push("↑/↓ 滚动", "f Fork-from-journal", "r 从这里重跑", "esc 返回");
       break;
     case "runs": {
       const item = state.currentItem(snapshot ?? model.visible(state.filter));

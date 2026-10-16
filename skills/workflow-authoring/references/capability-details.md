@@ -361,6 +361,26 @@ Each fact below is projected from the installed extension's capability contract.
 - Constraints: an explicit choice persists on the run; later resumes keep it unless overridden
 - Constraints: shared-store and filesystem results are not hash-checked and can replay stale across a gap
 
+<a id="tool-input-forcelivefromcallid"></a>
+## forceLiveFromCallId
+
+- Classification: `workflow-tool-input`
+- Support: `supported`
+- Signature: `forceLiveFromCallId?: string`
+- Constraints: applies only together with resumeFromRunId
+- Constraints: forces live execution from this callId (runId:callIndex) onward; earlier matching calls may still replay
+- Constraints: mutually exclusive with forceLiveFromCheckpointId; not HITL attach
+
+<a id="tool-input-forcelivefromcheckpointid"></a>
+## forceLiveFromCheckpointId
+
+- Classification: `workflow-tool-input`
+- Support: `supported`
+- Signature: `forceLiveFromCheckpointId?: string`
+- Constraints: applies only together with resumeFromRunId
+- Constraints: forces live from a historical durable checkpoint anchor; never attaches a HITL response
+- Constraints: mutually exclusive with forceLiveFromCallId
+
 <a id="metadata"></a>
 ## export const meta
 

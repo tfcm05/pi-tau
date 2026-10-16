@@ -17,6 +17,7 @@ export type PersistedRunScalars = Required<
   | "script" | "args" | "sessionId" | "parentSessionId" | "parentSessionFile"
   | "checkpoint" | "pendingDelivery" | "autoResume" | "autoResumeAttempts" | "tokenBudget" | "costBudget" | "toolset"
   | "resumeMode"
+  | "checkpointCallSites"
   | "maxAgents" | "agentTimeoutMs" | "concurrency" | "agentRetries"
   >
 >;
@@ -46,6 +47,7 @@ export function projectRunScalars(managed: ManagedRun): PersistedRunScalars {
     // 的陈旧读取（见 UsageLimitScheduler）仍然正确——该值在运行时即固定。
     autoResume: managed.autoResume,
     resumeMode: managed.resumeMode,
+    checkpointCallSites: managed.checkpointCallSites,
     // 调度器的退避计数——必须往返，否则重启会把放弃上限重置。
     autoResumeAttempts: managed.autoResumeAttempts ?? 0,
     // 开始时的执行上下文，resume() 重新读取（见 ManagedRun）。

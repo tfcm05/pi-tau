@@ -166,6 +166,7 @@ export function buildLiveRun(input: {
     replayedAgentStatesByCallId: new Map(),
     agentTimestampsByCallId: new Map(),
     replayedAgentCalls: new Set(),
+    checkpointCallSites: undefined,
   };
 }
 
@@ -209,7 +210,6 @@ export function resolveResumeMaxAgents(
   return { maxAgents: raised, rejected: false };
 }
 
-/**
 /**
  * 从盘上的 agent 行播种一次恢复的实时快照。
  *
@@ -405,6 +405,7 @@ export function buildResumedRun(input: {
     // 把盘上的阶段子预算表带进受管记录——否则 resume 后的第一次 persistRun
     // 会把它写成 undefined（窗口期内崩溃/加载就丢表）。
     phaseBudgets: persisted.phaseBudgets,
+    checkpointCallSites: persisted.checkpointCallSites,
   };
 }
 

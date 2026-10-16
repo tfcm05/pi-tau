@@ -18,6 +18,10 @@ export interface WorkflowCheckpoint extends WorkflowCheckpointInput {
   readonly response?: unknown;
   readonly createdAt: string;
   readonly consumedAt?: string;
+  /** 创建时的 callSeq 下标；供 forceLiveFrom.checkpointId 历史锚点解析。 */
+  readonly callIndex?: number;
+  /** 创建时的帧 runId。 */
+  readonly frameRunId?: string;
 }
 
 /* ── 生命周期词汇表 ────────────────────────────────────────────────────────

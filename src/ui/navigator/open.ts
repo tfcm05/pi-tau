@@ -41,6 +41,11 @@ import {
 } from "./render.js";
 import { NavigatorState, type ConfirmKind } from "./state.js";
 import type { ItemIdentity } from "./types.js";
+import {
+  FORCE_LIVE_CHECKPOINT_REREQ_WARNING,
+  FORCE_LIVE_NESTED_WARNING,
+  FORCE_LIVE_PARALLEL_WARNING,
+} from "../../workflow/force-live.js";
 
 export interface NavigatorOptions {
   storage?: WorkflowStorage;
@@ -391,6 +396,55 @@ export function openWorkflowNavigator(
                 );
               } catch (error) {
                 ui.notify(`Fork 失败：${error instanceof Error ? error.message : error}`, "error");
+              }
+              break;
+            }
+            case "rerunFrom": {
+              // 从时间轴选中行 forceLive（≠ fork / ≠ HITL 重答）
+              const id = state.activeRunId(model, snapshot()) ?? state.runId;
+              const studio = id ? model.studio(id) : undefined;
+              const entry = studio?.timeline[state.cursor];
+              const callId = entry?.callId;
+              const run = id ? manager.listRuns().find((candidate) => candidate.runId === id) : undefined;
+              if (!id || !callId) {
+                ui.notify(
+                  id ? "当前行无可重跑的 callId（请选中带 callId 的 agent 行）" : "未选择运行",
+                  "warning",
+                );
+                break;
+              }
+              const cost = run?.tokenUsage?.cost;
+              const confirmBody = [
+                `从 ${callId} 起强制重新执行（前缀可重放；非 Pi ctx.fork）。`,
+                `runId=${id}`,
+                cost !== undefined ? `已花费 cost≈${cost}；后缀将重新计费。` : "后缀将重新计费。",
+                FORCE_LIVE_NESTED_WARNING,
+                FORCE_LIVE_CHECKPOINT_REREQ_WARNING,
+                FORCE_LIVE_PARALLEL_WARNING,
+                "hostGate 将再次执行（若该步配置了）；worktree 将新建。",
+              ].join("\n");
+              if (typeof ui.confirm === "function") {
+                const ok = Boolean(await ui.confirm("从指定点重跑", confirmBody));
+                if (!ok) {
+                  ui.notify("已取消重跑", "info");
+                  break;
+                }
+              }
+              const uiConfirm =
+                typeof ui.confirm === "function"
+                  ? async (message: string) => Boolean(await ui.confirm!("从指定点重跑", message))
+                  : undefined;
+              try {
+                const ok = await manager.resume(id, {
+                  forceLiveFrom: { callId },
+                  confirm: uiConfirm,
+                });
+                ui.notify(
+                  ok ? `已从 ${callId} 重跑 · ${id}` : `无法重跑 ${id}`,
+                  ok ? "info" : "warning",
+                );
+              } catch (error) {
+                ui.notify(`重跑失败：${error instanceof Error ? error.message : error}`, "error");
               }
               break;
             }

@@ -28,7 +28,7 @@ const STATUS_ICON: Record<string, string> = {
 };
 
 const USAGE =
-  "用法：/workflows [list] | status <id> | watch <id> | stop <id> | pause <id> | resume <id> | signal <id> <name> [json] | rm <id> | save <name> [runId]";
+  "用法：/workflows [list] | status <id> | watch <id> | stop <id> | pause <id> | resume <id> | rerun <id> <callId|checkpoint:<id>> | signal <id> <name> [json] | rm <id> | save <name> [runId]";
 
 function planRefLabel(args: unknown): string {
   if (!args || typeof args !== "object") return "";
@@ -242,6 +242,38 @@ export function registerWorkflowCommands(
             ctx.ui.notify(ok ? `已恢复 ${id}` : `暂无法恢复 ${id}`, ok ? "info" : "warning");
           } catch (error) {
             ctx.ui.notify(`恢复失败：${error instanceof Error ? error.message : error}`, "error");
+          }
+          return;
+        }
+        case "rerun": {
+          if (!id || !parts[2]) {
+            return ctx.ui.notify(
+              "用法：/workflows rerun <runId> <callId> 或 /workflows rerun <runId> checkpoint:<id>",
+              "warning",
+            );
+          }
+          const target = parts[2]!;
+          const forceLiveFrom = target.startsWith("checkpoint:")
+            ? { checkpointId: target.slice("checkpoint:".length) }
+            : { callId: target };
+          if (
+            "checkpointId" in forceLiveFrom &&
+            (!forceLiveFrom.checkpointId || forceLiveFrom.checkpointId.length === 0)
+          ) {
+            return ctx.ui.notify("checkpoint: 后需要非空 id（历史锚点，非 HITL attach）", "warning");
+          }
+          const uiConfirm =
+            ctx.hasUI && ctx.ui?.confirm
+              ? async (message: string) => Boolean(await ctx.ui.confirm!("从指定点重跑", message))
+              : undefined;
+          try {
+            const ok = await manager.resume(id, { forceLiveFrom, confirm: uiConfirm });
+            ctx.ui.notify(
+              ok ? `已从指定点重跑 ${id}（强制 live，非 fork）` : `暂无法重跑 ${id}`,
+              ok ? "info" : "warning",
+            );
+          } catch (error) {
+            ctx.ui.notify(`重跑失败：${error instanceof Error ? error.message : error}`, "error");
           }
           return;
         }
