@@ -12,6 +12,7 @@ import type {
   ViewKind,
   VisibleNavigatorItem,
 } from "./types.js";
+import type { WorktreeCleanupRow } from "../../manager/worktree-cleanup.js";
 
 /** 导航状态机。runs 面板的选择是条目身份；cursor 只是该身份的渲染位置。 */
 type StackFrame = {
@@ -52,6 +53,11 @@ export class NavigatorState {
   scroll = 0;
   tailing = false;
   pagerOpen = false;
+  /** worktree 清理面板行（mode === worktreeCleanup） */
+  worktreeRows: WorktreeCleanupRow[] = [];
+  worktreeRunId?: string;
+  worktreeSealHint = "";
+  worktreeMessage = "";
   private pageSize = 1;
   private top(): StackFrame {
     return this.stack[this.stack.length - 1];
@@ -401,6 +407,44 @@ export class NavigatorState {
     }
     // 下钻视图绑定的是不可变的帧 runId，而不是 runs 的选择。
     return pending.target.kind === "run" && pending.target.runId === this.runId ? pending.target : undefined;
+  }
+
+  beginWorktreeCleanup(runId: string, rows: WorktreeCleanupRow[], sealHint: string, message = ""): void {
+    this.cancelConfirmation();
+    this.worktreeRunId = runId;
+    this.worktreeRows = rows.map((r) => ({ ...r, selected: false }));
+    this.worktreeSealHint = sealHint;
+    this.worktreeMessage = message;
+    this.mode = "worktreeCleanup";
+    this.cursor = 0;
+  }
+
+  exitWorktreeCleanup(): void {
+    if (this.mode === "worktreeCleanup") this.mode = "browse";
+    this.worktreeRows = [];
+    this.worktreeRunId = undefined;
+    this.worktreeSealHint = "";
+    this.worktreeMessage = "";
+  }
+
+  toggleWorktreeSelection(): boolean {
+    if (this.mode !== "worktreeCleanup") return false;
+    const row = this.worktreeRows[this.cursor];
+    if (!row || !row.deletable) return false;
+    row.selected = !row.selected;
+    return true;
+  }
+
+  selectedWorktreePaths(): string[] {
+    return this.worktreeRows.filter((r) => r.selected && r.deletable).map((r) => r.path);
+  }
+
+  moveWorktree(delta: number): void {
+    if (this.mode !== "worktreeCleanup") return;
+    const n = this.worktreeRows.length;
+    if (n <= 0) return;
+    const top = this.top();
+    top.cursor = (top.cursor + delta + n) % n;
   }
   cancelConfirmation(): void {
     if (this.mode === "confirm") this.mode = "browse";

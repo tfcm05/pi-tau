@@ -25,6 +25,7 @@ export type NavAction =
   | { type: "timeline" }
   | { type: "forkJournal" }
   | { type: "rerunFrom" }
+  | { type: "worktreeCleanup" }
   | { type: "none" };
 
 export function keyToAction(keyId: string | undefined, kind: ViewKind, itemKind?: "run" | "saved"): NavAction {
@@ -92,12 +93,17 @@ export function keyToAction(keyId: string | undefined, kind: ViewKind, itemKind?
       return kind === "runs" || kind === "phases" || kind === "agents" || kind === "timeline"
         ? { type: "forkJournal" }
         : { type: "none" };
+    case "w":
+      return kind === "runs" || kind === "phases" || kind === "agents" || kind === "detail" || kind === "timeline"
+        ? { type: "worktreeCleanup" }
+        : { type: "none" };
     default:
       return { type: "none" };
   }
 }
 
 export function currentCount(state: NavigatorState, model: NavigatorModel): number {
+  if (state.mode === "worktreeCleanup") return state.worktreeRows.length;
   if (state.kind === "runs") return model.visible(state.filter).items.length;
   if (state.kind === "phases" && state.runId) return model.phases(state.runId).length;
   if (state.kind === "agents" && state.runId && state.phase) return model.agents(state.runId, state.phase).length;
