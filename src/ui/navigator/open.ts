@@ -42,6 +42,7 @@ import {
 import { NavigatorState, type ConfirmKind } from "./state.js";
 import type { ItemIdentity } from "./types.js";
 import { confirmAndForceLiveFrom } from "./force-live-confirm.js";
+import { openRunSidecarFile } from "./file-pager.js";
 import {
   ABORTED_RERUN_NOTIFY,
   formatFailSummaryLine,
@@ -333,6 +334,49 @@ export function openWorkflowNavigator(
             return;
           }
 
+          if (state.mode === "filePager") {
+            // M1：仅滚动与 esc/left；显式忽略 d/r/R/f/w/x/p/s/T 等副作用键
+            const pageSize = Math.max(1, (tui.terminal?.rows ?? 24) - 10);
+            if (key === "escape" || key === "esc" || key === "left") {
+              state.exitFilePager();
+              rerender();
+              return;
+            }
+            if (key === "up" || key === "k") {
+              state.scrollFilePager(-1, pageSize);
+              rerender();
+              return;
+            }
+            if (key === "down" || key === "j") {
+              state.scrollFilePager(1, pageSize);
+              rerender();
+              return;
+            }
+            if (key === "pageUp" || key === "ctrl+u" || key === "ctrl+b") {
+              state.scrollFilePager(-pageSize, pageSize);
+              rerender();
+              return;
+            }
+            if (key === "pageDown" || key === "ctrl+d" || key === "ctrl+f" || key === "space") {
+              state.scrollFilePager(pageSize, pageSize);
+              rerender();
+              return;
+            }
+            if (key === "home" || key === "g") {
+              state.jumpFilePager("start", pageSize);
+              rerender();
+              return;
+            }
+            if (key === "end" || key === "G" || key === "shift+g") {
+              state.jumpFilePager("end", pageSize);
+              rerender();
+              return;
+            }
+            // 忽略：d r R f w x p s T q enter 等 — 不调 deleteRun/resume/cleanup/fork
+            rerender();
+            return;
+          }
+
           const item = state.kind === "runs" ? state.currentItem(snapshot()) : undefined;
           const action = keyToAction(key, state.kind, item?.kind);
           switch (action.type) {
@@ -618,6 +662,33 @@ export function openWorkflowNavigator(
                 } catch {
                   // 列表失败不挡重跑结果通知
                 }
+              }
+              break;
+            }
+            case "openLog":
+            case "openPolicy": {
+              const id = state.activeRunId(model, snapshot()) ?? state.runId;
+              if (!id) {
+                ui.notify("无 run", "warning");
+                break;
+              }
+              const kind = action.type === "openLog" ? "log" : "policy";
+              const cwd = opts.getCwd?.() ?? opts.cwd ?? process.cwd();
+              try {
+                const opened = await openRunSidecarFile({ cwd, runId: id, kind });
+                if (!opened.ok) {
+                  ui.notify(opened.reason, "warning");
+                  break;
+                }
+                state.beginFilePager(opened);
+                ui.notify(
+                  kind === "log"
+                    ? `只读 · ${opened.title}`
+                    : `只读 · ${opened.title}（不是 HMAC 校验）`,
+                  "info",
+                );
+              } catch (error) {
+                ui.notify(`打开失败：${error instanceof Error ? error.message : error}`, "error");
               }
               break;
             }

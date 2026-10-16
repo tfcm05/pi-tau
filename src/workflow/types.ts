@@ -302,6 +302,10 @@ export interface WorkflowRunOptions extends WorkflowAgentOptions {
     model?: string;
     /** 本事件来自日志重放，而非新子进程启动。 */
     replayed?: boolean;
+    /** hostGate.command 截断；无门则省略（勿空串）。live 与 replay 均可能带。 */
+    hostGateSummary?: string;
+    /** 调用点 maxCost；未设则省略。 */
+    maxCost?: number;
   }) => void;
   /** 子 SessionManager 创建后立即调用。 */
   onAgentSession?: (event: { callId: string; sessionId: string; sessionFile?: string }) => void;

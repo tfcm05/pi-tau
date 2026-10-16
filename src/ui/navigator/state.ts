@@ -58,6 +58,14 @@ export class NavigatorState {
   worktreeRunId?: string;
   worktreeSealHint = "";
   worktreeMessage = "";
+  /** 只读 sidecar pager（mode === filePager） */
+  filePager?: {
+    runId: string;
+    kind: "log" | "policy";
+    title: string;
+    lines: string[];
+    scroll: number;
+  };
   private pageSize = 1;
   private top(): StackFrame {
     return this.stack[this.stack.length - 1];
@@ -446,6 +454,43 @@ export class NavigatorState {
     const top = this.top();
     top.cursor = (top.cursor + delta + n) % n;
   }
+  beginFilePager(input: {
+    runId: string;
+    kind: "log" | "policy";
+    title: string;
+    lines: string[];
+  }): void {
+    this.cancelConfirmation();
+    this.exitWorktreeCleanup();
+    this.filePager = {
+      runId: input.runId,
+      kind: input.kind,
+      title: input.title,
+      lines: input.lines,
+      scroll: 0,
+    };
+    this.mode = "filePager";
+  }
+
+  exitFilePager(): void {
+    if (this.mode === "filePager") this.mode = "browse";
+    this.filePager = undefined;
+  }
+
+  scrollFilePager(delta: number, pageSize: number): void {
+    if (this.mode !== "filePager" || !this.filePager) return;
+    const n = this.filePager.lines.length;
+    const maxScroll = Math.max(0, n - Math.max(1, pageSize));
+    this.filePager.scroll = Math.max(0, Math.min(maxScroll, this.filePager.scroll + delta));
+  }
+
+  jumpFilePager(edge: "start" | "end", pageSize: number): void {
+    if (this.mode !== "filePager" || !this.filePager) return;
+    const n = this.filePager.lines.length;
+    const maxScroll = Math.max(0, n - Math.max(1, pageSize));
+    this.filePager.scroll = edge === "start" ? 0 : maxScroll;
+  }
+
   cancelConfirmation(): void {
     if (this.mode === "confirm") this.mode = "browse";
     this.pending = undefined;

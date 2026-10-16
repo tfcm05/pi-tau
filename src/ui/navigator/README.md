@@ -23,6 +23,8 @@
 | `studio.ts` | P1 Studio：时间轴投影；红条只认 HMAC 校验通过的 `policy.denied` sidecar；logs 前缀 → claim |
 | `fail-target.ts` | 失败重跑锚点解析 + 短摘要格式化 |
 | `force-live-confirm.ts` | 共享 forceLive 确认+resume（timeline `r` / 失败 `R`） |
+| `file-pager.ts` | 只读打开 `.log` / `.policy.jsonl`（`O_NOFOLLOW` 密封；尾部 256 KiB） |
+| `visibility-annotate.ts` | hostGate / maxCost 短标格式化 |
 | `index.ts` | 汇总导出（有跨模块消费者） |
 
 ## 层次
@@ -51,8 +53,14 @@ ui/display（ThemeLike、token 格式化）
 ## 删除、列表标注与 worktree 清理
 
 - 按 `d`：确认后 **删除当前 run**（走 `manager.deleteRun`，含伴生文件）。
-- 列表：有预算时显示已花/预算/剩余；有 `planRef` 时标 `plan id[@rev]`；failed/aborted 显示失败短摘要。
+- 列表：有预算时显示已花/预算/剩余；有 `planRef` 时标 `plan id[@rev]`；failed/aborted 显示失败短摘要。**不**在列表堆 hostGate/maxCost。
 - 按 `w`：**Worktree 清理面板**——列出该 run 相关树；默认全保留（无一预勾选）；仅能从日志（或日后持久化）对上本 run 的树可删；Space 勾选；Enter/d 须宿主 `ui.confirm` 二次确认（缺确认框则取消、不删）；Esc 退出（不删）。
+
+## hostGate / maxCost 可见性与只读旁证
+
+- 时间轴 / agents / detail：新跑若设了 `hostGate` / `maxCost`，落盘可选摘要并短标；旧 run 无字段则不标。不改 hostGate 执行语义与 `callHash`。
+- 摘要是命令截断（约 60 字素），**可能含命令行密钥**；与 `.log` 同级；共享截图请谨慎。本波不做脱敏。
+- 按 **`l`** / **`o`**：只读 pager 打开 `.log` / `.policy.jsonl`（密封：`RUN_ID` + basename + realpath 前缀 + `O_NOFOLLOW`）；大文件只看尾部；pager 内不删、不重跑、不清树。`o` **不是** HMAC 校验。
 
 ## 对外接口
 

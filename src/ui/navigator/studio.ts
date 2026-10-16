@@ -14,6 +14,7 @@ import {
 } from "../../policy/index.js";
 import type { PersistedRunState } from "../../infra/persistence/run.js";
 import type { WorkflowSnapshot } from "../../infra/runtime/snapshot.js";
+import { formatGateCostSuffix } from "./visibility-annotate.js";
 
 export type TimelineHmacStatus = DeniedVerifyStatus | "log-only";
 
@@ -70,6 +71,8 @@ export function buildStudioProjection(options: {
     tokens?: number;
     tokenUsage?: { cost?: number };
     callId?: string;
+    hostGateSummary?: string;
+    maxCost?: number;
   }>;
   const status = live?.status ?? run.status;
   const runsDir = workflowProjectPaths(cwd).runsDir;
@@ -126,9 +129,13 @@ export function buildStudioProjection(options: {
     const callId = typeof (a as { callId?: unknown }).callId === "string"
       ? (a as { callId: string }).callId
       : undefined;
+    const gate = formatGateCostSuffix({
+      hostGateSummary: typeof a.hostGateSummary === "string" ? a.hostGateSummary : undefined,
+      maxCost: typeof a.maxCost === "number" ? a.maxCost : undefined,
+    });
     timeline.push({
       kind: "agent",
-      label: `${String(a.status ?? "?")} ${label}${callId ? ` · ${callId}` : ""}`,
+      label: `${String(a.status ?? "?")} ${label}${callId ? ` · ${callId}` : ""}${gate}`,
       tokens,
       cost: a.tokenUsage?.cost,
       taskKeyCost: label,

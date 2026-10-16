@@ -57,6 +57,8 @@ export function toAgentRow(a: WorkflowAgentSnapshot): AgentRow {
     tokenUsage: a.tokenUsage,
     model: a.model,
     errorCode: a.errorCode,
+    hostGateSummary: a.hostGateSummary,
+    maxCost: a.maxCost,
   };
 }
 
@@ -367,6 +369,8 @@ function persistedToSnapshot(p: PersistedRunState): WorkflowSnapshot {
       model: a.model,
       sessionId: a.sessionId,
       sessionFile: a.sessionFile,
+      hostGateSummary: typeof a.hostGateSummary === "string" ? a.hostGateSummary : undefined,
+      maxCost: typeof a.maxCost === "number" ? a.maxCost : undefined,
     };
   });
   return {

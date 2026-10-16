@@ -22,6 +22,7 @@ import {
   bindHostGateToSealRoot,
   formatHostGateFailure,
   hostGateIdentity,
+  hostGateSummaryForUi,
   normalizeHostGate,
   runHostGateCommand,
   type NormalizedHostGate,
@@ -106,6 +107,21 @@ interface PreparedCall {
   label: string;
   /** 解析前的模型猜测（`modelSpec ?? options.mainModel`，两者都可缺省）。 */
   displayModel: string | undefined;
+}
+
+/** 可选 UI 摘要字段：无门/无上限则省略键（勿空串）。 */
+function visibilityFieldsFromPrep(prep: PreparedCall): {
+  hostGateSummary?: string;
+  maxCost?: number;
+} {
+  const out: { hostGateSummary?: string; maxCost?: number } = {};
+  if (prep.hostGate) {
+    out.hostGateSummary = hostGateSummaryForUi(prep.hostGate.command);
+  }
+  if (prep.maxCost !== undefined) {
+    out.maxCost = prep.maxCost;
+  }
+  return out;
 }
 
 /** journal 回放判定：命中即不跑 agent。 */
@@ -325,6 +341,7 @@ export function createAgentImpl(ctx: AgentCallerContext): (
         prompt,
         model: replayModel,
         replayed: true,
+        ...visibilityFieldsFromPrep(prep),
       });
       options.onAgentEnd?.({
         id: deltaKey,
@@ -387,7 +404,14 @@ export function createAgentImpl(ctx: AgentCallerContext): (
         if (shared.agentCallbacksClosed) {
           throw new WorkflowError("workflow aborted", WorkflowErrorCode.WORKFLOW_ABORTED, { recoverable: true });
         }
-        options.onAgentStart?.({ id: deltaKey, label, phase: assignedPhase, prompt, model: displayModel });
+        options.onAgentStart?.({
+          id: deltaKey,
+          label,
+          phase: assignedPhase,
+          prompt,
+          model: displayModel,
+          ...visibilityFieldsFromPrep(prep),
+        });
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
           const attemptUsage = usageTracker.startAttempt();
           // 注册本次尝试的用量对账钩子：一次被放弃的尝试永远走不到 commit，
