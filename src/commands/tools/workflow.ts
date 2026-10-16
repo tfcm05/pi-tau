@@ -93,7 +93,13 @@ const workflowToolSchema = Type.Object({
   tokenBudget: Type.Optional(
     Type.Number({
       description:
-        "Optional soft spending cap (must be proposed by the user; do not set it yourself). Do not set `tokenBudget` unless the user explicitly gives a budget or asks you to choose one, and do not infer it from task size. When omitted, the configured `defaultTokenBudget` is used; if not configured, spending is unlimited. Once the cap is reached, further `agent()` calls are blocked; already-concurrent tasks may overspend.",
+        "Optional soft maxTokens cap on tokenUsage.total (must be proposed by the user; do not set it yourself). Do not set `tokenBudget` unless the user explicitly gives a budget or asks you to choose one, and do not infer it from task size. When omitted, the configured `defaultTokenBudget` is used; if not configured, spending is unlimited. Once the cap is reached, further `agent()` calls are blocked; already-concurrent tasks may overspend.",
+    }),
+  ),
+  costBudget: Type.Optional(
+    Type.Number({
+      description:
+        "Optional soft maxCost cap on tokenUsage.cost (must be proposed by the user; do not set it yourself). Same soft pre-call semantics as tokenBudget; exhausted throws COST_BUDGET_EXHAUSTED. When omitted, cost is unlimited. Already-concurrent tasks may overspend.",
     }),
   ),
   resumeFromRunId: Type.Optional(
@@ -280,6 +286,7 @@ export function createWorkflowTool(options: WorkflowToolOptions = {}): ToolDefin
         agentRetries: params.agentRetries,
         agentTimeoutMs: params.agentTimeoutMs,
         tokenBudget: params.tokenBudget,
+        costBudget: params.costBudget,
         tools: invocationTools,
         toolset: invocationToolset,
       };

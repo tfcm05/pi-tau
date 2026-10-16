@@ -28,6 +28,7 @@ Each fact below is projected from the installed extension's capability contract.
 - `contextMode`: "focused" | "legacy" (optional, default "focused", focused does not load host AGENTS.md / APPEND_SYSTEM.md into the subagent; legacy keeps the previous loader behavior; call-site overrides agentType; non-default values participate in journal resume identity)
 - `timeoutMs`: number | null (optional, default run timeout; null disables)
 - `retries`: number (optional, default run retry count, finite values are floored and clamped to 0..3)
+- `hostGate`: string (optional, host shell command run after a successful agent result and before journal commit (/bin/sh -c); not the quality helper gate(), non-zero exit, timeout, or spawn failure throws HOST_GATE_FAILED (nonrecoverable; does not retry the agent), empty or whitespace-only values fail validation before dispatch; omit to skip, journal replay hits do not re-run the command; when set, participates in journal resume identity, cwd is the agent effective cwd (explicit cwd, else worktree, else run baseCwd))
 - Constraints: recoverable failures return null after retries; nonrecoverable failures throw
 - Constraints: schema noncompliance after bounded structured-output repair is nonrecoverable and bypasses agent retries
 - Constraints: per-agent retries override invocation retries; retries are floored and clamped to 0..3
@@ -47,6 +48,8 @@ Each fact below is projected from the installed extension's capability contract.
 - Constraints: each live execution creates a uniquely owned worktree; retries or resume never reuse or overwrite a retained worktree
 - Constraints: call-site skills (including []) participate in journal resume identity; agentType skills participate via the resolved definition key
 - Constraints: contextMode defaults to focused; legacy (and other non-default values) participate in journal resume identity
+- Constraints: hostGate is a host shell check after success (not gate()); failure is HOST_GATE_FAILED; when set, participates in journal resume identity; replay skips re-run
+- Constraints: recoverable agent failures return null after retries — authors must treat null as missing coverage (stable IDs + failure ledger) and must not silently filter it away before downstream prompts
 
 <a id="parallel"></a>
 ## parallel
@@ -323,7 +326,15 @@ Each fact below is projected from the installed extension's capability contract.
 - Classification: `workflow-tool-input`
 - Support: `supported`
 - Signature: `tokenBudget?: number = configured default or unlimited`
-- Constraints: a soft pre-call gate; in-flight work may overrun
+- Constraints: soft maxTokens pre-call gate (tokenUsage.total); in-flight work may overrun
+
+<a id="tool-input-costbudget"></a>
+## costBudget
+
+- Classification: `workflow-tool-input`
+- Support: `supported`
+- Signature: `costBudget?: number = unlimited`
+- Constraints: soft maxCost pre-call gate (tokenUsage.cost); same overrun semantics as tokenBudget; exhausted throws COST_BUDGET_EXHAUSTED
 
 <a id="tool-input-resumefromrunid"></a>
 ## resumeFromRunId

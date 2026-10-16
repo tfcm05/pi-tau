@@ -71,6 +71,13 @@ const AGENT_OPTIONS: OptionShape = {
     ]),
     option("timeoutMs", "number | null", true, "run timeout; null disables"),
     option("retries", "number", true, "run retry count", ["finite values are floored and clamped to 0..3"]),
+    option("hostGate", "string", true, null, [
+      "host shell command run after a successful agent result and before journal commit (/bin/sh -c); not the quality helper gate()",
+      "non-zero exit, timeout, or spawn failure throws HOST_GATE_FAILED (nonrecoverable; does not retry the agent)",
+      "empty or whitespace-only values fail validation before dispatch; omit to skip",
+      "journal replay hits do not re-run the command; when set, participates in journal resume identity",
+      "cwd is the agent effective cwd (explicit cwd, else worktree, else run baseCwd)",
+    ]),
   ],
 };
 const CHECKPOINT_OPTIONS: OptionShape = {
@@ -213,8 +220,10 @@ const capabilities: readonly CapabilityDescriptor[] = [
       "each live execution creates a uniquely owned worktree; retries or resume never reuse or overwrite a retained worktree",
       "call-site skills (including []) participate in journal resume identity; agentType skills participate via the resolved definition key",
       "contextMode defaults to focused; legacy (and other non-default values) participate in journal resume identity",
+      "hostGate is a host shell check after success (not gate()); failure is HOST_GATE_FAILED; when set, participates in journal resume identity; replay skips re-run",
+      "recoverable agent failures return null after retries — authors must treat null as missing coverage (stable IDs + failure ledger) and must not silently filter it away before downstream prompts",
     ],
-    evidence: ["tests/workflow-manager.test.ts", "tests/shared-store.test.ts", "tests/structured-output.test.ts", "tests/context-mode-and-skills.test.ts", "tests/agenttype-fail-closed.test.ts"],
+    evidence: ["tests/workflow-manager.test.ts", "tests/shared-store.test.ts", "tests/structured-output.test.ts", "tests/context-mode-and-skills.test.ts", "tests/agenttype-fail-closed.test.ts", "tests/host-gate-and-cost-budget.test.ts"],
   }),
   runtimeGlobal("parallel", {
     signature: "parallel(thunks) => Promise<Array<unknown | null>>",
@@ -398,7 +407,10 @@ const capabilities: readonly CapabilityDescriptor[] = [
   toolInput("agentRetries", "agentRetries?: number = configured value or 0", ["floored and clamped to 0..3"]),
   toolInput("agentTimeoutMs", "agentTimeoutMs?: number = configured default or unbounded"),
   toolInput("tokenBudget", "tokenBudget?: number = configured default or unlimited", [
-    "a soft pre-call gate; in-flight work may overrun",
+    "soft maxTokens pre-call gate (tokenUsage.total); in-flight work may overrun",
+  ]),
+  toolInput("costBudget", "costBudget?: number = unlimited", [
+    "soft maxCost pre-call gate (tokenUsage.cost); same overrun semantics as tokenBudget; exhausted throws COST_BUDGET_EXHAUSTED",
   ]),
   toolInput("resumeFromRunId", "resumeFromRunId?: string", [
     "resumes a previously unfinished run with the edited script",

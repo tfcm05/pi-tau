@@ -36,8 +36,10 @@
 ## Data and failure
 
 - Consume structured fields from JavaScript only after a small plain JSON Schema validates them; synthesis should receive complete coverage and a failure ledger.
-- Recoverable failures (timeout, connection error, empty output) return `null` after retries; unrecoverable failures (e.g. schema noncompliance) throw directly.
-- Treat `null` as "missing coverage" and report it; do not silently drop it.
+- Recoverable failures (timeout, connection error, empty output) return `null` after retries; unrecoverable failures (e.g. schema noncompliance, `HOST_GATE_FAILED`) throw directly.
+- Treat `null` as "missing coverage": keep stable IDs + a failure ledger, and report gaps; do not silently `filter(Boolean)` (or drop nulls) before a downstream prompt.
+- Soft budgets: `tokenBudget` is soft maxTokens (`tokenUsage.total`); `costBudget` is soft maxCost (`tokenUsage.cost`). Both are pre-call gates; in-flight work may overrun.
+- `agent({ hostGate: "…" })` runs a host shell check after success (not the quality helper `gate()`). Non-zero exit fails closed with `HOST_GATE_FAILED`. Journal replay skips re-running it.
 - Complete semantic-retry skeleton with an accepted/feedback state machine: [bounded-semantic-retry.js](../examples/bounded-semantic-retry.js).
 
 ## Named threads
