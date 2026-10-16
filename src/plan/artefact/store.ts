@@ -7,6 +7,7 @@ import type { DispatchPlan } from "../parse/parse.js";
 import { formatPlanArtefact } from "./format.js";
 import { parsePlanArtefact } from "./parse.js";
 import type { PlanArtefact, PlanTodo } from "./types.js";
+import { buildScriptFromArtefact, writeWorkflowScript } from "./materialize.js";
 
 export function plansDir(cwd: string): string {
   return resolve(cwd, ".pi/plans");
@@ -152,7 +153,12 @@ export function syncArtefactFromDispatchPlan(
     ...(scriptParsed.scriptArgs ? { scriptArgs: scriptParsed.scriptArgs } : {}),
     path,
   };
-  return savePlanArtefact(cwd, doc);
+  const saved = savePlanArtefact(cwd, doc);
+  // 产物有变（或首次）时重写可审脚本；无变则保留人手改过的 `.workflow.js`。
+  if (!existing || contentChanged) {
+    writeWorkflowScript(cwd, saved.planId, buildScriptFromArtefact(saved));
+  }
+  return saved;
 }
 
 /** 列出项目下全部规划产物（按 updated 倒序）。 */

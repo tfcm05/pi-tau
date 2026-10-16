@@ -16,6 +16,7 @@ import {
 } from "../infra/runtime/config.js";
 import type { ContextMode } from "../agents/agent/tools.js";
 import type { AgentOptions, CheckpointOptions } from "./types.js";
+import { hostGateIdentity, normalizeHostGate } from "./host-gate.js";
 import type { WorkflowCheckpointInput } from "../infra/runtime/checkpoint.js";
 
 export function createLimiter(limit: number) {
@@ -174,8 +175,10 @@ export function hashAgentCall(
     ...(options.contextMode && options.contextMode !== "focused"
       ? { contextMode: options.contextMode }
       : {}),
-    // 宿主命令门：变更使 resume 身份失效；省略以保持旧哈希。
-    ...(options.hostGate !== undefined ? { hostGate: options.hostGate } : {}),
+    // 宿主命令门：字符串与 {command} 同形；显式 timeoutMs 入哈希；省略以保持旧哈希。
+    ...(options.hostGate !== undefined
+      ? { hostGate: hostGateIdentity(normalizeHostGate(options.hostGate)!) }
+      : {}),
   });
   return createHash("sha256").update(identity).digest("hex");
 }

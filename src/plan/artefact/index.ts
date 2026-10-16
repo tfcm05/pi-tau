@@ -29,7 +29,10 @@ export {
   materializePlan,
   type MaterializeOptions,
   planRefFromArtefact,
+  readWorkflowScript,
   savedNameForPlan,
+  workflowScriptRelativePath,
+  writeWorkflowScript,
 } from "./materialize.js";
 export {
   APPROVE_PREFIX,

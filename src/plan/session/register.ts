@@ -401,7 +401,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
       if (!isPlanningArtefactPath(path, getCwd())) {
         return {
           block: true,
-          reason: `Plan mode: writes are limited to planning artefacts (.pi/agents/*.md, ~/.pi/agent/agents/*.md, saved scripts *.json, .pi/plans/*.md). Source-code changes are done by sub-agents at dispatch time.\nPath: ${path}`,
+          reason: `Plan mode: writes are limited to planning artefacts (.pi/agents/*.md, ~/.pi/agent/agents/*.md, saved scripts *.json, .pi/plans/*.md, .pi/plans/*.workflow.js). Source-code changes are done by sub-agents at dispatch time.\nPath: ${path}`,
         };
       }
     }

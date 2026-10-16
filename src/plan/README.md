@@ -2,8 +2,8 @@
 
 `/plan` **不是**第二套工作流引擎。它只做两件事：
 
-1. 把任务写成版本化产物（`.pi/plans/<planId>.md`，含 todos / 文件 / 预算 / 分发草稿）
-2. 用户按 **planId@rev** 批准后，`materialize` 成 saved 工作流 `plan--<planId>`，再交给 `WorkflowManager`
+1. 把任务写成版本化产物（`.pi/plans/<planId>.md`，含 todos / 文件 / 预算 / 分发草稿），并写出可审脚本 `.pi/plans/<planId>.workflow.js`
+2. 用户按 **planId@rev** 批准后，`materialize` 用该脚本（可人手改过）落成 saved 工作流 `plan--<planId>`，再交给 `WorkflowManager`
 
 子代理、journal、resume、预算上限全部仍走 `manager` / `workflow`——和 `/workflows`、工具入口是同一条执行链。
 
@@ -29,10 +29,10 @@ ui.ts                   交互弹窗
 /plan <任务>
   │  复杂任务先 [PLAN ASK]|[PLAN CHOOSE]
   ▼
-聊天输出 Tasks/Agents/Script  ──sync──▶  .pi/plans/<id>.md  (rev++)
+聊天输出 Tasks/Agents/Script  ──sync──▶  .pi/plans/<id>.md  +  <id>.workflow.js  (rev++)
   │
   ▼ 用户批准「批准分发 id@rev」或 `/plan approve [id@rev]`
-materialize() ──▶ saved plan--<id>  +  args.planRef
+materialize() ──▶ 读/写 .workflow.js → saved plan--<id>  +  args.planRef
   │
   ▼
 WorkflowManager.startInBackground(script, args, { tokenBudget, maxAgents })

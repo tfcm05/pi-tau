@@ -64,7 +64,7 @@ import {
 type WorkerToHostMessage =
   | { type: "call"; id: number; fn: string; args: unknown[]; fanout?: number }
   | { type: "fanout-close"; id: number }
-  | { type: "sync-request"; id: number; fn: "spent" | "remaining" }
+  | { type: "sync-request"; id: number; fn: "spent" | "remaining" | "spentCost" | "remainingCost" }
   | { type: "execute-done"; ok: boolean; value?: unknown; error?: SerializedWorkerError }
   // 沙箱实测注入面：worker 在 vm context 组装完成后、执行脚本前回报的
   // globalThis 自有属性名。宿主用它喂 diagnoseAlignment，让「契约声明」与
@@ -296,6 +296,11 @@ export async function runWorkflow<T = unknown>(
     total: options.tokenBudget ?? null,
     spent: () => shared.spent,
     remaining: () => (options.tokenBudget == null ? Infinity : Math.max(0, options.tokenBudget - shared.spent)),
+    /** 软性成本上限；与 token `total` 同形，单位与提供商上报的 cost 一致。 */
+    costTotal: options.costBudget ?? null,
+    spentCost: () => shared.tokenUsage.cost,
+    remainingCost: () =>
+      options.costBudget == null ? Infinity : Math.max(0, options.costBudget - shared.tokenUsage.cost),
   });
 
   const agentLimitError = (requiredSlots = 1, helper?: string) => {
@@ -690,6 +695,7 @@ export async function runWorkflow<T = unknown>(
       args: options.args,
       cwd: options.cwd ?? process.cwd(),
       budgetTotal: budget.total,
+      budgetCostTotal: budget.costTotal,
     },
     metaName: meta.name,
   } satisfies Omit<ScriptWorkerData, "syncBuffer">;
@@ -793,7 +799,10 @@ export async function runWorkflow<T = unknown>(
         case "sync-request": {
           let value = 0;
           try {
-            value = msg.fn === "spent" ? budget.spent() : budget.remaining();
+            if (msg.fn === "spent") value = budget.spent();
+            else if (msg.fn === "remaining") value = budget.remaining();
+            else if (msg.fn === "spentCost") value = budget.spentCost();
+            else value = budget.remainingCost();
           } catch {
             value = 0;
           }
