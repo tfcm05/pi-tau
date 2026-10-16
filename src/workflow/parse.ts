@@ -15,8 +15,8 @@ export const DETERMINISM_BLOCKLIST = /\bDate\s*\.\s*now\b|\bMath\s*\.\s*random\b
 /**
  * 运行时确定性加固，在 vm realm 内、用户脚本之前运行。使破坏恢复的
  * 非确定性内建失效（否则重跑会产出与缓存 journal 不同的值）：
- *   - Math.random()        -> 抛出（defineProperty，不可 delete/再赋值）
- *   - Date.now()           -> 抛出（同上）
+ *   - Math.random()        -> 抛出（defineProperty，不可 delete/再赋值）；globalThis.Math 不可还原
+ *   - Date.now()           -> 抛出（同上）；经 .constructor 也拿不到原生 now
  *   - Date() / new Date()  -> 抛出（无参），new Date(arg) 仍可用；globalThis.Date 不可还原
  *
  * 用 vm realm 自己的 Math/Date/Reflect，避免从宿主注入对象。桩函数在
@@ -42,6 +42,12 @@ export const DETERMINISM_PRELUDE = [
   "  {",
   "    /* already sealed in this realm */",
   "  }",
+  "  try {",
+  '    Object.defineProperty(globalThis, "Math", { value: Math, writable: false, configurable: false });',
+  "  } catch (_)",
+  "  {",
+  "    /* already sealed in this realm */",
+  "  }",
   "}",
   "{",
   "  const RealDate = Date;",
@@ -53,9 +59,19 @@ export const DETERMINISM_PRELUDE = [
   "  };",
   "  SafeDate.UTC = RealDate.UTC;",
   "  SafeDate.parse = RealDate.parse;",
-  "  SafeDate.prototype = RealDate.prototype;",
+  // 独立原型链：共享 RealDate.prototype 会让 (new Date(0)).constructor
+  // 仍指向原生 Date，经 .now() / constructor() 漏出当前时间。
+  "  SafeDate.prototype = Object.create(RealDate.prototype);",
+  '  Object.defineProperty(SafeDate.prototype, "constructor", { value: SafeDate, writable: true, configurable: true });',
   "  try {",
   '    Object.defineProperty(SafeDate, "now", { value: () => fail("Date.now()"), writable: false, configurable: false });',
+  "  } catch (_)",
+  "  {",
+  "    /* already sealed */",
+  "  }",
+  "  try {",
+  // 即使拿到闭包外的 RealDate，now 也已钉死。
+  '    Object.defineProperty(RealDate, "now", { value: () => fail("Date.now()"), writable: false, configurable: false });',
   "  } catch (_)",
   "  {",
   "    /* already sealed */",
@@ -204,6 +220,9 @@ function validateMeta(meta: unknown): asserts meta is WorkflowMeta {
     for (let i = 0; i < value.phases.length; i++) {
       const phase = value.phases[i] as unknown;
       if (typeof phase === "string") {
+        if (!phase.trim()) {
+          throw new Error(`meta.phases[${i}] title must be a non-empty string`);
+        }
         if (hasControlCharacters(phase)) {
           throw new Error(`meta.phases[${i}] title must not contain control or format characters`);
         }
@@ -216,6 +235,9 @@ function validateMeta(meta: unknown): asserts meta is WorkflowMeta {
         );
       }
       const objectPhase = phase as WorkflowMetaPhase;
+      if (!objectPhase.title.trim()) {
+        throw new Error(`meta.phases[${i}] title must be a non-empty string`);
+      }
       if (hasControlCharacters(objectPhase.title)) {
         throw new Error(`meta.phases[${i}] title must not contain control or format characters`);
       }
