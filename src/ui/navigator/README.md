@@ -21,6 +21,10 @@
 | `render-cache.ts` | 渲染缓存与浮层边框常量 |
 | `types.ts` | 共享类型（`ViewKind` 等） |
 | `studio.ts` | P1 Studio：时间轴投影；红条只认 HMAC 校验通过的 `policy.denied` sidecar；logs 前缀 → claim |
+| `fail-target.ts` | 失败重跑锚点解析 + 短摘要格式化 |
+| `force-live-confirm.ts` | 共享 forceLive 确认+resume（timeline `r` / 失败 `R`） |
+| `file-pager.ts` | 只读打开 `.log` / `.policy.jsonl` / 密封 `policies/<taskKey>.json`（`O_NOFOLLOW`；尾部 256 KiB） |
+| `visibility-annotate.ts` | hostGate / maxCost 短标格式化 |
 | `index.ts` | 汇总导出（有跨模块消费者） |
 
 ## 层次
@@ -42,7 +46,24 @@ ui/display（ThemeLike、token 格式化）
 
 - 运行详情按 `T` 进入 **Studio 时间轴**（denied + logs + agents）。已校验红条 = sidecar 且 `verify === ok`；伪造/未签名主 logs、坏 HMAC → claim（警告色），不点亮权威红条。
 - HMAC 密钥与 runs 同权，防本机无钥篡改，**不是**跨信任边界证明。
-- 按 `f`：**DW Fork-from-journal** = `resumeFromRunId` + `prefix`（先确认，再走 scriptRev confirm）。明确 **不是** Pi `ctx.fork` / 会话 fork。
+- 按 `T`：打开 Studio 时间轴；若有失败 agent 行，光标与滚动落到该行。
+- 按 `f`：**DW Fork-from-journal** = `resumeFromRunId` + `prefix`（须宿主确认框，无则取消；再走 scriptRev confirm）。明确 **不是** Pi `ctx.fork` / 会话 fork。
+- 时间轴 `r` 重跑成功后打开 `w` 面板（不自动删）；无宿主确认框则取消、不重跑。
+- 失败 run 按 **`R`**（或 slash `/workflows rerun-failed`）：从失败步 forceLive（与时间轴 `r` 同确认流）；小写 `r` = 重启新 run。已中止（aborted）不能 `R`。
+- **`H`**：仅 `paused` 且 checkpoint 为 waiting/resuming 时清除未结算人工闸（须 `ui.confirm`，无则 fail-closed）；成功后保持 paused，请重新 attach 或自行 resume。≠ `R`/`r`。
+
+## 删除、列表标注与 worktree 清理
+
+- 按 `d`：确认后 **删除当前 run**（走 `manager.deleteRun`，含伴生文件）。
+- 列表：有预算时显示已花/预算/剩余；有 `planRef` 时标 `plan id[@rev]`；failed/aborted 显示失败短摘要。**不**在列表堆 hostGate/maxCost。
+- 按 `w`：**Worktree 清理面板**——列出该 run 相关树；默认全保留（无一预勾选）；仅能从日志或持久化清单（`worktrees[]`）对上本 run 的树可删；Space 勾选；Enter/d 须宿主 `ui.confirm` 二次确认（缺确认框则取消、不删）；Esc 退出（不删）。**`m`** 把勾选且可并的 `pi/wf/…` 分支 merge --no-ff 进当前检出（须干净工作区与确认；冲突自动 abort；成功不自动清树）。
+
+## hostGate / maxCost 可见性与只读旁证
+
+- 时间轴 / agents / detail：新跑若设了 `hostGate` / `maxCost`，落盘可选摘要并短标；旧 run 无字段则不标。不改 hostGate 执行语义与 `callHash`。
+- 摘要是命令截断（约 60 字素），**可能含命令行密钥**；与 `.log` 同级；共享截图请谨慎。本波不做脱敏。
+- 按 **`l`** / **`o`**：只读 pager 打开 `.log` / `.policy.jsonl`（密封：`RUN_ID` + basename + realpath 前缀 + `O_NOFOLLOW`）；大文件只看尾部；pager 内不删、不重跑、不清树。`o` **不是** HMAC 校验。
+- 按 **`y`**：只读打开密封 `policies/<taskKey>.json`（与 `o` 的拒绝审计 jsonl 不同；标题标「密封 TaskPolicy」）。MVP：时间轴 DENIED 行的 taskKey，或最近一条 denied；无 taskKey 则 notify。
 
 ## 对外接口
 

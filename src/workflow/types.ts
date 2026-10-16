@@ -239,6 +239,12 @@ export interface WorkflowRunOptions extends WorkflowAgentOptions {
    * 同一次 parallel()/pipeline() 同步窗口里已经做完的兄弟仍重放。
    */
   resumeMode?: WorkflowResumeMode;
+  /**
+   * 从指定点起强制 live（与 resumeMode 正交）。
+   * 仅当 forceLiveFromRunId === 本帧 runId 时 journalReplayAllowed 门闩生效。
+   */
+  forceLiveFromIndex?: number;
+  forceLiveFromRunId?: string;
   /** 嵌套 workflow() 用它计数子帧自己的未命中。prefix 下不会触发。 */
   onJournalMiss?: () => void;
   /** 每个实时 agent 完成后调用，让调用方能持久化 journal。 */
@@ -296,6 +302,10 @@ export interface WorkflowRunOptions extends WorkflowAgentOptions {
     model?: string;
     /** 本事件来自日志重放，而非新子进程启动。 */
     replayed?: boolean;
+    /** hostGate.command 截断；无门则省略（勿空串）。live 与 replay 均可能带。 */
+    hostGateSummary?: string;
+    /** 调用点 maxCost；未设则省略。 */
+    maxCost?: number;
   }) => void;
   /** 子 SessionManager 创建后立即调用。 */
   onAgentSession?: (event: { callId: string; sessionId: string; sessionFile?: string }) => void;
@@ -313,6 +323,8 @@ export interface WorkflowRunOptions extends WorkflowAgentOptions {
     tokens?: number;
     tokenUsage?: AgentUsage;
     worktree?: string;
+    /** pi/wf 分支；仅 keep 时随 worktree 给出 */
+    worktreeBranch?: string;
     model?: string;
     error?: string;
     errorCode?: WorkflowErrorCode;

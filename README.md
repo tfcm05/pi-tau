@@ -54,7 +54,7 @@ return await agent(
 - **并行编排**——一次脚本最多同时扇出 16 个、全程累计 1000 个子代理。
 - **按 agent 路由模型**——用 `small`、`medium` 或 `big` 档位，或指定确切的 provider/model 与思考层级。
 - **带日志的恢复（Journaled resume）**——中断后重放已完成的 agent，无需重跑、也无需再花它们的 token（前提是 journal 侧文件完整，即 `journalStatus: complete`）。侧文件写入失败会记进运行日志并标 `journalFragile`，恢复时按 `partial` 重跑缺口。编排器还能用**编辑过的脚本**恢复（`resumeFromRunId`）。缺省 `resumeMode` 是 `prefix`：未改动的 `agent()` 调用从缓存重放，第一个改过、新加或没跑完的调用之后全部重跑。`replay-completed` 多一件事：同一次 `parallel()` / `pipeline()` 里已经做完的调用可以跨过没跑完的缺口；改过的调用仍会让它后面全部重跑。
-- **Git worktree 隔离**——用 `isolation: "worktree"` 让并行 agent 在一次性分支上安全编辑。创建失败会带 `reason` 抛错，不会悄悄共用主工作目录。`keepWorktree` 默认 `true`（留给后续合并）；设为 `false` 则在调用结束后删除。
+- **Git worktree 隔离**——用 `isolation: "worktree"` 让并行 agent 在一次性分支上安全编辑。创建失败会带 `reason` 抛错，不会悄悄共用主工作目录。`keepWorktree` 默认 `true`（留给后续合并）；设为 `false` 则在调用结束后删除。残留树可在 `/workflows` 导航器按 **`w`** 打开清理面板：默认全保留；只有运行日志或持久化清单（`worktrees[]`）能对上的树可勾选删除；单靠目录名前缀猜的只展示不可删。删除遵守密封规则（拒 symlink 密封根；只删严格子目录；禁删密封根自身）。**业务仓建议**在 `.gitignore` 加入 `.pi/worktrees/`（worktree 检出树大，易被 `git add -A` 误加）；勿用同一规则忽略 `.pi/plans`（人审产物）。
 - **用量可量化**——报告每个子代理会话的真实 token 与费用；只在需要时添加 run/phase/agent 预算。
 - **后台运行可见**——从进度面板或 `/workflows` 导航器查看阶段、agent、模型、fresh/缓存 token、费用和实时 tok/s。
 - **质量模式**——用 `verify()`、`judgePanel()`、`loopUntilDry()` 和 `completenessCheck()` 组合，而不用自己重建评审循环。
@@ -100,7 +100,7 @@ flowchart LR
 | 接口 | 形式 | 说明 |
 | --- | --- | --- |
 | Pi 扩展入口 | `src/pi-extension.ts` 默认导出 `extension(pi)` | 注册 `workflow` / `workflow_control` 工具与全部斜杠命令；处理会话开始/结束与 reload 交接 |
-| 宿主工具 | `workflow`、`workflow_control` | 启动/恢复运行；`list` / `status` / `pause` / `resume` / `stop` 控制。宿主有 `tool_search` 时延迟暴露，没有则会话开始时强制激活；运行一开始会激活控制工具。`workflow` 另附结构化结果，模型看到的正文不变 |
+| 宿主工具 | `workflow`、`workflow_control` | 启动/恢复运行；`list` / `status` / `pause` / `resume` / `stop` / `signal` / `resetCheckpoint` 控制。宿主有 `tool_search` 时延迟暴露，没有则会话开始时强制激活；运行一开始会激活控制工具。`workflow` 另附结构化结果，模型看到的正文不变 |
 | 斜杠命令 | `/plan`、`/workflows*`、`/workflows-models` 等 | 见下文「命令与运行控制」 |
 | 库 API | `src/index.ts` 汇总导出 | 执行（`parseWorkflowScript` / `runWorkflow`）、运行管理（`WorkflowManager`）、持久化（`createRunPersistence` / settings / saved / paths）、模型路由（tier / spec / pre-spawn）、UI（display / navigator / panel）、规划模式（`registerPlanMode` 等）、能力契约（`WORKFLOW_CAPABILITY_CONTRACT`）。**未导出的文件视为内部实现** |
 | 生命周期事件 | `pi.events` 订阅 `workflow:lifecycle` | `started` / `resumed` / `paused` / `completed` / `failed` / `stopped` |
@@ -145,6 +145,8 @@ flowchart LR
 | costBudget | workflow-tool-input | `costBudget?: number = unlimited` | — |
 | resumeFromRunId | workflow-tool-input | `resumeFromRunId?: string` | — |
 | resumeMode | workflow-tool-input | `resumeMode?: "prefix" \| "replay-completed" = "prefix"` | — |
+| forceLiveFromCallId | workflow-tool-input | `forceLiveFromCallId?: string` | — |
+| forceLiveFromCheckpointId | workflow-tool-input | `forceLiveFromCheckpointId?: string` | — |
 <!-- END GENERATED SUPPORTED WORKFLOW CAPABILITIES -->
 
 ## 内置工作流
@@ -169,7 +171,7 @@ saved 工作流在与内置工作流同名时总是胜出——无论是斜杠�
 
 ## 命令与运行控制
 
-Pi 可以直接用 `workflow_control` 工具管理后台运行，而不必让你敲命令。它支持 `list`、`status`、`pause`、`resume`、`stop` 和 `signal`；针对具体运行的操作使用工作流启动时返回的规范 run ID。`signal` 只投递本进程 `waitForSignal`（运行须为 running/paused；未知 id 不建 bus）。状态输出包含运行状态、当前阶段、agent 数量、活动标签和累计 token 数。
+Pi 可以直接用 `workflow_control` 工具管理后台运行，而不必让你敲命令。它支持 `list`、`status`、`pause`、`resume`、`stop`、`signal` 和 `resetCheckpoint`（清除未结算人工闸；工具路径无 UI confirm，禁与 forceLive* 同传）；针对具体运行的操作使用工作流启动时返回的规范 run ID。`signal` 只投递本进程 `waitForSignal`（运行须为 running/paused；未知 id 不建 bus）。状态输出包含运行状态、当前阶段、agent 数量、活动标签和累计 token 数。
 
 | 命令 | 用途 |
 | --- | --- |
@@ -177,6 +179,8 @@ Pi 可以直接用 `workflow_control` 工具管理后台运行，而不必让你
 | `/workflows status <id>` | 观察一次运行，完成时打印其结果 |
 | `/workflows pause\|resume\|stop\|rm <id>` | 控制一次运行 |
 | `/workflows signal <id> <name> [json]` | 向运行中/暂停的 run 投递 DW 进程内信号（唤醒 `waitForSignal`；**不是** Pi `waitForEvent`） |
+| `/workflows rerun-failed <id>` | 从失败步 forceLive（仅 failed；无确认框则取消） |
+| `/workflows reset-checkpoint <id> <checkpointId> [--yes]` | 清除未结算人工闸（保持 paused；须确认框或 `--yes`；≠ forceLive） |
 | `/workflows save <name>` | 把最新脚本保存为可复用命令 |
 | `/plan` / `/plan help` | 子命令帮助卡 |
 | `/plan <任务>` | 进入规划（复杂任务先澄清；级联直到 `[PLAN COMPLETE]` / `/plan exit`） |
@@ -189,7 +193,8 @@ Pi 可以直接用 `workflow_control` 工具管理后台运行，而不必让你
 | `/workflows-progress compact\|detailed\|status\|max <N>` | 实时面板的详细程度（detailed 模式下每阶段最多显示的 agent 数） |
 | `/workflows-models` | 查看模型档位与思考层级的映射 |
 
-导航器按键：`↑/↓` 选择 · `PgUp/PgDn` 翻页 · `Home/End` 跳转 · `/` 过滤（运行按名称/ID/状态，已保存工作流按名称/描述）· `enter/→` 打开 · `esc/←` 返回。过滤即时更新可见列表，`enter` 提交草稿；过滤编辑中 `esc` 取消草稿但保留已提交的查询，浏览中 `esc` 先清过滤、再按一次才返回/关闭。运行上 `p` 暂停、`x` 停止（均再按确认）、`r` 重启、`s` 保存，查看阶段/agent/详情时仍绑定该运行。运行详情还可：`T` 打开 Studio 时间轴；`f` 做 DW Fork-from-journal（`resumeFromRunId` + `prefix`，**不是** Pi `ctx.fork`；先确认，脚本哈希漂移再 confirm）。已保存工作流上 `r` 重命名、`x` 删除（再按确认）；重命名 `enter` 提交、`esc` 取消；名称不能含空白、控制字符或路径分隔符。`q` 退出。
+导航器按键：`↑/↓` 选择 · `PgUp/PgDn` 翻页 · `Home/End` 跳转 · `/` 过滤（运行按名称/ID/状态，已保存工作流按名称/描述）· `enter/→` 打开 · `esc/←` 返回。过滤即时更新可见列表，`enter` 提交草稿；过滤编辑中 `esc` 取消草稿但保留已提交的查询，浏览中 `esc` 先清过滤、再按一次才返回/关闭。运行上 `p` 暂停、`x` 停止、`d` 删除（均再按确认）、`r` 重启、`s` 保存，查看阶段/agent/详情时仍绑定该运行。运行详情还可：`T` 打开 Studio 时间轴（有失败 agent 时滚到该行）；`f` 做 DW Fork-from-journal（`resumeFromRunId` + `prefix`，**不是** Pi `ctx.fork`；须宿主确认框，无则取消；脚本哈希漂移再 confirm）；时间轴上 `r` 对选中的 agent 行做**从指定点重跑**（强制 live；确认卡含费用/嵌套/后续 checkpoint/并行警告；无宿主确认框则取消、不重跑；成功后打开 `w` 清理面板，不自动删）。失败 run 列表显示错码与失败步；按 **`R`** 或 `/workflows rerun-failed <id>` 从失败步重跑（与时间轴 `r` 相同确认流，不是新开 run；小写 `r` 仍是重启新 run）。已中止（aborted）不能 `R`，可用小写 `r` 新开。 **卡住人工确认想重来：** 导航器 **`H`** 或 `/workflows reset-checkpoint <id> <checkpointId>` 清除人工闸（保持 paused，不自动 resume；须宿主确认框或 `--yes`）；**不要**用 `R`（那是失败步 forceLive）。abort 会结束 run；reset 保持同 run。列表有预算时显示已花/预算/剩余，有 `planRef` 时标 `plan id[@rev]`。运行上 **`w`** 打开 **worktree 清理面板**（默认全保留；Space 勾选；Enter/d 删除；**`m`** 把可并的 `pi/wf/…` 分支 merge --no-ff 进**当前检出分支**，须干净工作区与确认；冲突自动 abort）。时间轴 / agents / 详情可见 **hostGate·maxCost**（新跑落盘；旧 run 无则不标；runs 列表不堆）。**`l`** / **`o`** 只读打开该 run 的 `.log` / `.policy.jsonl`（大文件只看尾部；`o` 不是 HMAC 校验；不自动执行 hostGate）。**`y`** 只读打开密封 `policies/<taskKey>.json`（与 `o` 不同；优先时间轴 DENIED 行的 taskKey）。hostGate 摘要是命令截断，**可能含命令行密钥**，与 `.log` 同级，共享截图请谨慎。已保存工作流上 `r` 重命名、`x` 删除（再按确认）；重命名 `enter` 提交、`esc` 取消；名称不能含空白、控制字符或路径分隔符。`q` 退出。
+
 
 agent 详情默认使用紧凑摘要：已完成的 agent 显示最终结果，活跃 agent 显示提示词和最近两条历史事件。按 `enter` 打开完整的语法高亮翻页器；翻页器内用 `j/k` 或 `↑/↓` 逐行、`PgUp/PgDn` 翻页、`g/G` 跳到首尾、`t` 切换实时尾随模式。
 
@@ -279,7 +284,7 @@ function parseOrFlag(text, requiredKeys) {
 
 进程内会话替换（`/reload`、`/new`、恢复、fork）在已安装扩展版本未变时会保留活跃的 workflow manager。因此正在运行的后台任务会继续流式更新进度、保持可控，并把结果投递到替换后的会话。如果包版本变化，或进程即将退出，活跃运行会被暂停到日志恢复路径上，而不是混用扩展版本或在拆除后继续烧 token。进程重启走同一持久日志路径，把中断的运行标成 paused，之后可以安全续跑。
 
-已结束的运行（完成、失败或中止）会完整保留在磁盘上，每个项目保留最近 300 条为上限——更早的被先淘汰，运行中或暂停的运行绝不动。默认只在内存里保留最近 20 条终态，方便马上再打开；更早的已完成运行仍会出现在 `/workflows` 和 `workflow_control list` 中，只是从磁盘读回而非内存。库集成方可以调这两个上限——`WorkflowManager` 上的 `maxTerminalRunsInMemory` 与 persistence/run.ts 层的 `maxTerminalRunsOnDisk`。
+已结束的运行（完成、失败或中止）会完整保留在磁盘上，每个项目保留最近 300 条为上限——更早的被先淘汰，运行中或暂停的运行绝不动。删 run / 保留淘汰时一并清掉伴生 `.log`、`.policy.jsonl` 与 `runs/<runId>/`（密封 policies）；目录若是 symlink 只去链接、不跟目标。默认只在内存里保留最近 20 条终态，方便马上再打开；更早的已完成运行仍会出现在 `/workflows` 和 `workflow_control list` 中，只是从磁盘读回而非内存。库集成方可以调这两个上限——`WorkflowManager` 上的 `maxTerminalRunsInMemory` 与 persistence/run.ts 层的 `maxTerminalRunsOnDisk`。
 
 ## 可证明分发（Provable Dispatch）
 
@@ -288,7 +293,10 @@ function parseOrFlag(text, requiredKeys) {
 - **观测：** 策略拒绝进 sidecar（`<runId>.policy.jsonl`），可带本地 HMAC；Studio 时间轴红条只认 **校验通过的 sidecar**。主 logs 里的 `policy.denied` 前缀只是 claim（log-only），不升格为已校验拒绝。HMAC 防本机无钥篡改，**不是**跨权证明。
 - **脚本漂移：** resume / 导航器 Fork 时若脚本相对批准哈希变化 → UI `confirm`，无 UI 则失败。
 - **信号：** 脚本里 `waitForSignal(name)`；用 `/workflows signal` 或 `workflow_control` 的 `signal` 投递。DW **进程内**总线，不是 Pi `waitForEvent`，也不是跨机器 durable sleep。
-- **Fork-from-journal：** 导航器 `f` = DW `resumeFromRunId` + `prefix` 重放，明确不是会话/`ctx.fork`。
+- **Fork-from-journal：** 导航器 `f` = DW `resumeFromRunId` + `prefix` 重放，明确不是会话/`ctx.fork`；无宿主确认框则取消（与 `r`/`R` 一致）。
+- **Worktree 清理：** 导航器 `w` → 按 run 列出 `.pi/worktrees` 相关树；默认全保留（无一预勾选）；可删靠本 run 的 `worktree kept:` 日志或持久化清单（`worktrees[]`）；单靠目录名前缀猜的、以及扫盘+git 但对不上本 run 日志或持久化清单（`worktrees[]`）的，只展示不可删；running/pending 整表只读；未知 path 整批拒绝。删除拒 symlink 密封根，只删密封根下的严格子目录，禁止删密封根自身。重跑不会自动删旧树。业务仓建议 ignore `.pi/worktrees/`（见上文「Git worktree 隔离」）。
+
+- **从指定点重跑：** `/workflows rerun <runId> <callId|checkpoint:<id>>`、`/workflows rerun-failed <runId>`、导航器时间轴 `r`，或失败 run 上的 **`R`（从失败步）**。与 `prefix` / `replay-completed` **正交**：该点起强制 live（即使 hash 命中）；下界默认不落盘，`persistForceLiveFrom: true` 会拒绝。未结算 HITL（waiting/resuming）时拒绝；aborted 不能 `R`（既有 resume 门闩）。父帧 forceLive 时嵌套子工作流全部重新执行（不重放子 journal）。**不是** fork 树，也不是 Pi `ctx.fork`，也不是「重答」waiting 闸。 重答未结算闸请用 **`H` / `reset-checkpoint`**（清除人工闸后重新 attach），不要用 forceLive 冒充。
 
 **路径闸限制（字面量 / token 级）：** 静态抽取命令里的路径与模式，**不是** bash AST，拦不住任意间接引用。在 `worktree-only` / `readonly-probe` 下，命令串里未解析的 `$var` / `$''` / `$(…)` / 反引号会 deny。
 
@@ -314,7 +322,13 @@ function parseOrFlag(text, requiredKeys) {
   - 只读叠加只覆盖每个写根**顶层**已存在的 `.git` / `.husky` / `.githooks`（含 worktree 的 `.git` 文件）；顶层若是 symlink 或叠加路径含 `,` `"` 等字符 → fail-closed。嵌套 `sub/.git`、`node_modules/.husky`、容器内新建的 `.git` 不在保护范围内。
   - 没有可写路径白名单（需策略字段）；整棵 writeRoot 仍是 rw。
   - 容器的清理：先等 `docker create` 执行完（避免 CLI 被杀后 daemon 才建出容器，留下 `Created` 状态的孤儿；前提是 create 在 120 秒内完成，见下一条）；超时、中止或输出超限时按名 `docker kill`，返回前再 inspect → `rm -f` 重试，最多 10 秒；超时仍没删掉就放弃重试、不抛错，但会 `console.warn` 一次，此时可能残留容器。
-  - 容器创建阶段不可中断：超时 / 中止要等 `docker create` 结束才生效，所以 `timeout` 不等于 exec 的最大耗时；create 自身上限 120 秒，超过会杀掉 CLI，daemon 之后仍可能建出 `Created` 孤儿。宿主进程被强杀时，正在运行的容器会残留（容器内没有自带的运行时长上限）。容器上的 `--label dw-tool-sandbox=<id>` 只用于观测，没有按标签的清扫。
+  - 容器创建阶段不可中断：超时 / 中止要等 `docker create` 结束才生效，所以 `timeout` 不等于 exec 的最大耗时；create 自身上限 120 秒，超过会杀掉 CLI，daemon 之后仍可能建出 `Created` 孤儿。宿主进程被强杀时，正在运行的容器会残留（容器内没有自带的运行时长上限）。容器上的 `--label dw-tool-sandbox=<id>` 只用于观测，没有按标签的清扫。 怀疑残留时可复制诊断（**只读**，勿按 label 批量 `rm`）：
+
+```bash
+docker ps -a --filter label=dw-tool-sandbox --format 'table {{.ID}}\t{{.Names}}\t{{.Status}}\t{{.Labels}}'
+```
+
+或 `/workflows docker-sandboxes`（docker 不可用则明确报错）。正常清理仍按容器名 `dockerEnsureGone`。
 - `container` 的根路径校验是**有限名单**（精确 / 前缀 / `$HOME` 下的凭据目录 / symlink 根），名单外的敏感目录不会被拦。
 - `container` 的网络一律是 `none`；TaskPolicy 里写了 `public-http` / `allowlist` 也放不开（没有代理实现），实际比策略更严。
 - `container` 的验证环境：docker 26.1.5（rootful、vfs）；网络只验证了容器内没有外部网卡；rootless / podman / Docker Desktop / 远端 daemon 未验证。

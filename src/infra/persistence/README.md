@@ -27,9 +27,9 @@
   绝不静默重放更旧的已付费前缀。
 - **journal 顺序**：`appendJournalEntry()` 必须先于记录提交——顺序是崩溃
   安全的全部依据；侧文件缺失/计数不符即 `journalStatus: "partial"`，无可信 resume 点。
-- **删除顺序**：`.bak`/`.tmp` → journal 侧文件 → 事件日志与结果产物 → 主文件
-  → **锁最后**（`deleteRunFiles`）；`manager.deleteRun()` 跨整个序列持有自己的
-  租约，探测租约失败即拒绝删除（保持不抛异常约定）。
+- **删除顺序**：`.bak`/`.tmp` → `.log` / `.policy.jsonl` → journal 侧文件 → 事件日志与结果产物
+  → `runs/<runId>/`（密封 policies；symlink 只去链接）→ 主文件 → **锁最后**（`deleteRunFiles`）；
+  `manager.deleteRun()` 跨整个序列持有自己的租约，探测租约失败即拒绝删除（保持不抛异常约定）。
 - **list() 是轻量视图**：列表不还原完整历史——计数/用量读头里的摘要，非索引字段
   （`agents`/`result`/`script` 等）经 getter 首次访问时才还原该条。300ms
   突发缓存 + 目录戳失效 + 5s 对账；文件变更按 `(ino, size, mtime)` 区分。
@@ -59,5 +59,5 @@ save()  ▼  record-store（写互斥内）
   <runId>.json.tmp (wx, 0o600) ──rename──▶ <runId>.json（提交点）──尽力──▶ .bak
         │
   终态？──▶ enforceRetention：互斥下复查后最老终态运行先淘汰（上限 300）
-delete：.bak/.tmp → .journal.jsonl → .events.jsonl/.result-* → .json → .lock（锁永远最后放）
+delete：.bak/.tmp → .log/.policy.jsonl → .journal.jsonl → .events.jsonl/.result-* → <runId>/ → .json → .lock（锁永远最后放）
 ```

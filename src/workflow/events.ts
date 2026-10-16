@@ -110,6 +110,7 @@ export interface WorkflowEventPayload {
     tokens?: number;
     tokenUsage?: AgentUsage;
     worktree?: string;
+    worktreeBranch?: string;
     model?: string;
     error?: string;
     errorCode?: WorkflowErrorCode;

@@ -121,6 +121,8 @@ test("入参清单与契约声明的 tool-input 面逐字相等", () => {
     "background",
     "concurrency",
     "costBudget",
+    "forceLiveFromCallId",
+    "forceLiveFromCheckpointId",
     "maxAgents",
     "name",
     "resumeFromRunId",
@@ -231,6 +233,18 @@ test("resumeMode 不和 resumeFromRunId 一起传时明确报错", async () => {
         resumeMode: "prefix",
       }),
     /only applies together with `resumeFromRunId`/,
+  );
+});
+
+test("forceLiveFromCallId 不和 resumeFromRunId 一起传时明确报错", async () => {
+  const tool = createWorkflowTool();
+  await assert.rejects(
+    () =>
+      invoke(tool, "call-1", {
+        script: "export const meta = { name: 'x', description: 'x' }; return 1",
+        forceLiveFromCallId: "run:0",
+      }),
+    /only apply together with `resumeFromRunId`/,
   );
 });
 

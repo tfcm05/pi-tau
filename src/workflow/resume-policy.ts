@@ -1,6 +1,7 @@
 /**
  * Journal 重放策略。`prefix`（缺省）在第一次未命中处截断；
  * `replay-completed` 只在编辑处截断，同一次扇出窗口里已完成的兄弟仍可跨过未完成缺口。
+ * `forceLiveFrom*` 与 mode **正交**：匹配帧上 index >= 下界时禁止 journal 重放。
  */
 
 export type WorkflowResumeMode = "prefix" | "replay-completed";
@@ -15,6 +16,10 @@ export interface ResumeReplayState {
   firstMiss: number;
   firstEdit: number;
   gaps: ResumeGap[];
+  /** 本次执行的强制 live 下界；缺省 = 不强制 */
+  forceLiveFromIndex?: number;
+  /** 下界生效的 frame runId；与 index 成对出现 */
+  forceLiveFromRunId?: string;
 }
 
 /** 落盘值：只接受两个字面量，其余当缺省（prefix）。 */
@@ -42,12 +47,23 @@ export function isGapShadowed(state: ResumeReplayState, index: number, gen: obje
   return state.gaps.some((gap) => gap.index < index && (gap.gen === undefined || gap.gen !== gen));
 }
 
+/**
+ * @param frameRunId 当前帧 runId；门闩在函数内（禁止只靠调用约定过滤）。
+ */
 export function journalReplayAllowed(
   state: ResumeReplayState,
   mode: WorkflowResumeMode,
   index: number,
   gen: object | undefined,
+  frameRunId: string,
 ): boolean {
+  if (
+    state.forceLiveFromIndex !== undefined &&
+    state.forceLiveFromRunId === frameRunId &&
+    index >= state.forceLiveFromIndex
+  ) {
+    return false;
+  }
   return mode === "replay-completed"
     ? index < state.firstEdit && !isGapShadowed(state, index, gen)
     : index < state.firstMiss;
@@ -56,6 +72,7 @@ export function journalReplayAllowed(
 /**
  * 没有条目是缺口；条目在但不能用（哈希变了、空结果）是编辑，整段后缀都实时跑。
  * 钩子只在 replay-completed 时触发，prefix 不分配缺口表。
+ * forceLive 禁止 replay 时**不**调用本函数（hash 仍可能匹配）。
  */
 export function noteJournalMiss(
   state: ResumeReplayState,

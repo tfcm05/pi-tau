@@ -8,6 +8,7 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
+import { lstatSync, rmSync, unlinkSync as unlinkSyncNative } from "node:fs";
 import { join } from "node:path";
 import type { AgentUsage, RunTokenUsage } from "../runtime/agent-usage.js";
 import type { AgentHistoryEntry } from "../runtime/agent-history.js";
@@ -80,6 +81,10 @@ export interface PersistedAgentState {
   sessionId?: string;
   /** 子会话文件；内存子会话不存在该字段。 */
   sessionFile?: string;
+  /** hostGate.command 截断摘要（展示用）；旧记录可缺。 */
+  hostGateSummary?: string;
+  /** 调用点 maxCost（展示用）；旧记录可缺。 */
+  maxCost?: number;
 }
 
 /** 序列化的 journal 条目；顶层调用的条目无 runId（归运行顶层，见 journalEntryKey）。 */
@@ -96,6 +101,17 @@ export interface PersistedJournalEntry {
    * 落盘前盖章；侧文件读取只认当前版本的行。
    */
   v?: number;
+}
+
+
+/** 完整阶段：该 run 保留的 worktree 旁证（L-M2）；缺省 = 旧 run 仅靠 log。 */
+export interface PersistedWorktreeEntry {
+  callId: string;
+  callIndex?: number;
+  path: string;
+  branch?: string;
+  kept: boolean;
+  at: string;
 }
 
 export interface PersistedRunState {
@@ -155,6 +171,11 @@ export interface PersistedRunState {
    */
   resumeMode?: import("../../workflow/types.js").WorkflowResumeMode;
   /**
+   * durable checkpointId → 当时的 (runId, callIndex)，供选点重跑解析。
+   * 与 forceLive 下界落盘无关（MVP 不下界落盘）。
+   */
+  checkpointCallSites?: Record<string, { runId: string; callIndex: number }>;
+  /**
    * 该运行已解析的硬性 token 预算，开始时固定（每次运行的值，否则为
    * 当时的管理器默认值）。恢复时重新应用的正是此值——绝非当前默认值——
    * 因此显式的无预算（`null`）或自定义上限能在暂停/恢复周期中存活。
@@ -210,7 +231,13 @@ export interface PersistedRunState {
    * 时从持久化结果重算文本，因此不保留第二份完整副本。
    */
   pendingDelivery?: PendingDeliveryMarker;
+  /**
+   * 本 run 保留的 worktree 清单（#26 完整阶段）。omit = 旧记录。
+   * 删树成功后移除对应 path；kept:false 不参与可删旁证。
+   */
+  worktrees?: PersistedWorktreeEntry[];
 }
+
 
 /**
  * 后台结果仍待投递进对话时的磁盘/内存标记。
@@ -396,6 +423,30 @@ export function assertValidRunId(runId: unknown, operation: string): asserts run
         ` (alphanumeric and '-', 2-64 chars, must not start with '-').` +
         ` Refusing to touch any filesystem path with this runId.`,
     );
+  }
+}
+
+/**
+ * 删 `runs/<runId>/`（密封 policies 等）。runId 须已由调用方 assertValidRunId。
+ * fail-closed：symlink 只去链接不跟目标；非目录跳过；错误吞掉（尽力）。
+ */
+function removeRunArtifactDir(runsDir: string, runId: string): void {
+  const artifactDir = join(runsDir, runId);
+  let lst;
+  try {
+    lst = lstatSync(artifactDir);
+  } catch {
+    return;
+  }
+  try {
+    if (lst.isSymbolicLink()) {
+      unlinkSyncNative(artifactDir);
+      return;
+    }
+    if (!lst.isDirectory()) return;
+    rmSync(artifactDir, { recursive: true, force: true });
+  } catch {
+    // 尽力：只读子文件 / 竞态缺失均忽略
   }
 }
 
@@ -619,11 +670,17 @@ export function createRunPersistence(
     assertValidRunId(runId, "delete");
     const path = primaryRunPath(runId);
     let deleted = false;
-    // 尽力清理主文件旁的伴生文件（含 journal 侧文件、事件日志、导出产物）——
-    // 侧文件不能比主文件活得久。先在释放任何锁之前删掉每一个可读的恢复候选：
-    // 若在两者之间被外来 resume 拿到锁，它绝不能找到存活的主记录、备份或
-    // 侧文件来把运行复活。
-    for (const sidecar of [`${path}.bak`, `${path}.tmp`, records.logPath(path)]) {
+    // 尽力清理主文件旁的伴生文件（含 journal 侧文件、事件日志、导出产物、
+    // 文件日志、策略拒绝 sidecar、密封 policies 目录）——侧文件不能比主文件活得久。
+    // 先在释放任何锁之前删掉每一个可读的恢复候选：若在两者之间被外来 resume
+    // 拿到锁，它绝不能找到存活的主记录、备份或侧文件来把运行复活。
+    for (const sidecar of [
+      `${path}.bak`,
+      `${path}.tmp`,
+      records.logPath(path),
+      join(runsDir, `${runId}.log`),
+      join(runsDir, `${runId}.policy.jsonl`),
+    ]) {
       unlinkIfExistsSafe(fs, sidecar);
       fileStateCache.delete(sidecar);
     }
@@ -640,6 +697,9 @@ export function createRunPersistence(
     } catch {
       // 目录不可读时尽力清理即可。
     }
+    // 密封策略目录 `runs/<runId>/`：runId 已过 RUN_ID_PATTERN，词法上是 runsDir 直系子项。
+    // lstat 拒跟随：symlink → 只 unlink 链接本身；真目录 → recursive rm；其它类型跳过。
+    removeRunArtifactDir(runsDir, runId);
     records.forget(path);
     if (unlinkIfExistsSafe(fs, path)) deleted = true;
     fileStateCache.delete(path);

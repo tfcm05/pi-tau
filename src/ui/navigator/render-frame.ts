@@ -6,6 +6,7 @@ import { fmtTokenSegment, tokenFigures } from "../display/index.js";
 import { shortModel, type NavigatorModel } from "./model.js";
 import type { NavigatorState } from "./state.js";
 import type { AgentRow, PhaseRow } from "./types.js";
+import { formatGateCostSuffix } from "./visibility-annotate.js";
 
 export function pad(n: number): string {
   return n.toLocaleString();
@@ -128,18 +129,22 @@ function rightAgentRow(
   const dotColor = AGENT_DOT_COLOR[a.status] ?? "dim";
   const stats = fmtTokenSegment(tokenFigures(a.tokenUsage, a.tokens), compactTokens);
   const model = shortModel(a.model) ?? "";
+  // error 行附短错码（不改布局合同，只扩 label 文本）
+  const labelBase =
+    (a.status === "error" && a.errorCode ? `${a.label} · ${a.errorCode}` : a.label) +
+    formatGateCostSuffix(a);
 
   // 稳定的 2 格 marker，选中时各列不抖动："› " | "  "。
   // 布局：<marker:2><dot><sp><name> … <model> … <stats(右对齐)>。
   const markerW = 2;
   const statsW = visibleWidth(stats);
   const nameStart = markerW + 2; // 标记 + 圆点 + 空格
-  let modelStart = Math.max(nameStart + visibleWidth(a.label) + GAP_NM, markerW + modelColStart);
+  let modelStart = Math.max(nameStart + visibleWidth(labelBase) + GAP_NM, markerW + modelColStart);
   const statsStart = innerW - statsW;
 
   // model 块的可用空间（modelStart 与 stats 之间，至少留 1 格间隙）。
   let modelRoom = statsStart - 1 - modelStart;
-  let nameOut = a.label;
+  let nameOut = labelBase;
   let modelOut = model;
   if (modelRoom < 0) {
     // model 放不下：丢弃它（规范 §4.4 步骤 1/2），必要时截断名称。
@@ -147,11 +152,11 @@ function rightAgentRow(
     modelStart = nameStart;
     modelRoom = 0;
     const nameRoom = Math.max(0, statsStart - 1 - nameStart);
-    nameOut = truncateToWidth(a.label, nameRoom, ELLIPSIS, false);
+    nameOut = truncateToWidth(labelBase, nameRoom, ELLIPSIS, false);
   } else {
     modelOut = truncateToWidth(model, modelRoom, ELLIPSIS, false);
     const nameRoom = Math.max(0, modelStart - GAP_NM - nameStart);
-    nameOut = truncateToWidth(a.label, nameRoom, ELLIPSIS, false);
+    nameOut = truncateToWidth(labelBase, nameRoom, ELLIPSIS, false);
   }
 
   const marker = selected ? theme.fg("accent", theme.bold(`${CARET} `)) : "  ";

@@ -41,4 +41,6 @@ This compact generated index covers supported runtime globals and workflow tool 
 | costBudget | workflow-tool-input | `costBudget?: number = unlimited` | — |
 | resumeFromRunId | workflow-tool-input | `resumeFromRunId?: string` | — |
 | resumeMode | workflow-tool-input | `resumeMode?: "prefix" \| "replay-completed" = "prefix"` | — |
+| forceLiveFromCallId | workflow-tool-input | `forceLiveFromCallId?: string` | — |
+| forceLiveFromCheckpointId | workflow-tool-input | `forceLiveFromCheckpointId?: string` | — |
 <!-- END GENERATED SUPPORTED WORKFLOW CAPABILITIES -->

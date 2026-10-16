@@ -4,8 +4,9 @@
  * 三组契约（都不触发 SDK 值导入，故可用零依赖测试网直读 src/）：
  *
  * 1. `deleteRunFiles`（src/infra/persistence/run.ts）必须在**释放锁之前**把每一个
- *    可读的恢复候选删掉——主记录、`.bak`、`.tmp`、journal 侧文件。否则外来
- *    resume 在这个窗口拿到锁后，仍能读到存活记录并把已删运行复活。
+ *    可读的恢复候选删掉——主记录、`.bak`、`.tmp`、journal 侧文件、`.log`、
+ *    `.policy.jsonl`、密封 `runs/<runId>/`。否则外来 resume 在这个窗口拿到锁后，
+ *    仍能读到存活记录并把已删运行复活。
  * 2. `WorkflowManager.deleteRun`（src/manager/manager.ts 的 `tryAcquireDeleteLease`）
  *    对不归本实例所有的运行必须先取得租约；另一个活实例持锁时**拒绝**删除，
  *    且保持不抛异常契约。
@@ -16,12 +17,24 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRunPersistence, type PersistedRunState } from "../src/infra/persistence/run.js";
 import { workflowProjectPaths } from "../src/infra/persistence/paths.js";
 import { createWorkflowLogger } from "../src/infra/runtime/logger.js";
+import { writeSealedPolicy } from "../src/policy/seal.js";
+import { policySidecarPath } from "../src/policy/journal.js";
 import { WorkflowManager } from "../src/manager/manager.js";
 
 /** 每个用例一个临时 cwd：这些路径是真的文件，内存桩糊不过去。 */
@@ -105,6 +118,59 @@ test("删除同时清掉 journal 侧文件（侧文件不能比主文件活得�
 
     assert.equal(rp.delete(runId), true);
     assert.equal(existsSync(sidecar), false, "journal 侧文件应随主记录一起消失");
+  });
+});
+
+test("删除同时清掉 .log、.policy.jsonl 与密封 policies 目录", () => {
+  withTempCwd((cwd) => {
+    const runId = "delete-companions";
+    const rp = createRunPersistence(cwd);
+    rp.save(stateFor(runId));
+    const { runsDir } = workflowProjectPaths(cwd);
+
+    const logPath = join(runsDir, `${runId}.log`);
+    writeFileSync(logPath, "hello\n");
+    const policyPath = policySidecarPath(runsDir, runId);
+    writeFileSync(policyPath, '{"type":"policy.denied"}\n');
+    writeSealedPolicy({
+      runsDir,
+      runId,
+      capsuleId: "cap-del",
+      policy: {
+        taskKey: "Task-1",
+        cardId: "card-1",
+        tools: { allow: ["read"], deny: [] },
+        fs: { readRoot: ["."], writeRoot: [], worktreeRequired: false },
+        net: { mode: "deny" },
+        bash: "deny",
+      },
+    });
+    const artifactDir = join(runsDir, runId);
+    assert.ok(existsSync(join(artifactDir, "policies")), "密封目录应已写出");
+
+    assert.equal(rp.delete(runId), true);
+    assert.equal(existsSync(logPath), false, ".log 应随删");
+    assert.equal(existsSync(policyPath), false, ".policy.jsonl 应随删");
+    assert.equal(existsSync(artifactDir), false, "runs/<runId>/ 应随删");
+  });
+});
+
+test("删除时 runs/<runId> 若为 symlink：只去链接、不跟目标", () => {
+  withTempCwd((cwd) => {
+    const runId = "delete-symlink-art";
+    const rp = createRunPersistence(cwd);
+    rp.save(stateFor(runId));
+    const { runsDir } = workflowProjectPaths(cwd);
+
+    const outside = join(cwd, "outside-victim");
+    mkdirSync(join(outside, "keep"), { recursive: true });
+    writeFileSync(join(outside, "keep", "secret.txt"), "do-not-delete");
+    const artifactLink = join(runsDir, runId);
+    symlinkSync(outside, artifactLink);
+
+    assert.equal(rp.delete(runId), true);
+    assert.equal(existsSync(artifactLink), false, "链接本身应被 unlink");
+    assert.equal(existsSync(join(outside, "keep", "secret.txt")), true, "目标内容必须保留");
   });
 });
 

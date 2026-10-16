@@ -17,6 +17,7 @@ export type PersistedRunScalars = Required<
   | "script" | "args" | "sessionId" | "parentSessionId" | "parentSessionFile"
   | "checkpoint" | "pendingDelivery" | "autoResume" | "autoResumeAttempts" | "tokenBudget" | "costBudget" | "toolset"
   | "resumeMode"
+  | "checkpointCallSites"
   | "maxAgents" | "agentTimeoutMs" | "concurrency" | "agentRetries"
   >
 >;
@@ -46,6 +47,7 @@ export function projectRunScalars(managed: ManagedRun): PersistedRunScalars {
     // 的陈旧读取（见 UsageLimitScheduler）仍然正确——该值在运行时即固定。
     autoResume: managed.autoResume,
     resumeMode: managed.resumeMode,
+    checkpointCallSites: managed.checkpointCallSites,
     // 调度器的退避计数——必须往返，否则重启会把放弃上限重置。
     autoResumeAttempts: managed.autoResumeAttempts ?? 0,
     // 开始时的执行上下文，resume() 重新读取（见 ManagedRun）。
@@ -147,6 +149,7 @@ export function buildPersistedRunState(managed: ManagedRun, now: Date = new Date
     // 阶段子预算表：声明/警告翻转时由 onPhaseBudgets 合进受管记录，这里随每
     // 次 persistRun 落盘——否则只活在内存，崩溃/重启后 resume 退化成重定基。
     ...(managed.phaseBudgets ? { phaseBudgets: managed.phaseBudgets } : {}),
+    ...(managed.worktrees.length ? { worktrees: managed.worktrees } : {}),
     startedAt: managed.startedAt.toISOString(),
     updatedAt: now.toISOString(),
     completedAt: terminal ? now.toISOString() : undefined,

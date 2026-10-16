@@ -8,7 +8,7 @@ import {
   type WorkflowStorage,
 } from "../../infra/persistence/saved.js";
 import type { WorkflowAgentSnapshot, WorkflowSnapshot } from "../../infra/runtime/snapshot.js";
-import { aggregateAgentUsage, tokenFigures } from "../display/index.js";
+import { aggregateAgentUsage, planRefLabel, tokenFigures } from "../display/index.js";
 import { savedIdentity } from "./identity.js";
 import type {
   AgentRow,
@@ -17,6 +17,11 @@ import type {
   RunRow,
   VisibleNavigatorItem,
 } from "./types.js";
+import {
+  formatFailSummaryFallback,
+  formatFailSummaryLine,
+  resolveFailedForceLiveTarget,
+} from "./fail-target.js";
 import {
   buildStudioProjection,
   latestVerifiedDeniedCardId,
@@ -51,6 +56,9 @@ export function toAgentRow(a: WorkflowAgentSnapshot): AgentRow {
     tokens: a.tokens,
     tokenUsage: a.tokenUsage,
     model: a.model,
+    errorCode: a.errorCode,
+    hostGateSummary: a.hostGateSummary,
+    maxCost: a.maxCost,
   };
 }
 
@@ -147,10 +155,28 @@ export class NavigatorModel {
         fromAgents.fresh + fromAgents.cacheRead > fromUsage.fresh + fromUsage.cacheRead ? fromAgents : fromUsage;
       const denied = runHasPolicyDenied(this.getCwd(), p.runId);
       const deniedCardId = denied ? latestVerifiedDeniedCardId(this.getCwd(), p.runId) : undefined;
+      const budget = live?.costBudget !== undefined ? live.costBudget : p.costBudget;
+      const label = planRefLabel(p.args);
+      const status = live?.status ?? p.status;
+      // N2：仅 failed/aborted 填失败摘要（避免 running 无谓 format）
+      let failSummary: string | undefined;
+      if (status === "failed" || status === "aborted") {
+        // M2：live 存在则用 live.snapshot.agents（缺省 []），否则 persisted
+        const agentsForFail = live
+          ? ((Array.isArray(live.snapshot.agents) ? live.snapshot.agents : []) as typeof agents)
+          : undefined;
+        const target = resolveFailedForceLiveTarget(
+          { runId: p.runId, error: p.error, errorCode: p.errorCode, agents: p.agents },
+          agentsForFail,
+        );
+        failSummary = target
+          ? formatFailSummaryLine(target)
+          : formatFailSummaryFallback({ error: p.error, errorCode: p.errorCode });
+      }
       return {
         runId: p.runId,
         name: asText(live?.snapshot.name ?? p.workflowName),
-        status: live?.status ?? p.status,
+        status,
         done: live ? agents.filter((a) => a.status === "done").length : summary.done,
         total: live ? agents.length : summary.total,
         fresh: figures.fresh,
@@ -159,8 +185,11 @@ export class NavigatorModel {
         // 是哪个来源（运行级聚合或逐 agent 汇总）决定了它是否是估算值。
         estimated: figures.estimated,
         cost: usage?.cost ?? 0,
+        costBudget: typeof budget === "number" && budget > 0 ? budget : undefined,
         policyDenied: denied || undefined,
         deniedCardId,
+        planRefLabel: label || undefined,
+        failSummary,
       };
     });
   }
@@ -181,7 +210,7 @@ export class NavigatorModel {
       !needle || values.some((value) => asText(value).toLocaleLowerCase().includes(needle));
     const items: VisibleNavigatorItem[] = [];
     for (const row of this.runs()) {
-      if (contains(row.name, row.runId, row.status)) {
+      if (contains(row.name, row.runId, row.status, row.planRefLabel)) {
         items.push({ kind: "run", identity: { kind: "run", runId: row.runId }, row });
       }
     }
@@ -248,6 +277,20 @@ export class NavigatorModel {
     // 强制类型：损坏的持久化运行可能携带非字符串状态，否则会让
     // twoPaneHeader 的 truncateToWidth() 在 text.slice() 处崩溃。
     return asText(this.snapshot(runId)?.status ?? "unknown");
+  }
+
+  /**
+   * M8：未结算 HITL（waiting|resuming）时返回闸元数据；否则 undefined。
+   * 供 footer `H` 与按键门闩共用。
+   */
+  unsettledHitlCheckpoint(
+    runId: string,
+  ): { checkpointId: string; status: "waiting" | "resuming" } | undefined {
+    const live = this.manager.getRun(runId);
+    const cp = live?.checkpoint ?? this.manager.listRuns().find((r) => r.runId === runId)?.checkpoint;
+    if (!cp) return undefined;
+    if (cp.status !== "waiting" && cp.status !== "resuming") return undefined;
+    return { checkpointId: cp.checkpointId, status: cp.status };
   }
 
   phases(runId: string): PhaseRow[] {
@@ -340,6 +383,8 @@ function persistedToSnapshot(p: PersistedRunState): WorkflowSnapshot {
       model: a.model,
       sessionId: a.sessionId,
       sessionFile: a.sessionFile,
+      hostGateSummary: typeof a.hostGateSummary === "string" ? a.hostGateSummary : undefined,
+      maxCost: typeof a.maxCost === "number" ? a.maxCost : undefined,
     };
   });
   return {

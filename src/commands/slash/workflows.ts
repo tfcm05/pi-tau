@@ -4,7 +4,7 @@
  */
 
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { fmtFull, fmtTokenSegment, renderWorkflowText, tokenFigures } from "../../ui/display/index.js";
+import { fmtFull, fmtTokenSegment, planRefLabel, renderWorkflowText, tokenFigures } from "../../ui/display/index.js";
 import { recomputeWorkflowSnapshot, type WorkflowSnapshot } from "../../infra/runtime/snapshot.js";
 import { runSummary, type PersistedRunState } from "../../infra/persistence/run.js";
 import { createSavedCommands, registerSavedWorkflow } from "./saved.js";
@@ -17,6 +17,16 @@ import {
   isSignalableStatus,
   normalizeSignalPayload,
 } from "../../workflow/signal.js";
+import { confirmAndForceLiveFrom } from "../../ui/navigator/force-live-confirm.js";
+import {
+  ABORTED_RERUN_NOTIFY,
+  formatFailSummaryLine,
+  resolveFailedForceLiveTarget,
+  rerunFromFailedGate,
+} from "../../ui/navigator/fail-target.js";
+import { listDockerSandboxContainers } from "../../policy/docker-diagnose.js";
+import { findOrphanCapsuleIds } from "../../policy/capsule.js";
+import { capsulesDir } from "../../policy/paths.js";
 
 const STATUS_ICON: Record<string, string> = {
   pending: "·",
@@ -28,15 +38,8 @@ const STATUS_ICON: Record<string, string> = {
 };
 
 const USAGE =
-  "用法：/workflows [list] | status <id> | watch <id> | stop <id> | pause <id> | resume <id> | signal <id> <name> [json] | rm <id> | save <name> [runId]";
+  "用法：/workflows [list] | status <id> | watch <id> | stop <id> | pause <id> | resume <id> | rerun <id> <callId|checkpoint:<id>> | rerun-failed <id> | reset-checkpoint <id> <checkpointId> | signal <id> <name> [json] | rm <id> | save <name> [runId] | docker-sandboxes | capsules";
 
-function planRefLabel(args: unknown): string {
-  if (!args || typeof args !== "object") return "";
-  const ref = (args as { planRef?: { planId?: unknown; rev?: unknown } }).planRef;
-  if (!ref || typeof ref.planId !== "string") return "";
-  const rev = typeof ref.rev === "number" ? `@${ref.rev}` : "";
-  return ` · plan ${ref.planId}${rev}`;
-}
 
 function summarizeRun(run: PersistedRunState): string {
   const icon = STATUS_ICON[run.status] ?? "?";
@@ -154,7 +157,7 @@ export function registerWorkflowCommands(
 
   pi.registerCommand("workflows", {
     description:
-      "管理工作流运行：无参数打开导航器；status/stop/pause/resume <id>｜rm <id>｜save <name> [runId]",
+      "管理工作流运行：无参数打开导航器；status/stop/pause/resume/rerun-failed <id>｜reset-checkpoint <id> <checkpointId>｜rm <id>｜save <name> [runId]｜docker-sandboxes｜capsules（均只读）",
     async handler(args: string, ctx: ExtensionCommandContext) {
       const manager = getManager();
       const parts = args.trim().split(/\s+/).filter(Boolean);
@@ -242,6 +245,129 @@ export function registerWorkflowCommands(
             ctx.ui.notify(ok ? `已恢复 ${id}` : `暂无法恢复 ${id}`, ok ? "info" : "warning");
           } catch (error) {
             ctx.ui.notify(`恢复失败：${error instanceof Error ? error.message : error}`, "error");
+          }
+          return;
+        }
+        case "rerun": {
+          if (!id || !parts[2]) {
+            return ctx.ui.notify(
+              "用法：/workflows rerun <runId> <callId> 或 /workflows rerun <runId> checkpoint:<id>",
+              "warning",
+            );
+          }
+          const target = parts[2]!;
+          const forceLiveFrom = target.startsWith("checkpoint:")
+            ? { checkpointId: target.slice("checkpoint:".length) }
+            : { callId: target };
+          if (
+            "checkpointId" in forceLiveFrom &&
+            (!forceLiveFrom.checkpointId || forceLiveFrom.checkpointId.length === 0)
+          ) {
+            return ctx.ui.notify("checkpoint: 后需要非空 id（历史锚点，非 HITL attach）", "warning");
+          }
+          const uiConfirm =
+            ctx.hasUI && ctx.ui?.confirm
+              ? async (message: string) => Boolean(await ctx.ui.confirm!("从指定点重跑", message))
+              : undefined;
+          try {
+            const ok = await manager.resume(id, { forceLiveFrom, confirm: uiConfirm });
+            ctx.ui.notify(
+              ok ? `已从指定点重跑 ${id}（强制 live，非 fork）` : `无法重跑 ${id}`,
+              ok ? "info" : "warning",
+            );
+          } catch (error) {
+            ctx.ui.notify(`重跑失败：${error instanceof Error ? error.message : error}`, "error");
+          }
+          return;
+        }
+        case "rerun-failed": {
+          if (!id) {
+            return ctx.ui.notify("用法：/workflows rerun-failed <runId>", "warning");
+          }
+          const run = manager.listRuns().find((r) => r.runId === id);
+          const live = manager.getRun(id);
+          const status = live?.status ?? run?.status;
+          const gate = rerunFromFailedGate(status);
+          if (gate === "aborted") {
+            ctx.ui.notify(ABORTED_RERUN_NOTIFY, "warning");
+            return;
+          }
+          if (gate === "missing") {
+            ctx.ui.notify(`不存在运行 ${id}`, "warning");
+            return;
+          }
+          if (gate === "not-failed") {
+            ctx.ui.notify(`当前状态 ${status} 不能从失败步重跑（仅 failed）`, "warning");
+            return;
+          }
+          if (!run) {
+            ctx.ui.notify(`不存在运行 ${id}`, "warning");
+            return;
+          }
+          const liveAgents = live
+            ? Array.isArray(live.snapshot.agents)
+              ? live.snapshot.agents
+              : []
+            : undefined;
+          const target = resolveFailedForceLiveTarget(
+            {
+              runId: run.runId,
+              error: run.error,
+              errorCode: run.errorCode,
+              agents: run.agents,
+            },
+            liveAgents,
+          );
+          if (!target) {
+            ctx.ui.notify(
+              "无可重跑锚点（无带 callId 的失败步）；可用 /workflows rerun <id> <callId>",
+              "warning",
+            );
+            return;
+          }
+          const result = await confirmAndForceLiveFrom(
+            ctx.ui,
+            (runId, opts) => manager.resume(runId, opts),
+            {
+              runId: id,
+              callId: target.callId,
+              title: "从失败步重跑",
+              cost: run.tokenUsage?.cost,
+              failSummary: formatFailSummaryLine(target),
+              errorAgentCount: target.errorAgentCount,
+            },
+          );
+          if (result.ok) {
+            // confirmAndForceLiveFrom 已通知成功；这里只补 worktree 提示
+            ctx.ui.notify("旧 worktree 可在导航器按 w 清理（不自动删）", "info");
+          }
+          return;
+        }
+        case "reset-checkpoint": {
+          if (!id || !parts[2]) {
+            return ctx.ui.notify("用法：/workflows reset-checkpoint <runId> <checkpointId> [--yes]", "warning");
+          }
+          const checkpointId = parts[2]!;
+          const yes = parts.includes("--yes");
+          if (!yes) {
+            if (!(ctx.hasUI && typeof ctx.ui?.confirm === "function")) {
+              ctx.ui.notify("无法确认清除人工闸（需确认框或 --yes）", "warning");
+              return;
+            }
+          }
+          const confirm = yes
+            ? async () => true
+            : async (title: string, message: string) => Boolean(await ctx.ui.confirm!(title, message));
+          try {
+            const ok = await manager.resetCheckpoint(id, checkpointId, { confirm });
+            ctx.ui.notify(
+              ok
+                ? `已清除人工闸 ${checkpointId} · ${id}（保持 paused；请重新 attach 或自行 resume）`
+                : "已取消清除人工闸",
+              "info",
+            );
+          } catch (error) {
+            ctx.ui.notify(`清除人工闸失败：${error instanceof Error ? error.message : error}`, "error");
           }
           return;
         }
@@ -337,6 +463,52 @@ export function registerWorkflowCommands(
           }
           return;
         }
+
+        case "docker-sandboxes": {
+          // L-M4：只读列 dw-tool-sandbox；零删除键
+          const result = await listDockerSandboxContainers();
+          if (!result.ok) {
+            const hint =
+              result.reason === "docker-unavailable"
+                ? "docker 不可用（未安装或无权访问 daemon）"
+                : result.reason === "timeout"
+                  ? "docker ps 超时"
+                  : "docker ps 失败";
+            ctx.ui.notify(`${hint}：${result.detail}`, "warning");
+            return;
+          }
+          const header = result.empty
+            ? "无带 label=dw-tool-sandbox 的容器（只读诊断；正常清理仍按容器名）"
+            : "dw-tool-sandbox 容器（只读；勿按 label 批量 rm）：";
+          await print([header, result.output].join("\n"));
+          return;
+        }
+
+
+        case "capsules": {
+          // L-M3：只读 orphan 发现；L3-N1 文案勿暗示可删
+          const runs = manager.listRuns().slice(0, 300);
+          const report = findOrphanCapsuleIds({ capsulesDir: capsulesDir(), recentRuns: runs });
+          const lines: string[] = [
+            "Capsule 文件一览（只读；orphan = 近 300 条 run 的 args.capsuleId 未引用，不是可删；本命令无删除）",
+            `目录：${capsulesDir()}`,
+            `合计 ${report.rows.length} · 未引用 ${report.orphans.length} · 损坏/无法解析 ${report.corrupt} · 近 300 已引用 ${report.referenced.size}`,
+            "",
+            "id	未引用	解析	bytes	mtime",
+          ];
+          for (const row of report.rows) {
+            const orphan = report.orphans.includes(row.id) ? "yes" : "no";
+            const when =
+              row.mtimeMs != null ? new Date(row.mtimeMs).toISOString() : "-";
+            lines.push(
+              `${row.id}	${orphan}	${row.parseOk ? "ok" : "bad"}	${row.bytes ?? "-"}	${when}`,
+            );
+          }
+          if (!report.rows.length) lines.push("(无 UUID.json 胶囊文件)");
+          await print(lines.join("\n"));
+          return;
+        }
+
         default:
           ctx.ui.notify(`未知子命令 "${sub}"。${USAGE}`, "warning");
       }
