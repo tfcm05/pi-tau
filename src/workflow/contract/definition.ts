@@ -61,12 +61,10 @@ const AGENT_OPTIONS: OptionShape = {
     option("agentType", "string", true, null, ["must come from provided context"], "agent-types"),
     option("skills", "string[]", true, null, [
       "call-site allowlist overrides agentType skills; [] means zero skills; omitted keeps agentType (or all loaded skills)",
-      "participates in journal resume identity alongside prompt/model/phase/agentType",
+      "when set (including []), participates in journal resume identity alongside prompt/model/phase/agentType",
     ]),
     option("contextMode", '"focused" | "legacy"', true, '"focused"', [
-      "focused (default) does not load host AGENTS.md / APPEND_SYSTEM.md into the subagent",
-      "legacy keeps the previous loader behavior",
-      "call-site overrides agentType contextMode; non-default values participate in journal resume identity",
+      "focused does not load host AGENTS.md / APPEND_SYSTEM.md into the subagent; legacy keeps the previous loader behavior; call-site overrides agentType; non-default values participate in journal resume identity",
     ]),
     option("timeoutMs", "number | null", true, "run timeout; null disables"),
     option("retries", "number", true, "run retry count", ["finite values are floored and clamped to 0..3"]),

@@ -24,8 +24,8 @@ Each fact below is projected from the installed extension's capability contract.
 - `cwd`: string (optional, non-empty absolute existing directory; resolved to its real path, coding tools and session cwd use the target directory; settings and AGENTS/skill resources also use it unless explicitly injected by the embedding host, cannot combine with worktree isolation)
 - `thread`: string (optional, non-empty name; same-name calls must be sequential)
 - `agentType`: string (optional, must come from provided context, dynamic reference: agent-types)
-- `skills`: string[] (optional, call-site allowlist overrides agentType skills; [] means zero skills; omitted keeps agentType (or all loaded skills), participates in journal resume identity alongside prompt/model/phase/agentType)
-- `contextMode`: "focused" | "legacy" (optional, default "focused", focused (default) does not load host AGENTS.md / APPEND_SYSTEM.md into the subagent, legacy keeps the previous loader behavior, call-site overrides agentType contextMode; non-default values participate in journal resume identity)
+- `skills`: string[] (optional, call-site allowlist overrides agentType skills; [] means zero skills; omitted keeps agentType (or all loaded skills), when set (including []), participates in journal resume identity alongside prompt/model/phase/agentType)
+- `contextMode`: "focused" | "legacy" (optional, default "focused", focused does not load host AGENTS.md / APPEND_SYSTEM.md into the subagent; legacy keeps the previous loader behavior; call-site overrides agentType; non-default values participate in journal resume identity)
 - `timeoutMs`: number | null (optional, default run timeout; null disables)
 - `retries`: number (optional, default run retry count, finite values are floored and clamped to 0..3)
 - Constraints: recoverable failures return null after retries; nonrecoverable failures throw

@@ -5,7 +5,7 @@ import type { ResourceLoader } from "@earendil-works/pi-coding-agent";
 
 export const DEFAULT_EXCLUDED_SUBAGENT_TOOLS = ["workflow", "workflow_control"];
 
-/** 子代理上下文模式：`focused` 挡主会话 AGENTS/APPEND；`legacy` 保持今日加载行为。 */
+/** 子代理上下文模式：`focused` 挡住主会话 AGENTS/APPEND；`legacy` 保持原先加载行为。 */
 export type ContextMode = "focused" | "legacy";
 
 export const DEFAULT_CONTEXT_MODE: ContextMode = "focused";

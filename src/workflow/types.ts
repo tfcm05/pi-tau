@@ -416,7 +416,7 @@ export interface AgentOptions<TSchemaDef extends TSchema | undefined = TSchema |
   skills?: string[];
   /**
    * 子代理上下文模式。覆盖 agentType `contextMode`；缺省 `focused`
-   *（不加载主会话 AGENTS.md / APPEND_SYSTEM.md）。`legacy` 保持原先行为。
+   *（不加载主会话 AGENTS.md / APPEND_SYSTEM.md）。`legacy` 保持原先行为；非默认值会进入 journal 身份哈希。
    */
   contextMode?: ContextMode;
   /**

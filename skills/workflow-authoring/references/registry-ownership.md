@@ -31,7 +31,7 @@ It must match `[a-zA-Z0-9\-_]+` and be at most 512 characters. An explicit `user
 ## Subagent skill, tool, context, and extension isolation
 
 - Subagent frontmatter filtering: `tools:` (allowlist) and `disallowedTools:` (denylist) double-filter subagent-visible tools via `applyToolPolicy` (keep by allowlist first, then strip the denylist); `skills:` allowlist decides the subagent-visible skill allowlist (`[]` = zero skills)
-- Call-site `agent({ skills })` overrides agentType `skills` (including `[]` for zero skills); omitted keeps the agentType allowlist (or all loaded skills). Changing call-site skills participates in journal resume identity
+- Call-site `agent({ skills })` overrides agentType `skills` (including `[]` for zero skills); omitted keeps the agentType allowlist (or all loaded skills). Call-site skills (including []) participate in journal resume identity; omit to keep the prior hash
 - `contextMode`: `focused` (default) does not load host `AGENTS.md` / `APPEND_SYSTEM.md` into the subagent; `legacy` keeps the previous loader behavior. Call-site overrides agentType; non-default values participate in journal resume identity
 - `~/.pi/workflows/settings.json` `subagentSkillPaths`: injects subagent-only skill directories, visible only to subagents — the host session loader never scans them (source-level isolation)
 - `~/.pi/workflows/settings.json` `subagentExtensionPaths`: injects subagent-only extension packages (`npm:` or paths), likewise visible only to subagents and never loaded by the host session; without configuration subagents load no extensions

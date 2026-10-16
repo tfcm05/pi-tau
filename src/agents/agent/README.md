@@ -52,7 +52,7 @@ runTurn
            隐式路由（medium 档 / inheritMainModel）失败 → onModelFallback
            降级会话默认（每实例至多一次，source 指明是哪条路由）
   3. 会话  createAgentSession：按 contextMode 取共享 ResourceLoader（focused
-           挡 AGENTS/APPEND）；skillNames（含 `[]`）包 FilteredSkillsLoader；
+           挡住 AGENTS/APPEND）；skillNames（含 `[]`）包 FilteredSkillsLoader；
            excludeTools 拒绝递归编排工具；persistAgentSessions 时落盘
   4. 执行  session.prompt；事件流驱动 onHistory / onUsageProgress（250ms 节流）
   5. 结果  throwIfAssistantError(turnMessages) → schema ? resolveStructuredOutput(本轮 messages)
