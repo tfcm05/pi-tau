@@ -403,8 +403,8 @@ export interface AgentOptions<TSchemaDef extends TSchema | undefined = TSchema |
   /**
    * 已注册子 agent 定义的名称（`.pi/agents/<name>.md`，项目 > 用户）。
    * 把其工具允许/拒绝列表、模型和正文提示绑定到此 agent。显式 `model`
-   * 覆盖定义的模型，定义的模型覆盖 `tier`/phase。未知名称抛
-   * `AGENT_TYPE_NOT_FOUND`（不静默落到默认工具/模型）。省略则走默认工具/模型。
+   * 覆盖定义的模型，定义的模型覆盖 `tier`/phase。未知、空串或仅空白名称抛
+   * `AGENT_TYPE_NOT_FOUND`（不静默落到默认工具/模型）。省略或 `undefined` 则走默认工具/模型。
    */
   /** P0：对应 capsule.policies[].taskKey；缺省用 label。 */
   taskKey?: string;

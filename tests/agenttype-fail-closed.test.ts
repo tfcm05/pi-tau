@@ -93,3 +93,77 @@ test("plan 默认 Implement 未注册时同样 fail-closed", async () => {
       /Implement/.test(err.message),
   );
 });
+
+test("空串 agentType：抛 AGENT_TYPE_NOT_FOUND，不调用 runner", async () => {
+  let ran = 0;
+  const agent = {
+    async run() {
+      ran++;
+      return "should-not-run";
+    },
+  };
+  const script = `
+    export const meta = { name: "empty-type", description: "fail-closed" };
+    return await agent("go", { agentType: "" });
+  `;
+  await assert.rejects(
+    () => runWorkflow(script, { agent, cwd: process.cwd(), agentRegistry: new Map(), persistLogs: false }),
+    (err: unknown) =>
+      err instanceof WorkflowError &&
+      err.code === WorkflowErrorCode.AGENT_TYPE_NOT_FOUND &&
+      err.recoverable === false,
+  );
+  assert.equal(ran, 0, "runner must not start when agentType is empty");
+});
+
+test("仅空白 agentType：抛 AGENT_TYPE_NOT_FOUND，不调用 runner", async () => {
+  let ran = 0;
+  const agent = {
+    async run() {
+      ran++;
+      return "should-not-run";
+    },
+  };
+  const script = `
+    export const meta = { name: "blank-type", description: "fail-closed" };
+    return await agent("go", { agentType: "   " });
+  `;
+  await assert.rejects(
+    () => runWorkflow(script, { agent, cwd: process.cwd(), agentRegistry: new Map(), persistLogs: false }),
+    (err: unknown) =>
+      err instanceof WorkflowError &&
+      err.code === WorkflowErrorCode.AGENT_TYPE_NOT_FOUND &&
+      err.recoverable === false,
+  );
+  assert.equal(ran, 0, "runner must not start when agentType is whitespace-only");
+});
+
+test("满限时未知 agentType 仍报 AGENT_TYPE_NOT_FOUND（校验先于容量闸）", async () => {
+  let ran = 0;
+  const agent = {
+    async run() {
+      ran++;
+      return "should-not-run";
+    },
+  };
+  const script = `
+    export const meta = { name: "cap-before-type", description: "fail-closed" };
+    return await agent("go", { agentType: "missing-type" });
+  `;
+  await assert.rejects(
+    () =>
+      runWorkflow(script, {
+        agent,
+        cwd: process.cwd(),
+        agentRegistry: new Map(),
+        persistLogs: false,
+        maxAgents: 0,
+      }),
+    (err: unknown) =>
+      err instanceof WorkflowError &&
+      err.code === WorkflowErrorCode.AGENT_TYPE_NOT_FOUND &&
+      /missing-type/.test(err.message) &&
+      err.recoverable === false,
+  );
+  assert.equal(ran, 0);
+});

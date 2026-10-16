@@ -60,7 +60,7 @@ const AGENT_OPTIONS: OptionShape = {
     option("thread", "string", true, null, ["non-empty name; same-name calls must be sequential"]),
     option("agentType", "string", true, null, [
       "must name a type in the run's agent registry snapshot",
-      "unknown names throw AGENT_TYPE_NOT_FOUND before dispatch (no silent default tools/model fallback)",
+      "unknown, empty, or whitespace-only names throw AGENT_TYPE_NOT_FOUND before dispatch (no silent default tools/model fallback); omit or undefined keeps default tools/model",
     ], "agent-types"),
     option("skills", "string[]", true, null, [
       "call-site allowlist overrides agentType skills; [] means zero skills; omitted keeps agentType (or all loaded skills)",
@@ -205,7 +205,7 @@ const capabilities: readonly CapabilityDescriptor[] = [
       "an explicit cwd must be a non-empty absolute existing directory; its real path determines coding tools and session cwd; default settings and AGENTS/skill resources follow it while embedding-host dependency overrides remain authoritative; it participates in resume identity and cannot combine with worktree isolation",
       "selector priority is explicit model > agentType model > tier > phase model > metadata model > implicit medium > session default",
       "an explicit model, agentType model, tier, or phase model that resolves to an unavailable model throws MODEL_NOT_FOUND naming the source (e.g. the tier and what it resolved to) instead of falling back",
-      "an agentType that is absent from the run's registry snapshot throws AGENT_TYPE_NOT_FOUND before dispatch; it does not fall back to default tools/model",
+      "an agentType that is absent from the run's registry snapshot, or is empty/whitespace-only, throws AGENT_TYPE_NOT_FOUND before dispatch (and before capacity/budget gates); it does not fall back to default tools/model; omit or undefined keeps the default",
       "only the implicit default medium tier (no explicit model, tier, agentType, or phase model requested) degrades to the session default when unavailable, logging a one-time run-visible warning instead of throwing",
       "requested worktree isolation fails closed before agent execution if git cannot create the worktree; it never falls back to the shared checkout",
       "isolation: false opts out of an agentType worktree default",

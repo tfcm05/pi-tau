@@ -117,6 +117,20 @@ export function createAgentImpl(ctx: AgentCallerContext): (
 
     // 把命名 agentType 解析为其绑定定义（工具/模型/提示）。
     const agentDef = resolveAgentType(agentOptions.agentType, agentRegistry);
+    // Fail-closed：显式给出但空白/未知 → AGENT_TYPE_NOT_FOUND（省略/undefined 仍走默认）。
+    // 放在容量/预算闸之前，避免满限时把未知类型误报成 AGENT_LIMIT_EXCEEDED。
+    const rawAgentType = agentOptions.agentType;
+    if (rawAgentType !== undefined) {
+      const trimmed =
+        typeof rawAgentType === "string" ? rawAgentType.trim() : "";
+      if (!trimmed || !agentDef) {
+        throw new WorkflowError(
+          `unknown agentType ${JSON.stringify(rawAgentType)}`,
+          WorkflowErrorCode.AGENT_TYPE_NOT_FOUND,
+          { recoverable: false },
+        );
+      }
+    }
     const callSkills = normalizeAgentSkills(agentOptions.skills);
     const callContextMode = normalizeAgentContextMode(agentOptions.contextMode);
     const effectiveSkills = resolveAgentSkills(callSkills, agentDef?.skills);
@@ -183,14 +197,6 @@ export function createAgentImpl(ctx: AgentCallerContext): (
         { recoverable: false },
       );
     }
-    if (agentOptions.agentType && !agentDef) {
-      throw new WorkflowError(
-        `unknown agentType ${JSON.stringify(agentOptions.agentType)}`,
-        WorkflowErrorCode.AGENT_TYPE_NOT_FOUND,
-        { recoverable: false },
-      );
-    }
-
     // 模型优先级：显式 agentOptions.model > agentType.model > tier > 阶段模型。
     // “显式层”模型是 opts.model，否则是定义的模型——两者任一都胜过
     // tier/phase。只设 tier 时在此传 undefined，让 WorkflowAgent.run()
