@@ -370,6 +370,8 @@ Each fact below is projected from the installed extension's capability contract.
 - Constraints: applies only together with resumeFromRunId
 - Constraints: forces live execution from this callId (runId:callIndex) onward; earlier matching calls may still replay
 - Constraints: mutually exclusive with forceLiveFromCheckpointId; not HITL attach
+- Constraints: rejected while a checkpoint is waiting or resuming; finish HITL (attach+resume) or abort first
+- Constraints: when this run's frame is force-live, nested workflow() children run fully live (no child journal replay)
 
 <a id="tool-input-forcelivefromcheckpointid"></a>
 ## forceLiveFromCheckpointId
@@ -380,6 +382,8 @@ Each fact below is projected from the installed extension's capability contract.
 - Constraints: applies only together with resumeFromRunId
 - Constraints: forces live from a historical durable checkpoint anchor; never attaches a HITL response
 - Constraints: mutually exclusive with forceLiveFromCallId
+- Constraints: rejected while a checkpoint is waiting or resuming; finish HITL (attach+resume) or abort first
+- Constraints: when this run's frame is force-live, nested workflow() children run fully live (no child journal replay)
 
 <a id="metadata"></a>
 ## export const meta

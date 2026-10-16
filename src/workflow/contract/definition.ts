@@ -437,11 +437,15 @@ const capabilities: readonly CapabilityDescriptor[] = [
     "applies only together with resumeFromRunId",
     "forces live execution from this callId (runId:callIndex) onward; earlier matching calls may still replay",
     "mutually exclusive with forceLiveFromCheckpointId; not HITL attach",
+    "rejected while a checkpoint is waiting or resuming; finish HITL (attach+resume) or abort first",
+    "when this run's frame is force-live, nested workflow() children run fully live (no child journal replay)",
   ]),
   toolInput("forceLiveFromCheckpointId", "forceLiveFromCheckpointId?: string", [
     "applies only together with resumeFromRunId",
     "forces live from a historical durable checkpoint anchor; never attaches a HITL response",
     "mutually exclusive with forceLiveFromCallId",
+    "rejected while a checkpoint is waiting or resuming; finish HITL (attach+resume) or abort first",
+    "when this run's frame is force-live, nested workflow() children run fully live (no child journal replay)",
   ]),
   {
     id: "workflow.script.metadata",

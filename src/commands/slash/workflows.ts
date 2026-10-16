@@ -269,7 +269,7 @@ export function registerWorkflowCommands(
           try {
             const ok = await manager.resume(id, { forceLiveFrom, confirm: uiConfirm });
             ctx.ui.notify(
-              ok ? `已从指定点重跑 ${id}（强制 live，非 fork）` : `暂无法重跑 ${id}`,
+              ok ? `已从指定点重跑 ${id}（强制 live，非 fork）` : `无法重跑 ${id}`,
               ok ? "info" : "warning",
             );
           } catch (error) {

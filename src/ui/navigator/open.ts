@@ -421,7 +421,7 @@ export function openWorkflowNavigator(
                 FORCE_LIVE_NESTED_WARNING,
                 FORCE_LIVE_CHECKPOINT_REREQ_WARNING,
                 FORCE_LIVE_PARALLEL_WARNING,
-                "hostGate 将再次执行（若该步配置了）；worktree 将新建。",
+                "若该步有 hostGate，将再次执行；worktree 将新建。",
               ].join("\n");
               if (typeof ui.confirm === "function") {
                 const ok = Boolean(await ui.confirm("从指定点重跑", confirmBody));
