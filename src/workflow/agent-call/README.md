@@ -20,7 +20,7 @@ prepareCall（同步，无 await）
   → ensureAgentCapacity + 预算/阶段子预算软闸门（80% 警告、100% 抛）
   → 模型优先级：显式 model > agentType.model > tier > 阶段模型
   → callIndex = state.callSeq++（词法序，先于限流器，故扇出可复现）
-  → callHash = sha256(prompt+model+phase+agentType+schema+agentDefKey+cwd+isolation)
+  → callHash = sha256(prompt+model+phase+agentType+schema+agentDefKey+cwd+isolation+skills+contextMode+hostGate+maxCost)
   → deltaKey = `${runId}:${callIndex}`；shared.agentCount++ 同步预留槽位
         │
         ▼
@@ -37,8 +37,9 @@ runLiveCall（限流器体内）
   指数退避 ≤2000ms，退避期间保留并发槽位）→ 每次尝试独立 AbortController
   （链接外部 signal 与 runFatalController）→ withTimeout → 空输出判
   AGENT_EMPTY_OUTPUT（可恢复）
-  → 成功后若设 hostGate：宿主 `/bin/sh -c` 校验（cwd=显式 cwd>worktree>baseCwd）；失败 → HOST_GATE_FAILED（不重试 agent）
+  → 成功后若设 hostGate（字符串或 `{ command, timeoutMs?, cwd?, env? }`）：宿主 `/bin/sh -c` 校验（cwd=hostGate.cwd>显式 cwd>worktree>baseCwd；env 覆盖须非敏感键）；失败 → HOST_GATE_FAILED（不重试 agent）
   → commitWithFallback 提交用量
+  → 若设 maxCost：对照本调用已提交 cost，超限 → COST_BUDGET_EXHAUSTED（不落 journal）
   → 成功：onAgentJournal({index, runId, hash, result, model, storeDelta})
   → 失败尝试：store.discardDelta 回滚写入，可恢复耗尽返回 null，不可恢复抛出
   → finally：keepWorktree !== false 时保留 worktree 供合并

@@ -156,7 +156,7 @@ test("tool-input contract records configured omission defaults and soft budget a
   );
   assert.equal(costBudget?.signature, "costBudget?: number = unlimited");
   assert.deepEqual(costBudget?.constraints, [
-    "soft maxCost pre-call gate (tokenUsage.cost); same overrun semantics as tokenBudget; exhausted throws COST_BUDGET_EXHAUSTED",
+    "soft run-level cost pre-call gate (tokenUsage.cost); same overrun semantics as tokenBudget; exhausted throws COST_BUDGET_EXHAUSTED",
   ]);
 });
 

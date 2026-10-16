@@ -11,7 +11,7 @@ This compact generated index covers supported runtime globals and workflow tool 
 <!-- BEGIN GENERATED SUPPORTED WORKFLOW CAPABILITIES -->
 | Name | Classification | Signature | Options and defaults |
 | --- | --- | --- | --- |
-| agent | runtime-global | `agent(prompt, options?) => Promise<string \| structured value \| null>` | `label`: string (optional, default derived from phase and call count)<br>`phase`: string (optional, default the current phase)<br>`schema`: plain JSON Schema (optional)<br>`model`: string (optional)<br>`thinking`: "off" \| "minimal" \| "low" \| "medium" \| "high" \| "xhigh" \| "max" (optional)<br>`tier`: string (optional)<br>`isolation`: "worktree" \| false (optional)<br>`keepWorktree`: boolean (optional, default true)<br>`cwd`: string (optional)<br>`thread`: string (optional)<br>`agentType`: string (optional)<br>`skills`: string[] (optional)<br>`contextMode`: "focused" \| "legacy" (optional, default "focused")<br>`timeoutMs`: number \| null (optional, default run timeout; null disables)<br>`retries`: number (optional, default run retry count)<br>`hostGate`: string (optional) |
+| agent | runtime-global | `agent(prompt, options?) => Promise<string \| structured value \| null>` | `label`: string (optional, default derived from phase and call count)<br>`phase`: string (optional, default the current phase)<br>`schema`: plain JSON Schema (optional)<br>`model`: string (optional)<br>`thinking`: "off" \| "minimal" \| "low" \| "medium" \| "high" \| "xhigh" \| "max" (optional)<br>`tier`: string (optional)<br>`isolation`: "worktree" \| false (optional)<br>`keepWorktree`: boolean (optional, default true)<br>`cwd`: string (optional)<br>`thread`: string (optional)<br>`agentType`: string (optional)<br>`skills`: string[] (optional)<br>`contextMode`: "focused" \| "legacy" (optional, default "focused")<br>`timeoutMs`: number \| null (optional, default run timeout; null disables)<br>`retries`: number (optional, default run retry count)<br>`maxCost`: number (optional)<br>`hostGate`: string \| { command: string; timeoutMs?: number; cwd?: string; env?: Record<string, string> } (optional) |
 | parallel | runtime-global | `parallel(thunks) => Promise<Array<unknown \| null>>` | — |
 | pipeline | runtime-global | `pipeline(items, ...stages) => Promise<Array<unknown \| null>>` | — |
 | workflow | runtime-global | `workflow(savedNameOrScript, childArgs?) => Promise<unknown>` | — |
@@ -28,7 +28,7 @@ This compact generated index covers supported runtime globals and workflow tool 
 | args | runtime-global | `args: unknown` | — |
 | cwd | runtime-global | `cwd: string` | — |
 | process | runtime-global | `process: { cwd(): string }` | — |
-| budget | runtime-global | `budget: { total, spent(), remaining() }` | — |
+| budget | runtime-global | `budget: { total, spent(), remaining(), costTotal, spentCost(), remainingCost() }` | — |
 | script | workflow-tool-input | `script?: string` | — |
 | name | workflow-tool-input | `name?: string` | — |
 | args | workflow-tool-input | `args?: unknown` | — |

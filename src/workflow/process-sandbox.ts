@@ -13,7 +13,7 @@
  *   镜像由 `DW_ORCHESTRATOR_DOCKER_IMAGE` 指定，默认 `node:20-bookworm-slim`（须本地已有）。
  *
  * SharedArrayBuffer 不能跨 `child_process` / 容器边界共享——这是架构硬上限；
- * 脚本侧 `budget.spent()` 同步语义由「子进程内 SAB + 宿主 sync-result」保持。
+ * 脚本侧 `budget.spent()` / `spentCost()` 同步语义由「子进程内 SAB + 宿主 sync-result」保持。
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -78,6 +78,15 @@ const SENSITIVE_ENV_EXACT = new Set([
   "NODE_AUTH_TOKEN",
   "DW_ORCHESTRATOR_SANDBOX", // child must not re-assert / recurse
 ]);
+
+/** 与子进程白名单同规则：敏感键名不得经 hostGate.env 覆盖。 */
+export function isSensitiveEnvKey(key: string): boolean {
+  if (SENSITIVE_ENV_EXACT.has(key)) return true;
+  if (SENSITIVE_ENV_PREFIXES.some((p) => key.startsWith(p))) return true;
+  if (/secret|password|token|api[_-]?key|credential/i.test(key)) return true;
+  return false;
+}
+
 
 /**
  * docker **客户端**进程的 env：PATH + 让 rootless/context/远端 daemon 能连上的变量。

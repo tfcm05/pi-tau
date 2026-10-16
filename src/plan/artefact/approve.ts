@@ -36,6 +36,7 @@ export function formatApproveSummary(doc: PlanArtefact): string {
       : `文件：${doc.files.slice(0, 6).join(", ")}${doc.files.length > 6 ? "…" : ""}`;
   const budgetBits: string[] = [];
   if (doc.budget.tokenBudget != null) budgetBits.push(`token≤${doc.budget.tokenBudget}`);
+  if (doc.budget.costBudget != null) budgetBits.push(`cost≤${doc.budget.costBudget}`);
   if (doc.budget.maxAgents != null) budgetBits.push(`agents≤${doc.budget.maxAgents}`);
   const budget = budgetBits.length ? `预算：${budgetBits.join("，")}` : "预算：未设（用运行默认）";
   const tasks = doc.tasks.map((t, i) => `  ${i + 1}. ${t.description}`).join("\n");

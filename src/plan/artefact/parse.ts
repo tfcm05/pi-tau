@@ -161,6 +161,9 @@ export function parsePlanArtefact(
   if (typeof head.tokenBudget === "number" && head.tokenBudget > 0) {
     budget.tokenBudget = Math.floor(head.tokenBudget);
   }
+  if (typeof head.costBudget === "number" && head.costBudget > 0) {
+    budget.costBudget = head.costBudget;
+  }
   if (typeof head.maxAgents === "number" && head.maxAgents > 0) {
     budget.maxAgents = Math.floor(head.maxAgents);
   }

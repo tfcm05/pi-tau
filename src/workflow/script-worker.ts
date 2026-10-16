@@ -14,8 +14,8 @@
  *  - parallel / pipeline / retry / gate / loopUntilDry：本地实现。它们
  *    接收脚本内定义的函数（thunk/stage/round），函数不能跨线程序列化，
  *    必须留在本线程执行；其中对 agent() 的调用自然经桩回到宿主。
- *  - budget.spent()/remaining()：同步 RPC——经共享 SharedArrayBuffer +
- *    Atomics 通道取宿主实时值，保持脚本侧同步调用语义。
+ *  - budget.spent()/remaining()/spentCost()/remainingCost()：同步 RPC——经共享
+ *    SharedArrayBuffer + Atomics 通道取宿主实时值，保持脚本侧同步调用语义。
  *
  * 边界说明：本文件跑在 worker_threads 的 Worker 里，不是独立进程。
  * vm 与 Worker `resourceLimits` 用来保证确定性、挡住同步死循环；
@@ -48,6 +48,7 @@ export interface ScriptWorkerData {
     args?: unknown;
     cwd?: string;
     budgetTotal?: number | null;
+    budgetCostTotal?: number | null;
   };
   /** 用于 diagnostics 的脚本名。 */
   metaName: string;
@@ -79,10 +80,10 @@ interface WorkerCallRequest {
 interface SyncRequest {
   type: "sync-request";
   id: number;
-  fn: "spent" | "remaining";
+  fn: "spent" | "remaining" | "spentCost" | "remainingCost";
 }
 /* ------------------------------------------------------------------ */
-/* 同步 RPC 通道（budget.spent/remaining）                             */
+/* 同步 RPC 通道（budget.spent/remaining/spentCost/remainingCost）     */
 /* ------------------------------------------------------------------ */
 
 const syncBuffer = data.syncBuffer;
@@ -91,7 +92,7 @@ const syncPayloadBytes = syncPayload(syncBuffer);
 
 let syncSeq = 0;
 
-function syncCall(fn: "spent" | "remaining"): number {
+function syncCall(fn: "spent" | "remaining" | "spentCost" | "remainingCost"): number {
   syncSeq++;
   Atomics.store(syncView, 0, syncSeq);
   Atomics.store(syncView, 1, SYNC_STATE_REQUEST);
@@ -212,6 +213,9 @@ const bridgeStubFactory = new vm.Script(`
     total: data.budgetTotal ?? null,
     spent: () => bridge.sync("spent"),
     remaining: () => bridge.sync("remaining"),
+    costTotal: data.budgetCostTotal ?? null,
+    spentCost: () => bridge.sync("spentCost"),
+    remainingCost: () => bridge.sync("remainingCost"),
   });
   g.agent = (prompt, opts) => bridge.call("agent", [prompt, opts]);
   g.phase = (title, phaseOptions) => bridge.call("phase", [title, phaseOptions]);
@@ -243,7 +247,7 @@ const context = vm.createContext(Object.assign(Object.create(null), {}), {
 const bridge: {
   call: (fn: string, args: unknown[]) => Promise<unknown>;
   void: (fn: string, args: unknown[]) => void;
-  sync: (fn: "spent" | "remaining") => number;
+  sync: (fn: "spent" | "remaining" | "spentCost" | "remainingCost") => number;
   local: (name: string) => unknown;
 } = {
   call: (fn, args) => call(fn, args),
@@ -262,6 +266,7 @@ bridgeStubFactory.runInContext(context, { timeout: 1000 })(bridge, {
   args: data.globals.args,
   cwd: data.globals.cwd ?? process.cwd(),
   budgetTotal: data.globals.budgetTotal ?? null,
+  budgetCostTotal: data.globals.budgetCostTotal ?? null,
 });
 
 /* ------------------------------------------------------------------ */
