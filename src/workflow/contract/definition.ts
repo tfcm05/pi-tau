@@ -71,7 +71,7 @@ const AGENT_OPTIONS: OptionShape = {
     ]),
     option("timeoutMs", "number | null", true, "run timeout; null disables"),
     option("retries", "number", true, "run retry count", ["finite values are floored and clamped to 0..3"]),
-    option("hostGate", "string", true, "after success, before journal; not gate()", [
+    option("hostGate", "string", true, null, [
       "host shell command run after a successful agent result and before journal commit (/bin/sh -c); not the quality helper gate()",
       "non-zero exit, timeout, or spawn failure throws HOST_GATE_FAILED (nonrecoverable; does not retry the agent)",
       "empty or whitespace-only values fail validation before dispatch; omit to skip",
