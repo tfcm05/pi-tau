@@ -1,9 +1,14 @@
 /**
- * 子代理工具排除与技能过滤。
+ * 子代理工具排除、技能过滤与 focused 上下文隔离。
  */
 import type { ResourceLoader } from "@earendil-works/pi-coding-agent";
 
 export const DEFAULT_EXCLUDED_SUBAGENT_TOOLS = ["workflow", "workflow_control"];
+
+/** 子代理上下文模式：`focused` 挡主会话 AGENTS/APPEND；`legacy` 保持今日加载行为。 */
+export type ContextMode = "focused" | "legacy";
+
+export const DEFAULT_CONTEXT_MODE: ContextMode = "focused";
 
 /**
  * 汇总子代理的完整拒绝工具列表。它由三部分按顺序拼接：默认永远禁用的项
@@ -17,12 +22,28 @@ export function subagentExcludedTools(extra?: string[], sessionExclude?: string[
 }
 
 /**
- * 包装 ResourceLoader，使子代理只能看到 agentType 定义允许列表
- * （`skills:` frontmatter）中的技能。其余方法原样委托，仅
- * `getSkills()` 做过滤。pi 依据 `resourceLoader.getSkills().skills`
- * （agent-session.js）构建子代理的系统提示词，故此包装正是让
- * `skills` 成为真实绑定的机制：子代理的 `<available_skills>` 列表
- * 恰好只含指定的技能，别无其他。
+ * 调用点 `skills` 覆盖 agentType；省略则用 agentType；`[]` = 零技能；
+ * `undefined` = 不过滤（全部已加载技能）。
+ */
+export function resolveAgentSkills(
+  callSite: string[] | undefined,
+  agentDefSkills: string[] | undefined,
+): string[] | undefined {
+  return callSite !== undefined ? callSite : agentDefSkills;
+}
+
+/** 调用点 `contextMode` 覆盖 agentType；缺省 `focused`。 */
+export function resolveAgentContextMode(
+  callSite: ContextMode | undefined,
+  agentDefMode: ContextMode | undefined,
+): ContextMode {
+  return callSite ?? agentDefMode ?? DEFAULT_CONTEXT_MODE;
+}
+
+/**
+ * 包装 ResourceLoader，使子代理只能看到允许列表中的技能。
+ * `allowed` 为空数组时子代理看不到任何技能（零技能）。
+ * 其余方法原样委托，仅 `getSkills()` 做过滤。
  */
 export class FilteredSkillsLoader implements ResourceLoader {
   constructor(
@@ -58,6 +79,49 @@ export class FilteredSkillsLoader implements ResourceLoader {
   }
   getAppendSystemPromptSources(): ReturnType<ResourceLoader["getAppendSystemPromptSources"]> {
     return this.inner.getAppendSystemPromptSources();
+  }
+  extendResources(paths: Parameters<ResourceLoader["extendResources"]>[0]): void {
+    this.inner.extendResources(paths);
+  }
+  reload(options?: Parameters<ResourceLoader["reload"]>[0]): Promise<void> {
+    return this.inner.reload(options);
+  }
+}
+
+/**
+ * focused 模式下的 ResourceLoader 包装：子代理看不到主会话 AGENTS.md /
+ * APPEND_SYSTEM.md。用于注入的 resourceLoader（未走 SharedResourceLoaderCache
+ * 的 noContextFiles / appendSystemPromptOverride 路径）。
+ */
+export class FocusedContextLoader implements ResourceLoader {
+  constructor(private readonly inner: ResourceLoader) {}
+
+  getExtensions(): ReturnType<ResourceLoader["getExtensions"]> {
+    return this.inner.getExtensions();
+  }
+  getSkills(): ReturnType<ResourceLoader["getSkills"]> {
+    return this.inner.getSkills();
+  }
+  getPrompts(): ReturnType<ResourceLoader["getPrompts"]> {
+    return this.inner.getPrompts();
+  }
+  getThemes(): ReturnType<ResourceLoader["getThemes"]> {
+    return this.inner.getThemes();
+  }
+  getAgentsFiles(): ReturnType<ResourceLoader["getAgentsFiles"]> {
+    return { agentsFiles: [] };
+  }
+  getSystemPrompt(): ReturnType<ResourceLoader["getSystemPrompt"]> {
+    return this.inner.getSystemPrompt();
+  }
+  getSystemPromptSource(): ReturnType<ResourceLoader["getSystemPromptSource"]> {
+    return this.inner.getSystemPromptSource();
+  }
+  getAppendSystemPrompt(): ReturnType<ResourceLoader["getAppendSystemPrompt"]> {
+    return [];
+  }
+  getAppendSystemPromptSources(): ReturnType<ResourceLoader["getAppendSystemPromptSources"]> {
+    return [];
   }
   extendResources(paths: Parameters<ResourceLoader["extendResources"]>[0]): void {
     this.inner.extendResources(paths);

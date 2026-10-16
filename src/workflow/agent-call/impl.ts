@@ -17,7 +17,8 @@ import { validateThinkingLevel } from "../../infra/models/spec.js";
 import { createAgentStoreTools, SharedStore } from "../../infra/runtime/shared-store.js";
 import { createWorktree, removeWorktree, type Worktree } from "../../agents/worktree.js";
 import { type AgentOptions, type SharedRuntime, type WorkflowAgentRunner, type WorkflowRunOptions } from "../types.js";
-import { buildAgentInstructions, defaultAgentLabel, estimateTokens, hashAgentCall, isEmptyTextAgentResult, normalizeAgentRetries, resolveAgentCwd, resolveRetryBackoffMs, withTimeout } from "../value.js";
+import { buildAgentInstructions, defaultAgentLabel, estimateTokens, hashAgentCall, isEmptyTextAgentResult, normalizeAgentContextMode, normalizeAgentRetries, normalizeAgentSkills, resolveAgentCwd, resolveRetryBackoffMs, withTimeout } from "../value.js";
+import { resolveAgentContextMode, resolveAgentSkills, type ContextMode } from "../../agents/agent/tools.js";
 import { type AgentRegistry } from "../../agents/registry.js";
 import { type WorkflowLogger } from "../../infra/runtime/logger.js";
 import { type ModelRoutingConfig } from "../../infra/models/routing.js";
@@ -79,6 +80,10 @@ interface PreparedCall {
   requestedCwd: string | undefined;
   /** 解析出的模型规格（只设 tier 时故意为 undefined，由 agent 层挑）。 */
   modelSpec: string | undefined;
+  /** 调用点覆盖后的技能允许列表；undefined = 不过滤。 */
+  skillNames: string[] | undefined;
+  /** 调用点覆盖后的上下文模式（缺省已解析为 focused）。 */
+  contextMode: ContextMode;
   /** 调用发起时所在扇出的取消批次（限流器体里检查）。 */
   batch: FanoutBatch | undefined;
   assignedPhase: string | undefined;
@@ -112,6 +117,10 @@ export function createAgentImpl(ctx: AgentCallerContext): (
 
     // 把命名 agentType 解析为其绑定定义（工具/模型/提示）。
     const agentDef = resolveAgentType(agentOptions.agentType, agentRegistry);
+    const callSkills = normalizeAgentSkills(agentOptions.skills);
+    const callContextMode = normalizeAgentContextMode(agentOptions.contextMode);
+    const effectiveSkills = resolveAgentSkills(callSkills, agentDef?.skills);
+    const effectiveContextMode = resolveAgentContextMode(callContextMode, agentDef?.contextMode);
     const resolvedIsolation =
       agentOptions.isolation === false ? undefined : (agentOptions.isolation ?? agentDef?.isolation);
     const requestedCwd = resolveAgentCwd(agentOptions.cwd);
@@ -195,11 +204,13 @@ export function createAgentImpl(ctx: AgentCallerContext): (
     // 确定性恢复键：词法调用时分配、先于限流器，因此对固定脚本，
     // parallel()/pipeline() 扇出可复现。
     const callIndex = state.callSeq++;
+    // skills：仅调用点进入顶层身份（agentType.skills 已在 agentDefKey）。
+    // contextMode：有效值入哈希；focused 在 hashAgentCall 内省略以保持旧哈希。
     const callHash = hashAgentCall(
       prompt,
       modelSpec,
       assignedPhase,
-      agentOptions,
+      { ...agentOptions, skills: callSkills, contextMode: effectiveContextMode },
       agentDefinitionKey(agentDef),
       requestedCwd,
       resolvedIsolation,
@@ -219,7 +230,9 @@ export function createAgentImpl(ctx: AgentCallerContext): (
     shared.agentCount++;
     const label = requestedLabel || defaultAgentLabel(assignedPhase, shared.agentCount);
     return {
-      prompt, agentDef, resolvedIsolation, requestedCwd, modelSpec, batch, assignedPhase,
+      prompt, agentDef, resolvedIsolation, requestedCwd, modelSpec,
+      skillNames: effectiveSkills, contextMode: effectiveContextMode,
+      batch, assignedPhase,
       callIndex, callHash, deltaKey, label, displayModel,
     };
   };
@@ -401,7 +414,8 @@ export function createAgentImpl(ctx: AgentCallerContext): (
                 modelRegistry: options.modelRegistry,
                 toolNames: agentDef?.tools,
                 disallowedToolNames: agentDef?.disallowedTools,
-                skillNames: agentDef?.skills,
+                skillNames: prep.skillNames,
+                contextMode: prep.contextMode,
                 // 调用点 userId 优先于 agentType 定义的。
                 userId: agentOptions.userId ?? agentDef?.userId,
                 // 每 agent 存储工具按运行唯一的 deltaKey 跟踪写入，增量可被记录

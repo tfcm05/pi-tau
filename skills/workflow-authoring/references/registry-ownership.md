@@ -3,7 +3,7 @@
 ## Model routes
 
 - `model`: exact model selector (highest priority)
-- `agentType`: a named user/project definition that can bind tools, model, role instructions, and `user_id` (see below)
+- `agentType`: a named user/project definition that can bind tools, skills, contextMode, model, role instructions, and `user_id` (see below)
 - `tier`: a configured route name (e.g. small/medium/big)
 - Phase `model`, `metadata.model`, implicit medium, and session default degrade in that order
 
