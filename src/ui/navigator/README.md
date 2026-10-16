@@ -21,6 +21,8 @@
 | `render-cache.ts` | 渲染缓存与浮层边框常量 |
 | `types.ts` | 共享类型（`ViewKind` 等） |
 | `studio.ts` | P1 Studio：时间轴投影；红条只认 HMAC 校验通过的 `policy.denied` sidecar；logs 前缀 → claim |
+| `fail-target.ts` | 失败重跑锚点解析 + 短摘要格式化 |
+| `force-live-confirm.ts` | 共享 forceLive 确认+resume（timeline `r` / 失败 `R`） |
 | `index.ts` | 汇总导出（有跨模块消费者） |
 
 ## 层次
@@ -43,12 +45,13 @@ ui/display（ThemeLike、token 格式化）
 - 运行详情按 `T` 进入 **Studio 时间轴**（denied + logs + agents）。已校验红条 = sidecar 且 `verify === ok`；伪造/未签名主 logs、坏 HMAC → claim（警告色），不点亮权威红条。
 - HMAC 密钥与 runs 同权，防本机无钥篡改，**不是**跨信任边界证明。
 - 按 `f`：**DW Fork-from-journal** = `resumeFromRunId` + `prefix`（先确认，再走 scriptRev confirm）。明确 **不是** Pi `ctx.fork` / 会话 fork。
-- 时间轴 `r` 重跑成功后打开 `w` 面板（不自动删）。
+- 时间轴 `r` 重跑成功后打开 `w` 面板（不自动删）；无宿主确认框则取消、不重跑。
+- 失败 run 按 **`R`**：从失败步 force live（与时间轴 `r` 同确认流）；小写 `r` = 重启新 run。已中止（aborted）不能 `R`。
 
 ## 删除、列表标注与 worktree 清理
 
 - 按 `d`：确认后 **删除当前 run**（走 `manager.deleteRun`，含伴生文件）。
-- 列表：有预算时显示已花/预算/剩余；有 `planRef` 时标 `plan id[@rev]`。
+- 列表：有预算时显示已花/预算/剩余；有 `planRef` 时标 `plan id[@rev]`；failed/aborted 显示失败短摘要。
 - 按 `w`：**Worktree 清理面板**——列出该 run 相关树；默认全保留（无一预勾选）；仅能从日志（或日后持久化）对上本 run 的树可删；Space 勾选；Enter/d 须宿主 `ui.confirm` 二次确认（缺确认框则取消、不删）；Esc 退出（不删）。
 
 ## 对外接口
