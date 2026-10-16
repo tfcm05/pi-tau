@@ -114,6 +114,7 @@ export async function startPlanDispatch(
 
   const exec: Parameters<WorkflowManager["startInBackground"]>[2] = {};
   if (pack.tokenBudget != null) exec.tokenBudget = pack.tokenBudget;
+  if (pack.costBudget != null) exec.costBudget = pack.costBudget;
   if (pack.maxAgents != null) exec.maxAgents = pack.maxAgents;
   if (pack.toolset === "web-research") {
     exec.toolset = "web-research";

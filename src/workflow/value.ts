@@ -175,10 +175,12 @@ export function hashAgentCall(
     ...(options.contextMode && options.contextMode !== "focused"
       ? { contextMode: options.contextMode }
       : {}),
-    // 宿主命令门：无 timeout 时身份为字符串（对齐 #22）；显式 timeoutMs 用对象；省略以保持旧哈希。
+    // 宿主命令门：无 timeout/cwd/env 时身份为字符串（对齐 #22）；显式字段用对象；省略以保持旧哈希。
     ...(options.hostGate !== undefined
       ? { hostGate: hostGateIdentity(normalizeHostGate(options.hostGate)!) }
       : {}),
+    // per-agent 软成本上限：设了则入哈希（与 hostGate 相同 bust 规则）。
+    ...(options.maxCost !== undefined ? { maxCost: options.maxCost } : {}),
   });
   return createHash("sha256").update(identity).digest("hex");
 }

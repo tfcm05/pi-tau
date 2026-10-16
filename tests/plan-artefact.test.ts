@@ -73,7 +73,7 @@ test("materialize 产出 saved 名、脚本与 args.planRef，并落盘可审 .w
         task: "演示",
         createdAt: "2026-01-01T00:00:00.000Z",
         updatedAt: "2026-01-01T00:00:00.000Z",
-        budget: { tokenBudget: 12000, maxAgents: 8 },
+        budget: { tokenBudget: 12000, costBudget: 3.5, maxAgents: 8 },
         phases: [{ title: "Scan" }, { title: "Fix" }],
         design: "简",
         todos: [{ text: "一步", done: false, fileRef: "src/a.ts" }],
@@ -92,6 +92,7 @@ test("materialize 产出 saved 名、脚本与 args.planRef，并落盘可审 .w
     assert.equal(pack.planRef.rev, 4);
     assert.equal((pack.args.planRef as { planId: string }).planId, "demo-plan");
     assert.equal(pack.tokenBudget, 12000);
+    assert.equal(pack.costBudget, 3.5);
     assert.equal(pack.maxAgents, 8);
     assert.match(pack.script, /name: "plan--demo-plan"/);
     assert.match(pack.script, /Scan/);
@@ -253,9 +254,42 @@ return 1;
   }
 });
 
-test("write 策略放行 .pi/plans/*.workflow.js", () => {
+test("write 策略放行 .pi/plans/**/*.workflow.js（含嵌套）", () => {
   const cwd = "/tmp/plan-write-root";
   assert.equal(isPlanningArtefactPath(".pi/plans/demo.workflow.js", cwd), true);
+  assert.equal(isPlanningArtefactPath(".pi/plans/team/a.workflow.js", cwd), true);
   assert.equal(isPlanningArtefactPath(".pi/plans/demo.js", cwd), false);
   assert.equal(isPlanningArtefactPath("src/demo.workflow.js", cwd), false);
+});
+
+test("frontmatter costBudget：parse/format/materialize 往返", () => {
+  const md = formatPlanArtefact({
+    planId: "cost-fm",
+    rev: 1,
+    task: "带成本",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    budget: { tokenBudget: 1000, costBudget: 2.25, maxAgents: 4 },
+    phases: [],
+    design: "",
+    todos: [],
+    files: [],
+    tasks: [{ description: "跑成本预算检查" }],
+    agentsNote: "",
+    scriptTemplate: "plan",
+    path: ".pi/plans/cost-fm.md",
+  });
+  assert.match(md, /costBudget: 2\.25/);
+  const doc = parsePlanArtefact(md, { path: ".pi/plans/cost-fm.md", planId: "cost-fm", task: "带成本" });
+  assert.equal(doc.budget.costBudget, 2.25);
+  assert.equal(doc.budget.tokenBudget, 1000);
+  const cwd = mkdtempSync(join(tmpdir(), "plan-cost-fm-"));
+  try {
+    mkdirSync(join(cwd, ".pi/plans"), { recursive: true });
+    writeFileSync(join(cwd, ".pi/plans/cost-fm.md"), md, "utf8");
+    const pack = materializePlan(doc, { projectRoot: cwd });
+    assert.equal(pack.costBudget, 2.25);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
 });

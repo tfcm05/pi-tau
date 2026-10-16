@@ -442,15 +442,22 @@ export interface AgentOptions<TSchemaDef extends TSchema | undefined = TSchema |
   /** 此特定 agent 在可恢复失败后的重试次数。 */
   retries?: number;
   /**
+   * 本调用软成本上限（对照本 agent 提交后的 `tokenUsage.cost` 增量，单位与提供商一致）。
+   * 与运行级 `costBudget`（调用前软闸）不同：本项在用量提交之后、journal 之前检查；已发生花费不撤回。
+   * 若增量 > maxCost → `COST_BUDGET_EXHAUSTED`（不可恢复）。省略 = 不限；须为正有限数。设了则进入 journal 身份哈希。
+   */
+  maxCost?: number;
+  /**
    * 宿主命令门：子代理成功返回后、写入 journal 前，在宿主执行该 shell 命令
    * （`/bin/sh -c`）。与质量助手 `gate()`（thunk+validator）不同。
-   * 可传字符串，或 `{ command, timeoutMs? }`（timeoutMs 单位毫秒，省略则 120000）。
+   * 可传字符串，或 `{ command, timeoutMs?, cwd?, env? }`（timeoutMs 单位毫秒，省略则 120000）。
+   * `cwd` 须为密封根（运行 baseCwd）内的绝对目录；省略则用 agent 有效 cwd（显式 cwd > worktree > baseCwd）。
+   * `env` 为覆盖宿主 process.env 的字符串表；拒绝敏感键名；省略则继承 process.env。
    * 非零退出 / 超时 / 管道超限 / 启动失败 → `HOST_GATE_FAILED`（不可恢复，不重试 agent）。
    * 省略则跳过；空串/仅空白在准备阶段拒绝。journal 回放命中不重跑。
-   * 无显式 timeout 时身份为命令字符串（对齐 #22）；显式 timeoutMs 以对象入哈希。
-   * cwd：显式 `cwd` > worktree > 运行 baseCwd。
+   * 无显式 timeout/cwd/env 时身份为命令字符串（对齐 #22）；任一显式字段以对象入哈希。
    */
-  hostGate?: string | { command: string; timeoutMs?: number };
+  hostGate?: string | { command: string; timeoutMs?: number; cwd?: string; env?: Record<string, string> };
 }
 
 /** 人工 checkpoint() 的选项——一个确定性、可记录、可重放的门。 */
