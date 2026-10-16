@@ -30,6 +30,7 @@ export type NavAction =
   | { type: "worktreeCleanup" }
   | { type: "openLog" }
   | { type: "openPolicy" }
+  | { type: "openSealedPolicy" }
   | { type: "none" };
 
 export function keyToAction(keyId: string | undefined, kind: ViewKind, itemKind?: "run" | "saved"): NavAction {
@@ -121,6 +122,10 @@ export function keyToAction(keyId: string | undefined, kind: ViewKind, itemKind?
       // 只读打开 .policy.jsonl（不是 HMAC 校验）
       if (kind === "savedDetail") return { type: "none" };
       return { type: "openPolicy" };
+    case "y":
+      // 只读打开密封 policies/<taskKey>.json（≠ o 的拒绝审计 jsonl）
+      if (kind === "savedDetail") return { type: "none" };
+      return { type: "openSealedPolicy" };
     default:
       return { type: "none" };
   }

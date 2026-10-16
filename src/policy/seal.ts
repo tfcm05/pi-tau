@@ -21,8 +21,13 @@ export function runArtifactDir(runsDir: string, runId: string): string {
   return join(runsDir, runId);
 }
 
+/** 与密封文件名同构：非 [A-Za-z0-9._-] 折成 -，去首尾 -；空则 "task"。 */
+export function safePolicyFileStem(taskKey: string): string {
+  return taskKey.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "task";
+}
+
 export function sealedPolicyPath(runsDir: string, runId: string, taskKey: string): string {
-  const safe = taskKey.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "task";
+  const safe = safePolicyFileStem(taskKey);
   return join(runsDir, runId, "policies", `${safe}.json`);
 }
 

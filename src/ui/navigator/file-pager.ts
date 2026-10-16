@@ -1,13 +1,16 @@
 /**
- * 只读打开 runs/<runId>.log / .policy.jsonl（密封 + O_NOFOLLOW；大文件尾部）。
- * 不校验 HMAC；不写盘；不改门闩。
+ * 只读打开 runs/<runId>.log / .policy.jsonl，以及密封 policies/<taskKey>.json。
+ * 密封 + O_NOFOLLOW；大文件尾部。不校验 HMAC；不写盘；不改门闩。
  */
 import { constants as fsConstants, promises as fsp } from "node:fs";
 import { basename, join } from "node:path";
 import { workflowProjectPaths } from "../../infra/persistence/paths.js";
 import { RUN_ID_PATTERN } from "../../infra/persistence/run.js";
+import { safePolicyFileStem } from "../../policy/seal.js";
 
-export type FilePagerKind = "log" | "policy";
+/** sidecar：扁平 .log / .policy.jsonl；sealedPolicy：runs/<id>/policies/<safe>.json */
+export type FilePagerKind = "log" | "policy" | "sealedPolicy";
+export type SidecarPagerKind = "log" | "policy";
 
 export const FILE_PAGER_TAIL_BYTES = 256 * 1024;
 
@@ -25,11 +28,11 @@ export type FilePagerOpenErr = { ok: false; reason: string };
 
 export type FilePagerOpenResult = FilePagerOpenOk | FilePagerOpenErr;
 
-function extensionFor(kind: FilePagerKind): string {
+function extensionFor(kind: SidecarPagerKind): string {
   return kind === "log" ? ".log" : ".policy.jsonl";
 }
 
-function expectedBasename(runId: string, kind: FilePagerKind): string {
+function expectedBasename(runId: string, kind: SidecarPagerKind): string {
   return `${runId}${extensionFor(kind)}`;
 }
 
@@ -39,7 +42,7 @@ function expectedBasename(runId: string, kind: FilePagerKind): string {
 export async function openRunSidecarFile(options: {
   cwd: string;
   runId: string;
-  kind: FilePagerKind;
+  kind: SidecarPagerKind;
 }): Promise<FilePagerOpenResult> {
   const { cwd, runId, kind } = options;
   if (typeof runId !== "string" || !RUN_ID_PATTERN.test(runId)) {
@@ -138,4 +141,153 @@ export async function openRunSidecarFile(options: {
       }
     }
   }
+}
+
+/**
+ * 只读打开密封 TaskPolicy：`runs/<runId>/policies/<safe>.json`。
+ * 不复用扁平 sidecar 的 basename 规则；不校验 HMAC。
+ */
+export async function openSealedPolicyFile(options: {
+  cwd: string;
+  runId: string;
+  taskKey: string;
+}): Promise<FilePagerOpenResult> {
+  const { cwd, runId, taskKey } = options;
+  if (typeof runId !== "string" || !RUN_ID_PATTERN.test(runId)) {
+    return { ok: false, reason: "非法 runId" };
+  }
+  if (typeof taskKey !== "string" || !taskKey.trim()) {
+    return { ok: false, reason: "缺 taskKey" };
+  }
+  // 拒路径穿越；合法 taskKey 也不该带 / 或 ..
+  if (/\.\.|[/\\]/.test(taskKey)) {
+    return { ok: false, reason: "非法 taskKey" };
+  }
+  const safe = safePolicyFileStem(taskKey);
+  const expected = `${safe}.json`;
+  const runsDir = workflowProjectPaths(cwd).runsDir;
+  const runDir = join(runsDir, runId);
+  const policiesDir = join(runDir, "policies");
+  const lexical = join(policiesDir, expected);
+  if (basename(lexical) !== expected) {
+    return { ok: false, reason: "路径非法" };
+  }
+
+  let fh: fsp.FileHandle | undefined;
+  try {
+    try {
+      const pre = await fsp.lstat(lexical);
+      if (!pre.isFile() || pre.isSymbolicLink()) {
+        return { ok: false, reason: pre.isSymbolicLink() ? "拒绝 symlink" : "不是常规文件" };
+      }
+    } catch (err) {
+      const code = err && typeof err === "object" && "code" in err ? String((err as { code: unknown }).code) : "";
+      if (code === "ENOENT") return { ok: false, reason: "文件不存在" };
+    }
+
+    fh = await fsp.open(lexical, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+    const st = await fh.stat();
+    if (!st.isFile()) {
+      return { ok: false, reason: "不是常规文件" };
+    }
+
+    let policiesReal: string;
+    let fileReal: string;
+    try {
+      policiesReal = await fsp.realpath(policiesDir);
+      fileReal = await fsp.realpath(lexical);
+    } catch {
+      return { ok: false, reason: "无法解析路径" };
+    }
+    const prefix = policiesReal.endsWith("/") ? policiesReal : `${policiesReal}/`;
+    if (!(fileReal === join(policiesReal, expected) || fileReal.startsWith(prefix))) {
+      return { ok: false, reason: "路径越界" };
+    }
+    if (basename(fileReal) !== expected) {
+      return { ok: false, reason: "basename 不符" };
+    }
+
+    const size = st.size;
+    let buf: Buffer;
+    let tailed = false;
+    if (size > FILE_PAGER_TAIL_BYTES) {
+      tailed = true;
+      const fromByte = size - FILE_PAGER_TAIL_BYTES;
+      buf = Buffer.alloc(FILE_PAGER_TAIL_BYTES);
+      const { bytesRead } = await fh.read(buf, 0, FILE_PAGER_TAIL_BYTES, fromByte);
+      if (bytesRead < buf.length) buf = buf.subarray(0, bytesRead);
+    } else {
+      buf = Buffer.alloc(size);
+      if (size > 0) {
+        const { bytesRead } = await fh.read(buf, 0, size, 0);
+        if (bytesRead < buf.length) buf = buf.subarray(0, bytesRead);
+      }
+    }
+
+    let text = buf.toString("utf8");
+    const notes: string[] = ["密封 TaskPolicy（只读；不是 HMAC 校验；不是 .policy.jsonl）"];
+    if (tailed) {
+      notes.push("仅显示尾部 256 KiB");
+      const nl = text.indexOf("\n");
+      if (nl === -1) notes.push("可能截断");
+      else text = text.slice(nl + 1);
+    }
+    const bodyLines = text.length === 0 ? [] : text.split("\n");
+    const lines = [...notes.map((n) => `【${n}】`), ...bodyLines];
+    return {
+      ok: true,
+      runId,
+      kind: "sealedPolicy",
+      title: `policies/${expected}`,
+      lines,
+      tailed,
+    };
+  } catch (err) {
+    const code = err && typeof err === "object" && "code" in err ? String((err as { code: unknown }).code) : "";
+    if (code === "ELOOP" || code === "EMLINK") return { ok: false, reason: "拒绝 symlink" };
+    if (code === "ENOENT") return { ok: false, reason: "文件不存在" };
+    return { ok: false, reason: err instanceof Error ? err.message : "读取失败" };
+  } finally {
+    if (fh) {
+      try {
+        await fh.close();
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+}
+
+/** MVP：从时间轴选中行 / 最近 denied / agent 标签解析 taskKey。 */
+export function resolveSealedPolicyTaskKey(input: {
+  timelineCursor?: number;
+  timeline?: ReadonlyArray<{ kind?: string; taskKey?: string; taskKeyCost?: string; label?: string }>;
+  denied?: ReadonlyArray<{ taskKey?: string }>;
+  agentLabel?: string;
+}): string | undefined {
+  const cursor = input.timelineCursor;
+  const tl = input.timeline;
+  if (tl && cursor != null && cursor >= 0 && cursor < tl.length) {
+    const entry = tl[cursor]!;
+    if (typeof entry.taskKey === "string" && entry.taskKey.trim()) return entry.taskKey.trim();
+    // agent 行：label / taskKeyCost 常与密封 taskKey 同构
+    if (entry.kind === "agent") {
+      const fromCost = typeof entry.taskKeyCost === "string" ? entry.taskKeyCost.trim() : "";
+      if (fromCost) return fromCost;
+      const lab = typeof entry.label === "string" ? entry.label.trim() : "";
+      // label 形如 "error stepX · runA:1" — 取状态后第一段不稳；优先 taskKeyCost
+      if (lab && !lab.includes(" · ")) return lab;
+    }
+  }
+  const denied = input.denied;
+  if (denied?.length) {
+    for (let i = denied.length - 1; i >= 0; i--) {
+      const tk = denied[i]?.taskKey;
+      if (typeof tk === "string" && tk.trim()) return tk.trim();
+    }
+  }
+  if (typeof input.agentLabel === "string" && input.agentLabel.trim()) {
+    return input.agentLabel.trim();
+  }
+  return undefined;
 }

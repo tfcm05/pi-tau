@@ -61,7 +61,7 @@ export class NavigatorState {
   /** 只读 sidecar pager（mode === filePager） */
   filePager?: {
     runId: string;
-    kind: "log" | "policy";
+    kind: "log" | "policy" | "sealedPolicy";
     title: string;
     lines: string[];
     scroll: number;
@@ -456,7 +456,7 @@ export class NavigatorState {
   }
   beginFilePager(input: {
     runId: string;
-    kind: "log" | "policy";
+    kind: "log" | "policy" | "sealedPolicy";
     title: string;
     lines: string[];
   }): void {

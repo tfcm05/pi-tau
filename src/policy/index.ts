@@ -24,6 +24,7 @@ export {
 export {
   runArtifactDir,
   sealedPolicyPath,
+  safePolicyFileStem,
   writeSealedPolicy,
   readSealedPolicy,
   sealedPolicyExists,

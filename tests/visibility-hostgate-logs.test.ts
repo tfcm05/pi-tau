@@ -167,8 +167,9 @@ test("T10：open policy 只读；file-pager 不 import HMAC verify", async () =>
       assert.equal(ok.title, `${runId}.policy.jsonl`);
     }
     const src = readFileSync(new URL("../src/ui/navigator/file-pager.ts", import.meta.url), "utf8");
-    // 注释可提 HMAC；不得 import 校验 API
-    assert.ok(!/verifyPolicyDenied|createHmac|from "..\/..\/policy/i.test(src));
+    // 注释可提 HMAC；不得 import 校验 API（允许 seal.js 的 safePolicyFileStem）
+    assert.ok(!/verifyPolicyDenied|createHmac/.test(src));
+    assert.ok(!/from ["'].*policy\/(?!seal)/.test(src));
   } finally {
     cleanupProject(cwd, runsDir);
   }

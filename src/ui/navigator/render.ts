@@ -84,7 +84,16 @@ export function renderNavigatorFrame(
   if (state.mode === "filePager" && state.filePager) {
     const fp = state.filePager;
     lines.push(theme.bold(`只读 · ${fp.title}`));
-    lines.push(theme.fg("dim", fp.kind === "policy" ? "`.policy.jsonl`（不是 HMAC 校验）" : "`.log`"));
+    lines.push(
+      theme.fg(
+        "dim",
+        fp.kind === "sealedPolicy"
+          ? "密封 TaskPolicy（不是 HMAC 校验；不是 `.policy.jsonl`）"
+          : fp.kind === "policy"
+            ? "`.policy.jsonl`（不是 HMAC 校验）"
+            : "`.log`",
+      ),
+    );
     lines.push("");
     const bodyCap = Math.max(1, viewportRows - 6);
     const start = Math.max(0, Math.min(fp.scroll, Math.max(0, fp.lines.length - bodyCap)));
@@ -171,7 +180,7 @@ function footerHint(
           "esc 返回",
         );
       } else {
-        parts.push("enter 打开分页器", "t 跟踪", "l 日志", "o 策略旁证", "esc 返回");
+        parts.push("enter 打开分页器", "t 跟踪", "l 日志", "o 策略旁证", "y 密封策略", "esc 返回");
       }
       if (state.runId && model.runStatus(state.runId) === "failed") {
         parts.push("R 从失败步重跑");
@@ -181,7 +190,7 @@ function footerHint(
       parts.push("↑/↓ 移动", "PgUp/PgDn 翻页", "g/G 末尾", "esc 返回", "r 重命名", "x 删除");
       break;
     case "timeline":
-      parts.push("↑/↓ 滚动", "f Fork-from-journal", "r 从这里重跑", "w 清理 worktree", "d 删除", "l 日志", "o 策略旁证", "esc 返回");
+      parts.push("↑/↓ 滚动", "f Fork-from-journal", "r 从这里重跑", "w 清理 worktree", "d 删除", "l 日志", "o 策略旁证", "y 密封策略", "esc 返回");
       break;
     case "runs": {
       const item = state.currentItem(snapshot ?? model.visible(state.filter));
@@ -198,6 +207,7 @@ function footerHint(
           "w 清理 worktree",
           "l 日志",
           "o 策略旁证",
+          "y 密封策略",
         );
         // 仅 failed 且有摘要/可锚时提示 R（H1-A）
         if (item.row.status === "failed" && item.row.failSummary) {
@@ -215,7 +225,7 @@ function footerHint(
       if (state.runId && model.runStatus(state.runId) === "failed") {
         parts.push("R 从失败步重跑");
       }
-      parts.push("w 清理 worktree", "d 删除", "l 日志", "o 策略旁证");
+      parts.push("w 清理 worktree", "d 删除", "l 日志", "o 策略旁证", "y 密封策略");
       break;
     }
     default:

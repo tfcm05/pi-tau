@@ -42,7 +42,7 @@ import {
 import { NavigatorState, type ConfirmKind } from "./state.js";
 import type { ItemIdentity } from "./types.js";
 import { confirmAndForceLiveFrom } from "./force-live-confirm.js";
-import { openRunSidecarFile } from "./file-pager.js";
+import { openRunSidecarFile, openSealedPolicyFile, resolveSealedPolicyTaskKey } from "./file-pager.js";
 import {
   ABORTED_RERUN_NOTIFY,
   formatFailSummaryLine,
@@ -372,7 +372,7 @@ export function openWorkflowNavigator(
               rerender();
               return;
             }
-            // 忽略：d r R f w x p s T q enter 等 — 不调 deleteRun/resume/cleanup/fork
+            // 忽略：d r R f w x p s T y q enter 等 — 不调 deleteRun/resume/cleanup/fork/开策略
             rerender();
             return;
           }
@@ -687,6 +687,46 @@ export function openWorkflowNavigator(
                     : `只读 · ${opened.title}（不是 HMAC 校验）`,
                   "info",
                 );
+              } catch (error) {
+                ui.notify(`打开失败：${error instanceof Error ? error.message : error}`, "error");
+              }
+              break;
+            }
+            case "openSealedPolicy": {
+              const id = state.activeRunId(model, snapshot()) ?? state.runId;
+              if (!id) {
+                ui.notify("无 run", "warning");
+                break;
+              }
+              const studio = model.studio(id);
+              let agentLabel: string | undefined;
+              if (state.kind === "detail" && state.runId && state.phase && state.agentId != null) {
+                const rows = model.agents(state.runId, state.phase);
+                const row = rows.find((a) => a.id === state.agentId) ?? rows[state.cursor];
+                if (row?.label) agentLabel = row.label;
+              } else if (state.kind === "agents" && state.runId && state.phase) {
+                const row = model.agents(state.runId, state.phase)[state.cursor];
+                if (row?.label) agentLabel = row.label;
+              }
+              const taskKey = resolveSealedPolicyTaskKey({
+                timelineCursor: state.kind === "timeline" ? state.cursor : undefined,
+                timeline: studio?.timeline,
+                denied: studio?.denied,
+                agentLabel,
+              });
+              if (!taskKey) {
+                ui.notify("无 taskKey（在时间轴选中 DENIED 行再按 y）", "warning");
+                break;
+              }
+              const cwd = opts.getCwd?.() ?? opts.cwd ?? process.cwd();
+              try {
+                const opened = await openSealedPolicyFile({ cwd, runId: id, taskKey });
+                if (!opened.ok) {
+                  ui.notify(opened.reason, "warning");
+                  break;
+                }
+                state.beginFilePager(opened);
+                ui.notify(`只读 · 密封 TaskPolicy · ${opened.title}`, "info");
               } catch (error) {
                 ui.notify(`打开失败：${error instanceof Error ? error.message : error}`, "error");
               }
