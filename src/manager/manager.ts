@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 /**
  * 工作流管理器：后台执行、暂停/恢复与运行管理。
  */
@@ -58,7 +59,21 @@ import {
   resolveResumeMaxAgents,
 } from "./construct.js";
 import { recoverJournal } from "./journal-recovery.js";
+import {
+  cleanupRunWorktrees as cleanupRunWorktreesImpl,
+  listRunWorktrees as listRunWorktreesImpl,
+  mergeRunWorktrees as mergeRunWorktreesImpl,
+  type CleanupRunWorktreesResult,
+  type ListRunWorktreesResult,
+  type MergeRunWorktreesResult,
+} from "./worktree-cleanup.js";
 import { assertScriptRevOrConfirm, scriptPinFromArgs } from "../policy/index.js";
+import {
+  buildMaxIndexByRunId,
+  collectKnownRunIds,
+  resolveForceLiveFrom,
+  type CheckpointCallSite,
+} from "../workflow/force-live.js";
 import {
   type ExecOptions,
   type ManagedRun,
@@ -632,6 +647,116 @@ export class WorkflowManager extends EventEmitter {
     }
   }
 
+
+  /**
+   * M8：清除未结算 HITL 闸（waiting / resuming）。与 attachCheckpointResponse 同构租约/settling。
+   * 清闸 = persist 省略 checkpoint；保留 checkpointCallSites；status 保持 paused；不自动 resume。
+   * @returns false = 用户取消 confirm；抛错 = 门闩失败
+   */
+  async resetCheckpoint(
+    runId: string,
+    checkpointId: string,
+    opts?: { confirm?: (title: string, body: string) => boolean | Promise<boolean> },
+  ): Promise<boolean> {
+    if (opts?.confirm) {
+      const ok = Boolean(
+        await opts.confirm(
+          "清除人工确认闸",
+          `确认清除 checkpoint ${JSON.stringify(checkpointId)}？将丢弃未消费答案（若有）；run 保持 paused，不自动 resume。`,
+        ),
+      );
+      if (!ok) return false;
+    }
+
+    const assertResettable = (checkpoint: NonNullable<ManagedRun["checkpoint"]>) => {
+      if (checkpoint.checkpointId !== checkpointId) {
+        throw new Error(
+          `stale checkpoint reset: expected ${JSON.stringify(checkpoint.checkpointId)}, received ${JSON.stringify(checkpointId)}`,
+        );
+      }
+      if (checkpoint.status === "consumed") {
+        throw new Error(`checkpoint ${JSON.stringify(checkpointId)} is already consumed`);
+      }
+      if (checkpoint.status !== "waiting" && checkpoint.status !== "resuming") {
+        throw new Error(
+          `checkpoint ${JSON.stringify(checkpointId)} status ${checkpoint.status} cannot be reset`,
+        );
+      }
+    };
+
+    const active = this.registry.get(runId);
+    const settlingExecution = active ? this.registry.getExecution(active) : undefined;
+    let executionPending = false;
+    if (settlingExecution) {
+      let settled = false;
+      void settlingExecution.then(
+        () => (settled = true),
+        () => (settled = true),
+      );
+      await Promise.resolve();
+      executionPending = !settled;
+    }
+
+    if (settlingExecution && executionPending) {
+      if (active?.lease && this.isCurrent(active)) {
+        if (!active.checkpoint) throw new Error("run has no durable checkpoint");
+        assertResettable(active.checkpoint);
+        const previousCheckpoint = active.checkpoint;
+        const previousStatus = active.status;
+        active.checkpoint = undefined;
+        if (active.status !== "aborted" && active.status !== "completed") {
+          active.status = "paused";
+        }
+        try {
+          this.persistRun(active, true);
+        } catch (error) {
+          active.checkpoint = previousCheckpoint;
+          active.status = previousStatus;
+          throw error;
+        }
+        return true;
+      }
+      if (!(await waitForPausedExecutionSettlement(settlingExecution))) {
+        throw new Error(`workflow run ${JSON.stringify(runId)} is still settling`);
+      }
+    }
+
+    const lease = this.persistence.acquireRunLease(runId);
+    if (!lease) throw new Error(`workflow run ${JSON.stringify(runId)} is busy`);
+    try {
+      const persisted = this.persistence.load(runId);
+      if (!persisted) throw new Error(`run ${JSON.stringify(runId)} not found`);
+      if (persisted.status === "running") {
+        throw new Error("cannot reset checkpoint while run is running");
+      }
+      if (persisted.status === "completed" || persisted.status === "aborted") {
+        throw new Error(`cannot reset checkpoint on terminal status ${persisted.status}`);
+      }
+      if (!persisted.checkpoint) {
+        throw new Error(`run ${JSON.stringify(runId)} has no durable checkpoint`);
+      }
+      assertResettable(persisted.checkpoint);
+      const callSites = persisted.checkpointCallSites;
+      const next: PersistedRunState = {
+        ...persisted,
+        status: "paused",
+        logs: [...(persisted.logs ?? []), `checkpoint reset id=${checkpointId}`],
+        checkpointCallSites: callSites,
+      };
+      delete next.checkpoint;
+      this.persistence.save(next);
+      if (active && this.isCurrent(active)) {
+        active.checkpoint = undefined;
+        if (active.status !== "aborted" && active.status !== "completed") {
+          active.status = "paused";
+        }
+      }
+      return true;
+    } finally {
+      this.persistence.releaseRunLease(lease);
+    }
+  }
+
   async resume(runId: string, opts?: WorkflowResumeOptions): Promise<boolean> {
     const active = this.registry.get(runId);
     if (active?.status === "running" || active?.status === "aborted") return false;
@@ -645,6 +770,26 @@ export class WorkflowManager extends EventEmitter {
 
     const persisted = this.persistence.load(runId);
     const resumeCheckpoint = persisted?.checkpoint;
+
+    // —— forceLiveFrom 前置（MF1-A / MF2-N3 / 与 HITL 互斥）——
+    if (opts?.forceLiveFrom !== undefined) {
+      if (opts.persistForceLiveFrom === true) {
+        throw new Error(
+          "persistForceLiveFrom is not supported in MVP; omit it or pass false (sticky lower-bound not implemented)",
+        );
+      }
+      if (opts.checkpointId !== undefined) {
+        throw new Error(
+          "forceLiveFrom cannot be combined with checkpointId (HITL attach); clear HITL first, then rerun",
+        );
+      }
+      if (resumeCheckpoint && !checkpointIsSettled(resumeCheckpoint)) {
+        throw new Error(
+          `forceLiveFrom is not allowed while checkpoint ${JSON.stringify(resumeCheckpoint.checkpointId)} is ${resumeCheckpoint.status}; finish HITL (attach+resume) or abort first`,
+        );
+      }
+    }
+
     if (opts?.checkpointId !== undefined) {
       // 与 attachCheckpointResponse() 同一对文案：存在性 + id 一致性。
       requireResumableCheckpoint(persisted, opts.checkpointId);
@@ -710,6 +855,50 @@ export class WorkflowManager extends EventEmitter {
       return false;
     }
 
+    // journal 先读：forceLive 解析（H1）依赖 maxObserved，且必须在标 running / 落盘之前完成，
+    // 否则解析失败会把 paused 跑写成 running。
+    const journalRecovery = recoverJournal({
+      runId,
+      sidecarEntries: this.persistence.readJournal(runId),
+      sidecarPath: this.persistence.journalSidecarPath(runId),
+      sidecarCount: persisted.journalSidecarCount,
+    });
+
+    let forceLiveFromIndex: number | undefined;
+    let forceLiveFromRunId: string | undefined;
+    let forceLiveLog: string | undefined;
+    if (opts?.forceLiveFrom !== undefined) {
+      try {
+        const sites = new Map<string, CheckpointCallSite>();
+        for (const [id, site] of Object.entries(persisted.checkpointCallSites ?? {})) {
+          sites.set(id, site);
+        }
+        if (
+          resumeCheckpoint &&
+          typeof resumeCheckpoint.callIndex === "number" &&
+          typeof resumeCheckpoint.frameRunId === "string"
+        ) {
+          sites.set(resumeCheckpoint.checkpointId, {
+            runId: resumeCheckpoint.frameRunId,
+            callIndex: resumeCheckpoint.callIndex,
+          });
+        }
+        const resolved = resolveForceLiveFrom(opts.forceLiveFrom, {
+          topRunId: runId,
+          knownRunIds: collectKnownRunIds(runId, journalRecovery.entries),
+          maxIndexByRunId: buildMaxIndexByRunId(runId, journalRecovery.entries),
+          checkpointSites: sites,
+          hasUnsettledCheckpoint: false, // 前置已拒
+        });
+        forceLiveFromIndex = resolved.forceLiveFromIndex;
+        forceLiveFromRunId = resolved.forceLiveFromRunId;
+        forceLiveLog = `forceLiveFrom ${resolved.source} runId=${resolved.forceLiveFromRunId} index=${resolved.forceLiveFromIndex}`;
+      } catch (error) {
+        this.persistence.releaseRunLease(lease);
+        throw error;
+      }
+    }
+
     const managed = buildResumedRun({
       runId,
       persisted,
@@ -721,16 +910,13 @@ export class WorkflowManager extends EventEmitter {
       defaults: this.runDefaults(),
     });
     this.registry.set(runId, managed);
-    // journal 只住追加式侧文件：读出来即是完整的重放缓存。
-    const journalRecovery = recoverJournal({
-      runId,
-      sidecarEntries: this.persistence.readJournal(runId),
-      sidecarPath: this.persistence.journalSidecarPath(runId),
-      sidecarCount: persisted.journalSidecarCount,
-    });
     if (journalRecovery.warning) {
       managed.snapshot.logs.push(journalRecovery.warning);
       this.emit("log", { runId, message: journalRecovery.warning });
+    }
+    if (forceLiveLog) {
+      managed.snapshot.logs.push(forceLiveLog);
+      this.emit("log", { runId, message: forceLiveLog });
     }
     // 内存里的 journal 取侧文件读出的条目：计数哨兵要从这里起算，
     // 否则下一次 save 会少报应当有多少条。
@@ -740,6 +926,7 @@ export class WorkflowManager extends EventEmitter {
     this.persistRun(managed);
 
     const resumeJournal = buildResumeJournal(runId, journalRecovery.entries);
+
     this.emit("resumed", { runId });
     // 在后台运行，executeRun 记录受管运行上的状态/错误。
     // initialTokenUsage 用暂停时持久化的总量初始化全新 SharedRuntime.spent
@@ -756,6 +943,8 @@ export class WorkflowManager extends EventEmitter {
       // 认领持久化的阶段子预算基线，让阶段天花板跨这次恢复累计生效
       // 初值在盘上没记过表时为 undefined，合成本行0。
       initialPhaseBudgets: persisted?.phaseBudgets,
+      forceLiveFromIndex,
+      forceLiveFromRunId,
     });
     this.registry.setExecution(managed, execution);
     void execution.catch(() => {});
@@ -983,6 +1172,126 @@ export class WorkflowManager extends EventEmitter {
       if (managed) managed.autoResumeAttempts = attempts;
     } finally {
       this.persistence.releaseRunLease(lease);
+    }
+  }
+
+  /**
+   * 列出该 run 相关的 worktree（清理面板）。fs-slug-only 不可删；可删靠 log/persist。
+   */
+  async listRunWorktrees(runId: string): Promise<ListRunWorktreesResult> {
+    const run = this.resolveRunForWorktrees(runId);
+    if (!run) {
+      return { ok: false, reason: "run-not-found", rows: [] };
+    }
+    return listRunWorktreesImpl({
+      runId,
+      run,
+      allRuns: this.listAllRuns(),
+      managerCwd: this.config.cwd,
+      persistedWorktrees: run.worktrees ?? [],
+    });
+  }
+
+  /**
+   * 删除用户勾选且 deletable 的 worktree。未知/heuristic path → 整批 fail-closed。
+   * 成功删除的 path 从 persist `worktrees[]` 移除（L-M2）。
+   */
+  async cleanupRunWorktrees(
+    runId: string,
+    paths: string[],
+    opts?: { confirm?: (message: string) => Promise<boolean> },
+  ): Promise<CleanupRunWorktreesResult> {
+    const run = this.resolveRunForWorktrees(runId);
+    if (!run) {
+      return { ok: false, reason: "run-not-found", deleted: [], failed: [] };
+    }
+    const result = await cleanupRunWorktreesImpl(
+      {
+        runId,
+        run,
+        allRuns: this.listAllRuns(),
+        managerCwd: this.config.cwd,
+        persistedWorktrees: run.worktrees ?? [],
+      },
+      paths,
+      opts,
+    );
+    if (result.ok && result.deleted.length) {
+      this.prunePersistedWorktrees(runId, result.deleted);
+    }
+    return result;
+  }
+
+  /**
+   * 合并勾选且 mergeable 的 pi/wf 分支进主仓当前 HEAD（--no-ff）。
+   * 无 confirm → 调用方应 fail-closed；未知/不可并 path → 整批拒绝。
+   */
+  async mergeRunWorktrees(
+    runId: string,
+    paths: string[],
+    opts?: { confirm?: (message: string) => Promise<boolean>; cleanupAfter?: boolean },
+  ): Promise<MergeRunWorktreesResult> {
+    const run = this.resolveRunForWorktrees(runId);
+    if (!run) {
+      return { ok: false, reason: "run-not-found", merged: [] };
+    }
+    const result = await mergeRunWorktreesImpl(
+      {
+        runId,
+        run,
+        allRuns: this.listAllRuns(),
+        managerCwd: this.config.cwd,
+        persistedWorktrees: run.worktrees ?? [],
+      },
+      paths,
+      opts,
+    );
+    if (result.ok && result.cleaned && result.cleaned.ok && result.cleaned.deleted.length) {
+      this.prunePersistedWorktrees(runId, result.cleaned.deleted);
+    }
+    return result;
+  }
+
+  private resolveRunForWorktrees(runId: string) {
+    return (
+      this.listAllRuns().find((r) => r.runId === runId) ??
+      (() => {
+        const live = this.registry.get(runId);
+        return live ? buildPersistedRunState(live, live.startedAt) : undefined;
+      })()
+    );
+  }
+
+  /** 删树成功后从 live/磁盘 `worktrees[]` 移除对应 path（deleted 为 realpath）。 */
+  private prunePersistedWorktrees(runId: string, deletedReals: readonly string[]): void {
+    const drop = new Set(deletedReals);
+    const matches = (stored: string): boolean => {
+      if (drop.has(stored)) return true;
+      try {
+        return drop.has(realpathSync(stored));
+      } catch {
+        return false;
+      }
+    };
+    const live = this.registry.get(runId);
+    if (live) {
+      live.worktrees = live.worktrees.filter((w) => !matches(w.path));
+      try {
+        this.persistRun(live);
+      } catch {
+        /* ignore */
+      }
+      return;
+    }
+    const loaded = this.persistence.load(runId);
+    if (!loaded?.worktrees?.length) return;
+    const next = loaded.worktrees.filter((w) => !matches(w.path));
+    if (next.length === loaded.worktrees.length) return;
+    loaded.worktrees = next.length ? next : undefined;
+    try {
+      this.persistence.save(loaded);
+    } catch {
+      /* ignore */
     }
   }
 }

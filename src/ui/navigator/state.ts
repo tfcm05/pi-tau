@@ -12,6 +12,7 @@ import type {
   ViewKind,
   VisibleNavigatorItem,
 } from "./types.js";
+import type { WorktreeCleanupRow } from "../../manager/worktree-cleanup.js";
 
 /** 导航状态机。runs 面板的选择是条目身份；cursor 只是该身份的渲染位置。 */
 type StackFrame = {
@@ -25,7 +26,7 @@ type StackFrame = {
   selected?: ItemIdentity;
 };
 
-export type ConfirmKind = "pause" | "stop" | "deleteSaved";
+export type ConfirmKind = "pause" | "stop" | "deleteSaved" | "deleteRun";
 type ConfirmationContext = {
   kind: ViewKind;
   runId?: string;
@@ -52,6 +53,19 @@ export class NavigatorState {
   scroll = 0;
   tailing = false;
   pagerOpen = false;
+  /** worktree 清理面板行（mode === worktreeCleanup） */
+  worktreeRows: WorktreeCleanupRow[] = [];
+  worktreeRunId?: string;
+  worktreeSealHint = "";
+  worktreeMessage = "";
+  /** 只读 sidecar pager（mode === filePager） */
+  filePager?: {
+    runId: string;
+    kind: "log" | "policy" | "sealedPolicy";
+    title: string;
+    lines: string[];
+    scroll: number;
+  };
   private pageSize = 1;
   private top(): StackFrame {
     return this.stack[this.stack.length - 1];
@@ -236,13 +250,14 @@ export class NavigatorState {
     }
     return false;
   }
-  /** P1 Studio：进入该 run 的时间轴视图。 */
-  enterTimeline(runId: string): void {
+  /** P1 Studio：进入该 run 的时间轴视图；可把光标/滚动落到失败行。 */
+  enterTimeline(runId: string, opts?: { cursor?: number; scroll?: number }): void {
     this.cancelConfirmation();
-    this.scroll = 0;
     this.tailing = false;
     this.pagerOpen = false;
-    this.stack.push({ kind: "timeline", cursor: 0, runId });
+    const cursor = Math.max(0, opts?.cursor ?? 0);
+    this.scroll = Math.max(0, opts?.scroll ?? 0);
+    this.stack.push({ kind: "timeline", cursor, runId });
   }
 
   back(): boolean {
@@ -402,6 +417,84 @@ export class NavigatorState {
     // 下钻视图绑定的是不可变的帧 runId，而不是 runs 的选择。
     return pending.target.kind === "run" && pending.target.runId === this.runId ? pending.target : undefined;
   }
+
+  beginWorktreeCleanup(runId: string, rows: WorktreeCleanupRow[], sealHint: string, message = ""): void {
+    this.cancelConfirmation();
+    this.worktreeRunId = runId;
+    this.worktreeRows = rows.map((r) => ({ ...r, selected: false }));
+    this.worktreeSealHint = sealHint;
+    this.worktreeMessage = message;
+    this.mode = "worktreeCleanup";
+    this.cursor = 0;
+  }
+
+  exitWorktreeCleanup(): void {
+    if (this.mode === "worktreeCleanup") this.mode = "browse";
+    this.worktreeRows = [];
+    this.worktreeRunId = undefined;
+    this.worktreeSealHint = "";
+    this.worktreeMessage = "";
+  }
+
+  toggleWorktreeSelection(): boolean {
+    if (this.mode !== "worktreeCleanup") return false;
+    const row = this.worktreeRows[this.cursor];
+    if (!row || !row.deletable) return false;
+    row.selected = !row.selected;
+    return true;
+  }
+
+  selectedWorktreePaths(): string[] {
+    return this.worktreeRows.filter((r) => r.selected && r.deletable).map((r) => r.path);
+  }
+  selectedMergeableWorktreePaths(): string[] {
+    return this.worktreeRows.filter((r) => r.selected && r.mergeable).map((r) => r.path);
+  }
+
+  moveWorktree(delta: number): void {
+    if (this.mode !== "worktreeCleanup") return;
+    const n = this.worktreeRows.length;
+    if (n <= 0) return;
+    const top = this.top();
+    top.cursor = (top.cursor + delta + n) % n;
+  }
+  beginFilePager(input: {
+    runId: string;
+    kind: "log" | "policy" | "sealedPolicy";
+    title: string;
+    lines: string[];
+  }): void {
+    this.cancelConfirmation();
+    this.exitWorktreeCleanup();
+    this.filePager = {
+      runId: input.runId,
+      kind: input.kind,
+      title: input.title,
+      lines: input.lines,
+      scroll: 0,
+    };
+    this.mode = "filePager";
+  }
+
+  exitFilePager(): void {
+    if (this.mode === "filePager") this.mode = "browse";
+    this.filePager = undefined;
+  }
+
+  scrollFilePager(delta: number, pageSize: number): void {
+    if (this.mode !== "filePager" || !this.filePager) return;
+    const n = this.filePager.lines.length;
+    const maxScroll = Math.max(0, n - Math.max(1, pageSize));
+    this.filePager.scroll = Math.max(0, Math.min(maxScroll, this.filePager.scroll + delta));
+  }
+
+  jumpFilePager(edge: "start" | "end", pageSize: number): void {
+    if (this.mode !== "filePager" || !this.filePager) return;
+    const n = this.filePager.lines.length;
+    const maxScroll = Math.max(0, n - Math.max(1, pageSize));
+    this.filePager.scroll = edge === "start" ? 0 : maxScroll;
+  }
+
   cancelConfirmation(): void {
     if (this.mode === "confirm") this.mode = "browse";
     this.pending = undefined;

@@ -10,7 +10,7 @@
 
 import type { MarkdownTheme } from "@earendil-works/pi-tui";
 import type { ThemeLike } from "../display/index.js";
-import { fmtCost, fmtTokenSegment } from "../display/index.js";
+import { fmtCostBudget, fmtTokenSegment } from "../display/index.js";
 import { sameIdentity } from "./identity.js";
 import { asText, shortModel, type NavigatorModel } from "./model.js";
 import { pad, scrollWindow } from "./render-frame.js";
@@ -23,6 +23,7 @@ import {
 } from "./render-text.js";
 import type { NavigatorState } from "./state.js";
 import type { NavigatorSnapshot } from "./types.js";
+import { formatGateCostDetailLines } from "./visibility-annotate.js";
 
 /** 运行状态图标。 */
 const STATUS_ICON: Record<string, string> = {
@@ -138,13 +139,18 @@ export function renderRunsView(ctx: ViewContext): NavigatorSnapshot {
       const row = item.row;
       const icon = STATUS_ICON[row.status] ?? "?";
       const tok = fmtTokenSegment(row, pad);
-      const meta = [`${row.done}/${row.total}`, tok, row.cost > 0 ? fmtCost(row.cost) : ""]
-        .filter(Boolean)
-        .join(" · ");
+      const costBit = fmtCostBudget(row.cost, row.costBudget);
+      const meta = [`${row.done}/${row.total}`, tok, costBit].filter(Boolean).join(" · ");
       const deniedTag = row.policyDenied
         ? theme.fg("error", ` ⛔ denied${row.deniedCardId ? `[${row.deniedCardId}]` : ""}`)
         : "";
-      lines.push(sel(i, `${icon} ${row.name}  ${dim(`${row.runId} · ${row.status} · ${meta}`)}${deniedTag}`));
+      const planBit = row.planRefLabel ?? "";
+      lines.push(
+        sel(i, `${icon} ${row.name}  ${dim(`${row.runId} · ${row.status} · ${meta}`)}${planBit}${deniedTag}`),
+      );
+      if (row.failSummary) {
+        lines.push(sel(i, theme.fg("error", `    ${row.failSummary}`)));
+      }
     } else {
       const workflow = item.workflow;
       const loc = workflow.location === "user" ? "~" : ".";
@@ -164,6 +170,24 @@ export function renderDetailView(ctx: ViewContext): void {
   if (runId === undefined || agentId == null) return;
   const a = model.agentDetail(runId, agentId);
   lines.push(theme.bold(a ? asText(a.label) : "agent"));
+  // 失败条：error agent 或 run 级 failed
+  {
+    const runStatus = model.runStatus(runId);
+    if (a && (a.status === "error" || runStatus === "failed" || runStatus === "aborted")) {
+      const bits = ["失败"];
+      if (a.errorCode) bits.push(asText(a.errorCode));
+      if (a.callId) bits.push(asText(a.callId));
+      const err = a.error ? asText(a.error) : "";
+      let banner = bits.join(" · ");
+      if (err) banner += ` — ${err.length > 80 ? `${err.slice(0, 79)}…` : err}`;
+      lines.push(theme.fg("error", banner));
+      if (runStatus === "failed" && a.status === "error" && a.callId) {
+        lines.push(dim("R 从该步重跑（不是小写 r 重启）"));
+      } else if (runStatus === "aborted") {
+        lines.push(dim("已中止不可 R；可用小写 r 新开"));
+      }
+    }
+  }
   if (a) {
     // 在 wrap() 之前强制转换每个动态值：非字符串 prompt 在活跃
     // 运行中也触手可及——模型写的脚本里的 agent(42) 从不经过类型检查——
@@ -186,6 +210,11 @@ export function renderDetailView(ctx: ViewContext): void {
       if (a.error) body.push(dim("错误：") + asText(a.error));
       if (a.errorCode) {
         body.push(`${dim("错误码：")}${asText(a.errorCode)}${a.recoverable ? "（可恢复）" : ""}`);
+      }
+      for (const line of formatGateCostDetailLines(a)) {
+        const idx = line.indexOf("：");
+        if (idx >= 0) body.push(dim(line.slice(0, idx + 1)) + line.slice(idx + 1));
+        else body.push(line);
       }
       body.push("", theme.fg("accent", theme.bold("提示：")));
       body.push(...renderMarkdownLines(asText(a.prompt ?? ""), width, markdownTheme, renderCache));
@@ -211,6 +240,11 @@ export function renderDetailView(ctx: ViewContext): void {
       if (a.error) body.push(dim("错误：") + asText(a.error));
       if (a.errorCode) {
         body.push(`${dim("错误码：")}${asText(a.errorCode)}${a.recoverable ? "（可恢复）" : ""}`);
+      }
+      for (const line of formatGateCostDetailLines(a)) {
+        const idx = line.indexOf("：");
+        if (idx >= 0) body.push(dim(line.slice(0, idx + 1)) + line.slice(idx + 1));
+        else body.push(line);
       }
       body.push("", theme.fg("accent", theme.bold("提示：")));
       const promptLines = renderMarkdownLines(asText(a.prompt ?? ""), width, markdownTheme, renderCache);
@@ -260,7 +294,7 @@ export function renderTimelineView(ctx: ViewContext): void {
   if (!runId) return;
   const studio = model.studio(runId);
   lines.push(theme.bold(`Studio 时间轴 · ${studio?.name ?? runId}`));
-  lines.push(dim("DW journal 投影（非 Pi ctx.fork）。f = Fork-from-journal（resume prefix）。"));
+  lines.push(dim("DW journal 投影（非 Pi ctx.fork）。f = Fork-from-journal；r = 从这里重跑（force live）。"));
   if (!studio) {
     lines.push(dim("  无数据。"));
     return;
@@ -269,25 +303,26 @@ export function renderTimelineView(ctx: ViewContext): void {
     lines.push(theme.fg("warning", "  ⚠ 存在未校验 / 缺 HMAC 的 policy.denied 行"));
   }
   const body: string[] = [];
-  for (const entry of studio.timeline) {
+  studio.timeline.forEach((entry, i) => {
+    const mark = i === state.cursor ? "▸" : " ";
     if (entry.kind === "policy.denied") {
       // Verified sidecar only — true provenance red bar.
-      body.push(theme.fg("error", `⛔ ${entry.label}`));
-      if (entry.cardId) body.push(theme.fg("error", `   cardId=${entry.cardId} taskKey=${entry.taskKey ?? "?"}`));
-      continue;
+      body.push(theme.fg("error", `${mark}⛔ ${entry.label}`));
+      if (entry.cardId) body.push(theme.fg("error", `    cardId=${entry.cardId} taskKey=${entry.taskKey ?? "?"}`));
+      return;
     }
     if (entry.kind === "policy.denied.claim") {
       const hmac = entry.hmacStatus ? dim(` · hmac=${entry.hmacStatus}`) : "";
-      body.push(theme.fg("warning", `⚠ claim ${entry.label}${hmac}`));
-      if (entry.cardId) body.push(theme.fg("warning", `   cardId=${entry.cardId} taskKey=${entry.taskKey ?? "?"}`));
-      continue;
+      body.push(theme.fg("warning", `${mark}⚠ claim ${entry.label}${hmac}`));
+      if (entry.cardId) body.push(theme.fg("warning", `    cardId=${entry.cardId} taskKey=${entry.taskKey ?? "?"}`));
+      return;
     }
     const cost = entry.cost != null && entry.cost > 0 ? dim(` · $${entry.cost.toFixed(4)}`) : "";
     const tok = entry.tokens != null ? dim(` · ${entry.tokens} tok`) : "";
     const prefix =
       entry.kind === "replayed" ? "↺ " : entry.kind === "fresh" ? "◆ " : entry.kind === "phase" ? "▸ " : "· ";
-    body.push(`${prefix}${entry.label}${tok}${cost}`);
-  }
+    body.push(`${mark}${prefix}${entry.label}${tok}${cost}`);
+  });
   if (!body.length) body.push(dim("  （空时间轴）"));
   pushScrollable(ctx, body);
 }

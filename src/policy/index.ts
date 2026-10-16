@@ -24,6 +24,7 @@ export {
 export {
   runArtifactDir,
   sealedPolicyPath,
+  safePolicyFileStem,
   writeSealedPolicy,
   readSealedPolicy,
   sealedPolicyExists,
@@ -38,7 +39,12 @@ export {
   findPolicy,
   capsuleArgsPointer,
   assertValidCapsuleId,
+  listCapsuleFiles,
+  findOrphanCapsuleIds,
   type IssueCapsuleInput,
+  type CapsuleFileRow,
+  type FindOrphanCapsuleIdsOpts,
+  type FindOrphanCapsuleIdsResult,
 } from "./capsule.js";
 export {
   runWithPolicySeal,
@@ -146,3 +152,10 @@ export {
   type ToolSandboxContext,
 } from "./tool-sandbox.js";
 export { loadVerifiedSealedPolicy, type VerifiedSealedPolicy } from "./decide.js";
+
+export {
+  listDockerSandboxContainers,
+  DOCKER_SANDBOX_LABEL_FILTER,
+  DOCKER_SANDBOX_PS_FORMAT,
+  type DockerSandboxListResult,
+} from "./docker-diagnose.js";

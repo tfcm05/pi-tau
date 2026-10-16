@@ -41,6 +41,16 @@ import {
 } from "./render.js";
 import { NavigatorState, type ConfirmKind } from "./state.js";
 import type { ItemIdentity } from "./types.js";
+import { confirmAndForceLiveFrom } from "./force-live-confirm.js";
+import { openRunSidecarFile, openSealedPolicyFile, resolveSealedPolicyTaskKey } from "./file-pager.js";
+import {
+  ABORTED_RERUN_NOTIFY,
+  formatFailSummaryLine,
+  resolveFailedForceLiveTarget,
+  resolveFailedForceLiveTargetForView,
+  rerunFromFailedGate,
+} from "./fail-target.js";
+import { indexOfFailedTimelineTarget, timelineBodyOffset } from "./studio.js";
 
 export interface NavigatorOptions {
   storage?: WorkflowStorage;
@@ -167,6 +177,10 @@ export function openWorkflowNavigator(
                 return;
               }
               ui.notify(manager.stop(target.runId) ? `已停止 ${target.runId}` : `无法停止 ${target.runId}`, "info");
+            } else if (action === "deleteRun") {
+              const ok = manager.deleteRun(target.runId);
+              ui.notify(ok ? `已删除 ${target.runId}` : `无法删除 ${target.runId}`, ok ? "info" : "warning");
+              if (ok && state.runId === target.runId) state.back();
             }
             return;
           }
@@ -229,12 +243,195 @@ export function openWorkflowNavigator(
             const pendingAction = state.confirmationAction;
             const action: ConfirmKind | undefined =
               (pendingAction === "pause" && key === "p") ||
+              (pendingAction === "deleteRun" && key === "d") ||
               ((pendingAction === "stop" || pendingAction === "deleteSaved") && key === "x")
                 ? pendingAction
                 : undefined;
             const target = action ? state.confirm(action, snapshot()) : undefined;
             if (target && action) executeConfirmed(action, target);
             else state.cancelConfirmation();
+            rerender();
+            return;
+          }
+
+          if (state.mode === "worktreeCleanup") {
+            if (key === "escape" || key === "esc" || key === "left" || key === "q") {
+              state.exitWorktreeCleanup();
+              rerender();
+              return;
+            }
+            if (key === "up" || key === "k") {
+              state.moveWorktree(-1);
+              rerender();
+              return;
+            }
+            if (key === "down" || key === "j") {
+              state.moveWorktree(1);
+              rerender();
+              return;
+            }
+            if (key === "space") {
+              if (!state.toggleWorktreeSelection()) {
+                ui.notify("该行不可勾选删除（仅靠猜测 / 占用 / 运行中）", "warning");
+              }
+              rerender();
+              return;
+            }
+            if (key === "enter" || key === "return" || key === "d") {
+              const paths = state.selectedWorktreePaths();
+              const runId = state.worktreeRunId;
+              if (!runId) {
+                state.exitWorktreeCleanup();
+                rerender();
+                return;
+              }
+              if (!paths.length) {
+                ui.notify("未勾选可删项（默认全保留；Space 勾选可删行）", "info");
+                rerender();
+                return;
+              }
+              // M1：导航器路径必须二次确认；无 ui.confirm 则 fail-closed，不调 cleanup。
+              if (typeof ui.confirm !== "function") {
+                ui.notify("无法确认删除（宿主未提供确认框）；已取消", "warning");
+                rerender();
+                return;
+              }
+              const mgr = opts.getManager?.() ?? manager;
+              const confirmFn = async (message: string) =>
+                Boolean(await ui.confirm!("清理 worktree", message));
+              try {
+                const result = await mgr.cleanupRunWorktrees(runId, paths, { confirm: confirmFn });
+                if (!result.ok) {
+                  ui.notify(
+                    result.reason === "cancelled"
+                      ? "已取消清理"
+                      : `清理未执行：${result.reason}`,
+                    result.reason === "cancelled" ? "info" : "warning",
+                  );
+                } else {
+                  const skipped = result.failed.length
+                    ? `；跳过 ${result.failed.length}：${result.failed.map((f) => f.reason).join(",")}`
+                    : "";
+                  ui.notify(`已删除 ${result.deleted.length} 棵 worktree${skipped}`, "info");
+                  // 刷新列表
+                  const listed = await mgr.listRunWorktrees(runId);
+                  if (listed.ok) {
+                    state.beginWorktreeCleanup(
+                      runId,
+                      listed.rows,
+                      listed.lexicalSeal || listed.sealReal,
+                      listed.rows.length ? "" : "（无残留）",
+                    );
+                  } else {
+                    state.exitWorktreeCleanup();
+                  }
+                }
+              } catch (error) {
+                ui.notify(`清理失败：${error instanceof Error ? error.message : error}`, "error");
+              }
+              rerender();
+              return;
+            }
+            if (key === "m") {
+              // M1：合并勾选且 mergeable 的 pi/wf 分支进当前 HEAD
+              const paths = state.selectedMergeableWorktreePaths();
+              const runId = state.worktreeRunId;
+              if (!runId) {
+                state.exitWorktreeCleanup();
+                rerender();
+                return;
+              }
+              if (!paths.length) {
+                ui.notify("未勾选可并项（需日志旁证 + pi/wf 分支；Space 勾选）", "info");
+                rerender();
+                return;
+              }
+              if (typeof ui.confirm !== "function") {
+                ui.notify("无法确认合并（宿主未提供确认框）；已取消", "warning");
+                rerender();
+                return;
+              }
+              const mgr = opts.getManager?.() ?? manager;
+              const confirmFn = async (message: string) =>
+                Boolean(await ui.confirm!("合并 worktree 分支", message));
+              try {
+                const result = await mgr.mergeRunWorktrees(runId, paths, {
+                  confirm: confirmFn,
+                  cleanupAfter: false,
+                });
+                if (!result.ok) {
+                  const failBit = result.failed
+                    ? `：${result.failed.code} ${result.failed.detail}`
+                    : "";
+                  ui.notify(
+                    result.reason === "cancelled"
+                      ? "已取消合并"
+                      : `合并未完成（${result.reason}${failBit}）；已成功 ${result.merged.length} 个不回滚`,
+                    result.reason === "cancelled" ? "info" : "warning",
+                  );
+                } else {
+                  ui.notify(
+                    `已合并 ${result.merged.length} 个分支进当前检出（--no-ff；未自动清理）`,
+                    "info",
+                  );
+                }
+                const listed = await mgr.listRunWorktrees(runId);
+                if (listed.ok) {
+                  state.beginWorktreeCleanup(
+                    runId,
+                    listed.rows,
+                    listed.lexicalSeal || listed.sealReal,
+                    listed.rows.length ? "" : "（无残留）",
+                  );
+                }
+              } catch (error) {
+                ui.notify(`合并失败：${error instanceof Error ? error.message : error}`, "error");
+              }
+              rerender();
+              return;
+            }
+            return;
+          }
+
+          if (state.mode === "filePager") {
+            // M1：仅滚动与 esc/left；显式忽略 d/r/R/f/w/x/p/s/T 等副作用键
+            const pageSize = Math.max(1, (tui.terminal?.rows ?? 24) - 10);
+            if (key === "escape" || key === "esc" || key === "left") {
+              state.exitFilePager();
+              rerender();
+              return;
+            }
+            if (key === "up" || key === "k") {
+              state.scrollFilePager(-1, pageSize);
+              rerender();
+              return;
+            }
+            if (key === "down" || key === "j") {
+              state.scrollFilePager(1, pageSize);
+              rerender();
+              return;
+            }
+            if (key === "pageUp" || key === "ctrl+u" || key === "ctrl+b") {
+              state.scrollFilePager(-pageSize, pageSize);
+              rerender();
+              return;
+            }
+            if (key === "pageDown" || key === "ctrl+d" || key === "ctrl+f" || key === "space") {
+              state.scrollFilePager(pageSize, pageSize);
+              rerender();
+              return;
+            }
+            if (key === "home" || key === "g") {
+              state.jumpFilePager("start", pageSize);
+              rerender();
+              return;
+            }
+            if (key === "end" || key === "G" || key === "shift+g") {
+              state.jumpFilePager("end", pageSize);
+              rerender();
+              return;
+            }
+            // 忽略：d r R f w x p s T y q enter 等 — 不调 deleteRun/resume/cleanup/fork/开策略
             rerender();
             return;
           }
@@ -287,6 +484,11 @@ export function openWorkflowNavigator(
               if (workflow) state.beginConfirmation("deleteSaved", savedIdentity(workflow), snapshot());
               break;
             }
+            case "deleteRun": {
+              const runId = state.activeRunId(model, snapshot()) ?? state.runId;
+              if (runId) state.beginConfirmation("deleteRun", { kind: "run", runId }, snapshot());
+              break;
+            }
             case "pause": {
               const runId = state.activeRunId(model, snapshot());
               if (runId) state.beginConfirmation("pause", { kind: "run", runId }, snapshot());
@@ -300,18 +502,33 @@ export function openWorkflowNavigator(
             case "restart": {
               const id = state.activeRunId(model, snapshot());
               const run = id ? manager.listRuns().find((candidate) => candidate.runId === id) : undefined;
-              if (!run?.script)
+              if (!run?.script) {
                 ui.notify(id ? `无法重启 ${id}（未保存脚本）` : "未选择可重启的运行", "warning");
-              else {
-                try {
-                  const { runId: newId } = manager.startInBackground(run.script, run.args);
-                  ui.notify(`已重启 ${run.workflowName || "workflow"}（新运行 ID：${newId}）`, "info");
-                } catch (error) {
-                  ui.notify(
-                    `重启 ${run.workflowName || "workflow"} 失败：${error instanceof Error ? error.message : error}`,
-                    "error",
-                  );
-                }
+                break;
+              }
+              // S1：与 f/R 一致——无 confirm → fail-closed，避免误触烧 token
+              if (typeof ui.confirm !== "function") {
+                ui.notify("无法确认重启（宿主未提供确认框）；已取消", "warning");
+                break;
+              }
+              const ok = Boolean(
+                await ui.confirm(
+                  "重启运行",
+                  `确认新开 run（新 runId）？来源 ${id} · ${run.workflowName || "workflow"}`,
+                ),
+              );
+              if (!ok) {
+                ui.notify("已取消重启", "info");
+                break;
+              }
+              try {
+                const { runId: newId } = manager.startInBackground(run.script, run.args);
+                ui.notify(`已重启 ${run.workflowName || "workflow"}（新运行 ID：${newId}）`, "info");
+              } catch (error) {
+                ui.notify(
+                  `重启 ${run.workflowName || "workflow"} 失败：${error instanceof Error ? error.message : error}`,
+                  "error",
+                );
               }
               break;
             }
@@ -347,8 +564,40 @@ export function openWorkflowNavigator(
             }
             case "timeline": {
               const id = state.activeRunId(model, snapshot()) ?? state.runId;
-              if (!id) ui.notify("未选择运行，无法打开时间轴", "warning");
-              else state.enterTimeline(id);
+              if (!id) {
+                ui.notify("未选择运行，无法打开时间轴", "warning");
+                break;
+              }
+              // M6：滚到与 resolveFailedForceLiveTarget 同 callId 的行；找不到 → 0
+              const studio = model.studio(id);
+              let cursor = 0;
+              let scroll = 0;
+              if (studio?.timeline?.length) {
+                const run = manager.listRuns().find((r) => r.runId === id);
+                const live = manager.getRun(id);
+                const liveAgents = live
+                  ? Array.isArray(live.snapshot.agents)
+                    ? live.snapshot.agents
+                    : []
+                  : undefined;
+                const target = run
+                  ? resolveFailedForceLiveTarget(
+                      {
+                        runId: run.runId,
+                        error: run.error,
+                        errorCode: run.errorCode,
+                        agents: run.agents,
+                      },
+                      liveAgents,
+                    )
+                  : undefined;
+                const idx = indexOfFailedTimelineTarget(studio.timeline, target?.callId);
+                if (idx >= 0) {
+                  cursor = idx;
+                  scroll = timelineBodyOffset(studio.timeline, idx);
+                }
+              }
+              state.enterTimeline(id, { cursor, scroll });
               break;
             }
             case "forkJournal": {
@@ -359,23 +608,23 @@ export function openWorkflowNavigator(
                 ui.notify(id ? `无法 Fork ${id}（无脚本）` : "未选择可 Fork 的运行", "warning");
                 break;
               }
-              // M4：误触 f 会重启跑——先确认是否 Fork，再走 scriptRev confirm
-              if (typeof ui.confirm === "function") {
-                const forkOk = Boolean(
-                  await ui.confirm(
-                    "DW Fork-from-journal",
-                    `确认从 journal Fork 运行 ${id}？（resume prefix，非 Pi ctx.fork）`,
-                  ),
-                );
-                if (!forkOk) {
-                  ui.notify("已取消 Fork", "info");
-                  break;
-                }
+              // M6/A8：与 r/R/d/w 一致——无 ui.confirm → fail-closed，不调 resume
+              if (typeof ui.confirm !== "function") {
+                ui.notify("无法确认 Fork（宿主未提供确认框）；已取消", "warning");
+                break;
               }
-              const uiConfirm =
-                typeof ui.confirm === "function"
-                  ? async (message: string) => Boolean(await ui.confirm!("DW Fork-from-journal", message))
-                  : undefined;
+              const forkOk = Boolean(
+                await ui.confirm(
+                  "DW Fork-from-journal",
+                  `确认从 journal Fork 运行 ${id}？（resume prefix，非 Pi ctx.fork）`,
+                ),
+              );
+              if (!forkOk) {
+                ui.notify("已取消 Fork", "info");
+                break;
+              }
+              const uiConfirm = async (message: string) =>
+                Boolean(await ui.confirm!("DW Fork-from-journal", message));
               try {
                 const ok = await manager.resume(id, {
                   script: run.script,
@@ -391,6 +640,272 @@ export function openWorkflowNavigator(
                 );
               } catch (error) {
                 ui.notify(`Fork 失败：${error instanceof Error ? error.message : error}`, "error");
+              }
+              break;
+            }
+            case "resetCheckpoint": {
+              // M8：清除未结算 HITL（≠ R/r forceLive）；无 ui.confirm → fail-closed
+              const id = state.activeRunId(model, snapshot()) ?? state.runId;
+              if (!id) {
+                ui.notify("未选择运行", "warning");
+                break;
+              }
+              const live = manager.getRun(id);
+              const run = manager.listRuns().find((candidate) => candidate.runId === id);
+              const status = live?.status ?? run?.status;
+              const cp = live?.checkpoint ?? run?.checkpoint;
+              const unsettled =
+                cp && (cp.status === "waiting" || cp.status === "resuming") ? cp : undefined;
+              if (status !== "paused" || !unsettled) {
+                ui.notify("当前无未结算人工闸可清除（仅 paused + waiting/resuming）", "warning");
+                break;
+              }
+              if (typeof ui.confirm !== "function") {
+                ui.notify("无法确认清除人工闸（宿主未提供确认框）；已取消", "warning");
+                break;
+              }
+              const uiConfirm = async (title: string, message: string) =>
+                Boolean(await ui.confirm!(title, message));
+              try {
+                const ok = await manager.resetCheckpoint(id, unsettled.checkpointId, {
+                  confirm: uiConfirm,
+                });
+                ui.notify(
+                  ok
+                    ? "人工闸已清除（保持 paused）；请重新 attach 或自行 resume"
+                    : "已取消清除人工闸",
+                  "info",
+                );
+              } catch (error) {
+                ui.notify(`清除人工闸失败：${error instanceof Error ? error.message : error}`, "error");
+              }
+              break;
+            }
+            case "rerunFrom": {
+              // 从时间轴选中行 forceLive（≠ fork / ≠ HITL 重答）；无 confirm → fail-closed
+              const id = state.activeRunId(model, snapshot()) ?? state.runId;
+              const studio = id ? model.studio(id) : undefined;
+              const entry = studio?.timeline[state.cursor];
+              const callId = entry?.callId;
+              const run = id ? manager.listRuns().find((candidate) => candidate.runId === id) : undefined;
+              if (!id || !callId) {
+                ui.notify(
+                  id ? "当前行无可重跑的 callId（请选中带 callId 的 agent 行）" : "未选择运行",
+                  "warning",
+                );
+                break;
+              }
+              const result = await confirmAndForceLiveFrom(
+                ui,
+                (runId, opts) => manager.resume(runId, opts),
+                {
+                  runId: id,
+                  callId,
+                  title: "从指定点重跑",
+                  cost: run?.tokenUsage?.cost,
+                },
+              );
+              if (result.ok) {
+                const mgr = opts.getManager?.() ?? manager;
+                try {
+                  const listed = await mgr.listRunWorktrees(id);
+                  if (listed.ok) {
+                    state.beginWorktreeCleanup(
+                      id,
+                      listed.rows,
+                      listed.lexicalSeal || listed.sealReal,
+                      listed.rows.length
+                        ? "重跑已启动；旧树默认保留，Space 勾选后 Enter/d 确认删除"
+                        : "重跑已启动；无相关 worktree",
+                    );
+                  }
+                } catch {
+                  // 列表失败不挡重跑结果通知
+                }
+              }
+              break;
+            }
+            case "rerunFromFailed": {
+              // 失败一键 R：仅 failed 露有效动作（H1-A）；与 timeline r 同确认流
+              const id = state.activeRunId(model, snapshot()) ?? state.runId;
+              if (!id) {
+                ui.notify("未选择运行", "warning");
+                break;
+              }
+              const run = manager.listRuns().find((candidate) => candidate.runId === id);
+              const live = manager.getRun(id);
+              const status = live?.status ?? run?.status;
+              const gate = rerunFromFailedGate(status);
+              if (gate === "aborted") {
+                ui.notify(ABORTED_RERUN_NOTIFY, "warning");
+                break;
+              }
+              if (gate === "missing") {
+                ui.notify("未找到运行", "warning");
+                break;
+              }
+              if (gate === "not-failed") {
+                ui.notify(`当前状态 ${status} 不能从失败步重跑（仅 failed）`, "warning");
+                break;
+              }
+              if (!run) {
+                ui.notify("未找到运行", "warning");
+                break;
+              }
+              const liveAgents = live
+                ? (Array.isArray(live.snapshot.agents) ? live.snapshot.agents : [])
+                : undefined;
+              const runPick = {
+                runId: run.runId,
+                error: run.error,
+                errorCode: run.errorCode,
+                agents: run.agents,
+              };
+              // preferred：detail / agents 用当前 agent；runs / phases 默认锚
+              let preferred: { callId?: string; agentId?: number } | undefined;
+              if (state.kind === "detail" && state.agentId != null) {
+                preferred = { agentId: state.agentId };
+              } else if (state.kind === "agents" && state.runId && state.phase) {
+                const rows = model.agents(state.runId, state.phase);
+                const row = rows[state.cursor];
+                if (row) preferred = { agentId: row.id };
+              }
+              const target = preferred
+                ? resolveFailedForceLiveTargetForView(runPick, liveAgents, preferred)
+                : resolveFailedForceLiveTarget(runPick, liveAgents);
+              if (!target) {
+                ui.notify("无可重跑锚点（无带 callId 的失败步）；可开 T 时间轴手动选", "warning");
+                break;
+              }
+              const result = await confirmAndForceLiveFrom(
+                ui,
+                (runId, opts) => manager.resume(runId, opts),
+                {
+                  runId: id,
+                  callId: target.callId,
+                  title: "从失败步重跑",
+                  cost: run.tokenUsage?.cost,
+                  failSummary: formatFailSummaryLine(target),
+                  errorAgentCount: target.errorAgentCount,
+                },
+              );
+              if (result.ok) {
+                const mgr = opts.getManager?.() ?? manager;
+                try {
+                  const listed = await mgr.listRunWorktrees(id);
+                  if (listed.ok) {
+                    state.beginWorktreeCleanup(
+                      id,
+                      listed.rows,
+                      listed.lexicalSeal || listed.sealReal,
+                      listed.rows.length
+                        ? "重跑已启动；旧树默认保留，Space 勾选后 Enter/d 确认删除"
+                        : "重跑已启动；无相关 worktree",
+                    );
+                  }
+                } catch {
+                  // 列表失败不挡重跑结果通知
+                }
+              }
+              break;
+            }
+            case "openLog":
+            case "openPolicy": {
+              const id = state.activeRunId(model, snapshot()) ?? state.runId;
+              if (!id) {
+                ui.notify("无 run", "warning");
+                break;
+              }
+              const kind = action.type === "openLog" ? "log" : "policy";
+              const cwd = opts.getCwd?.() ?? opts.cwd ?? process.cwd();
+              try {
+                const opened = await openRunSidecarFile({ cwd, runId: id, kind });
+                if (!opened.ok) {
+                  ui.notify(opened.reason, "warning");
+                  break;
+                }
+                state.beginFilePager(opened);
+                ui.notify(
+                  kind === "log"
+                    ? `只读 · ${opened.title}`
+                    : `只读 · ${opened.title}（不是 HMAC 校验）`,
+                  "info",
+                );
+              } catch (error) {
+                ui.notify(`打开失败：${error instanceof Error ? error.message : error}`, "error");
+              }
+              break;
+            }
+            case "openSealedPolicy": {
+              const id = state.activeRunId(model, snapshot()) ?? state.runId;
+              if (!id) {
+                ui.notify("无 run", "warning");
+                break;
+              }
+              const studio = model.studio(id);
+              let agentLabel: string | undefined;
+              if (state.kind === "detail" && state.runId && state.phase && state.agentId != null) {
+                const rows = model.agents(state.runId, state.phase);
+                const row = rows.find((a) => a.id === state.agentId) ?? rows[state.cursor];
+                if (row?.label) agentLabel = row.label;
+              } else if (state.kind === "agents" && state.runId && state.phase) {
+                const row = model.agents(state.runId, state.phase)[state.cursor];
+                if (row?.label) agentLabel = row.label;
+              }
+              const taskKey = resolveSealedPolicyTaskKey({
+                timelineCursor: state.kind === "timeline" ? state.cursor : undefined,
+                timeline: studio?.timeline,
+                denied: studio?.denied,
+                agentLabel,
+              });
+              if (!taskKey) {
+                ui.notify("无 taskKey（在时间轴选中 DENIED 行再按 y）", "warning");
+                break;
+              }
+              const cwd = opts.getCwd?.() ?? opts.cwd ?? process.cwd();
+              try {
+                const opened = await openSealedPolicyFile({ cwd, runId: id, taskKey });
+                if (!opened.ok) {
+                  ui.notify(opened.reason, "warning");
+                  break;
+                }
+                state.beginFilePager(opened);
+                ui.notify(`只读 · 密封 TaskPolicy · ${opened.title}`, "info");
+              } catch (error) {
+                ui.notify(`打开失败：${error instanceof Error ? error.message : error}`, "error");
+              }
+              break;
+            }
+            case "worktreeCleanup": {
+              const id = state.activeRunId(model, snapshot()) ?? state.runId;
+              if (!id) {
+                ui.notify("未选择运行", "warning");
+                break;
+              }
+              const mgr = opts.getManager?.() ?? manager;
+              try {
+                const listed = await mgr.listRunWorktrees(id);
+                if (!listed.ok) {
+                  ui.notify(`无法列出 worktree：${listed.reason}`, "warning");
+                  break;
+                }
+                const seal = listed.lexicalSeal || listed.sealReal || "";
+                state.beginWorktreeCleanup(
+                  id,
+                  listed.rows,
+                  seal,
+                  listed.rows.length
+                    ? ""
+                    : "无相关 worktree（或密封根不存在）",
+                );
+                ui.notify(
+                  listed.rows.length
+                    ? `worktree 清理 · ${id}（默认全保留，无一预勾选；Space 勾选 · Enter/d 确认删除）`
+                    : `worktree 清理 · ${id} 无条目`,
+                  "info",
+                );
+              } catch (error) {
+                ui.notify(`列出 worktree 失败：${error instanceof Error ? error.message : error}`, "error");
               }
               break;
             }

@@ -20,3 +20,12 @@ export {
   MAX_SNAPSHOT_FIELD_CHARS,
 } from "./persist.js";
 export { WorkflowManager } from "./manager.js";
+
+export type {
+  CleanupRunWorktreesResult,
+  ListRunWorktreesResult,
+  MergeRunWorktreesResult,
+  WorktreeCleanupRow,
+  WorktreeCleanupSource,
+} from "./worktree-cleanup.js";
+export { parseWorktreeKeptLogLine } from "./worktree-cleanup.js";

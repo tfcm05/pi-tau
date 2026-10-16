@@ -22,6 +22,7 @@ import {
   bindHostGateToSealRoot,
   formatHostGateFailure,
   hostGateIdentity,
+  hostGateSummaryForUi,
   normalizeHostGate,
   runHostGateCommand,
   type NormalizedHostGate,
@@ -106,6 +107,21 @@ interface PreparedCall {
   label: string;
   /** 解析前的模型猜测（`modelSpec ?? options.mainModel`，两者都可缺省）。 */
   displayModel: string | undefined;
+}
+
+/** 可选 UI 摘要字段：无门/无上限则省略键（勿空串）。 */
+function visibilityFieldsFromPrep(prep: PreparedCall): {
+  hostGateSummary?: string;
+  maxCost?: number;
+} {
+  const out: { hostGateSummary?: string; maxCost?: number } = {};
+  if (prep.hostGate) {
+    out.hostGateSummary = hostGateSummaryForUi(prep.hostGate.command);
+  }
+  if (prep.maxCost !== undefined) {
+    out.maxCost = prep.maxCost;
+  }
+  return out;
 }
 
 /** journal 回放判定：命中即不跑 agent。 */
@@ -314,7 +330,7 @@ export function createAgentImpl(ctx: AgentCallerContext): (
       !shared.resumeBarrierReached &&
       hashMatches &&
       !cachedEmptyOutput &&
-      journalReplayAllowed(state, resolvedResumeMode, callIndex, replayGen)
+      journalReplayAllowed(state, resolvedResumeMode, callIndex, replayGen, runId)
     ) {
       // 回放不跑 agent，不会触发 onModelResolved。用当初落盘的模型；旧条目没有则退回解析前猜测。
       const replayModel = cached.model ?? displayModel;
@@ -325,6 +341,7 @@ export function createAgentImpl(ctx: AgentCallerContext): (
         prompt,
         model: replayModel,
         replayed: true,
+        ...visibilityFieldsFromPrep(prep),
       });
       options.onAgentEnd?.({
         id: deltaKey,
@@ -387,7 +404,14 @@ export function createAgentImpl(ctx: AgentCallerContext): (
         if (shared.agentCallbacksClosed) {
           throw new WorkflowError("workflow aborted", WorkflowErrorCode.WORKFLOW_ABORTED, { recoverable: true });
         }
-        options.onAgentStart?.({ id: deltaKey, label, phase: assignedPhase, prompt, model: displayModel });
+        options.onAgentStart?.({
+          id: deltaKey,
+          label,
+          phase: assignedPhase,
+          prompt,
+          model: displayModel,
+          ...visibilityFieldsFromPrep(prep),
+        });
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
           const attemptUsage = usageTracker.startAttempt();
           // 注册本次尝试的用量对账钩子：一次被放弃的尝试永远走不到 commit，
@@ -632,16 +656,24 @@ export function createAgentImpl(ctx: AgentCallerContext): (
             } else {
               store.commitDelta(deltaKey);
             }
-            options.onAgentEnd?.({
-              id: deltaKey,
-              label,
-              phase: assignedPhase,
-              result,
-              tokens: usageCommit.tokens,
-              tokenUsage: usageCommit.tokenUsage,
-              worktree: worktree?.isolated ? worktree.cwd : undefined,
-              model: displayModel,
-            });
+            {
+              const keepTree = Boolean(worktree?.isolated) && agentOptions.keepWorktree !== false;
+              options.onAgentEnd?.({
+                id: deltaKey,
+                label,
+                phase: assignedPhase,
+                result,
+                tokens: usageCommit.tokens,
+                tokenUsage: usageCommit.tokenUsage,
+                ...(keepTree
+                  ? {
+                      worktree: worktree!.cwd,
+                      ...(worktree!.branch ? { worktreeBranch: worktree!.branch } : {}),
+                    }
+                  : {}),
+                model: displayModel,
+              });
+            }
             return result;
           } catch (error) {
             // 中止的包装器仍在回卷共享 SessionManager 时，命名线程不能
@@ -678,19 +710,27 @@ export function createAgentImpl(ctx: AgentCallerContext): (
               continue;
             }
 
-            options.onAgentEnd?.({
-              id: deltaKey,
-              label,
-              phase: assignedPhase,
-              result: null,
-              tokens: usageCommit.tokens,
-              tokenUsage: usageCommit.tokenUsage,
-              worktree: worktree?.isolated ? worktree.cwd : undefined,
-              model: displayModel,
-              error: workflowError.message,
-              errorCode: workflowError.code,
-              recoverable: workflowError.recoverable,
-            });
+            {
+              const keepTree = Boolean(worktree?.isolated) && agentOptions.keepWorktree !== false;
+              options.onAgentEnd?.({
+                id: deltaKey,
+                label,
+                phase: assignedPhase,
+                result: null,
+                tokens: usageCommit.tokens,
+                tokenUsage: usageCommit.tokenUsage,
+                ...(keepTree
+                  ? {
+                      worktree: worktree!.cwd,
+                      ...(worktree!.branch ? { worktreeBranch: worktree!.branch } : {}),
+                    }
+                  : {}),
+                model: displayModel,
+                error: workflowError.message,
+                errorCode: workflowError.code,
+                recoverable: workflowError.recoverable,
+              });
+            }
 
             if (workflowError.recoverable) {
               log(

@@ -25,13 +25,13 @@ test("同窗口的缺口不挡住兄弟，窗口外和编辑会挡住", () => {
   const window = {};
   const gapped = fresh();
   noteJournalMiss(gapped, "replay-completed", 0, undefined, window);
-  assert.equal(journalReplayAllowed(gapped, "replay-completed", 1, window), true);
-  assert.equal(journalReplayAllowed(gapped, "replay-completed", 2, undefined), false);
-  assert.equal(journalReplayAllowed(gapped, "prefix", 1, window), false);
+  assert.equal(journalReplayAllowed(gapped, "replay-completed", 1, window, "frame"), true);
+  assert.equal(journalReplayAllowed(gapped, "replay-completed", 2, undefined, "frame"), false);
+  assert.equal(journalReplayAllowed(gapped, "prefix", 1, window, "frame"), false);
 
   const edited = fresh();
   noteJournalMiss(edited, "replay-completed", 0, { hash: "stale" }, window);
-  assert.equal(journalReplayAllowed(edited, "replay-completed", 1, window), false);
+  assert.equal(journalReplayAllowed(edited, "replay-completed", 1, window, "frame"), false);
 });
 
 const GAP_SCRIPT = `

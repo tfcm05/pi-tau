@@ -245,6 +245,19 @@ export function bindHostGateToSealRoot(
  * 写入 journal 身份哈希的稳定形态。
  * 无显式 timeoutMs/cwd/env 时返回裸字符串（对齐 #22 resume）；任一显式字段用对象。
  */
+/**
+ * UI 落盘用：command 原文按 grapheme 截断（约 60）。不含 env/cwd/timeout。
+ * 可能含命令行密钥——与 `.log` 同级；调用方勿写空串冒充有门。
+ */
+export function hostGateSummaryForUi(command: string, maxGraphemes = 60): string {
+  const Segmenter = Intl.Segmenter;
+  const parts = Segmenter
+    ? [...new Segmenter().segment(command)].map((entry) => entry.segment)
+    : Array.from(command);
+  if (parts.length <= maxGraphemes) return command;
+  return `${parts.slice(0, Math.max(0, maxGraphemes - 1)).join("")}…`;
+}
+
 export function hostGateIdentity(gate: NormalizedHostGate): HostGateIdentity {
   const hasExtras =
     gate.timeoutMs !== undefined || gate.cwd !== undefined || gate.env !== undefined;

@@ -217,11 +217,27 @@ export async function executeManagedRun(
         resumeJournal,
         resumeFromRunId: resumeJournal ? managed.runId : undefined,
         resumeMode: managed.resumeMode,
+        forceLiveFromIndex: exec.forceLiveFromIndex,
+        forceLiveFromRunId: exec.forceLiveFromRunId,
         resumeCheckpoint,
         onWorkflowCheckpoint: (checkpoint) => {
           const previousCheckpoint = managed.checkpoint;
           const previousStatus = managed.status;
+          const previousSites = managed.checkpointCallSites;
           managed.checkpoint = checkpoint;
+          // 记录历史锚点（选点重跑）；与 forceLive 下界落盘无关
+          if (
+            typeof checkpoint.callIndex === "number" &&
+            typeof checkpoint.frameRunId === "string"
+          ) {
+            managed.checkpointCallSites = {
+              ...managed.checkpointCallSites,
+              [checkpoint.checkpointId]: {
+                runId: checkpoint.frameRunId,
+                callIndex: checkpoint.callIndex,
+              },
+            };
+          }
           // 挂在等待回应的检查点上 => 这次运行算作暂停。
           if (checkpointIsAwaitingResponse(checkpoint)) managed.status = "paused";
           try {
@@ -229,6 +245,7 @@ export async function executeManagedRun(
           } catch (error) {
             managed.checkpoint = previousCheckpoint;
             managed.status = previousStatus;
+            managed.checkpointCallSites = previousSites;
             throw error;
           }
         },
@@ -304,6 +321,10 @@ export async function executeManagedRun(
             seeded.phase = event.phase;
             seeded.prompt = clampSnapshotText(sanitizeRenderText(event.prompt));
             if (event.model) seeded.model = event.model;
+            if (event.hostGateSummary) seeded.hostGateSummary = event.hostGateSummary;
+            else delete seeded.hostGateSummary;
+            if (event.maxCost !== undefined) seeded.maxCost = event.maxCost;
+            else delete seeded.maxCost;
             agentSnapshot = seeded;
           } else {
             const prior = event.replayed ? managed.replayedAgentStatesByCallId.get(event.id) : undefined;
@@ -320,6 +341,8 @@ export async function executeManagedRun(
               sessionFile: priorSession?.sessionFile,
               tokens: prior?.tokens,
               tokenUsage: prior?.tokenUsage,
+              ...(event.hostGateSummary ? { hostGateSummary: event.hostGateSummary } : {}),
+              ...(event.maxCost !== undefined ? { maxCost: event.maxCost } : {}),
             };
             managed.snapshot.agents.push(agentSnapshot);
           }
@@ -410,6 +433,21 @@ export async function executeManagedRun(
             }
             managed.replayedAgentCalls.delete(event.id);
             managed.agentsById.delete(event.id);
+          }
+          // L-M2：keep 路径才带 event.worktree；同 callId 追加新 path，保留旧行
+          if (typeof event.worktree === "string" && event.worktree.length > 0) {
+            const colon = event.id.lastIndexOf(":");
+            const maybeIdx = colon >= 0 ? Number(event.id.slice(colon + 1)) : NaN;
+            managed.worktrees.push({
+              callId: event.id,
+              ...(Number.isInteger(maybeIdx) ? { callIndex: maybeIdx } : {}),
+              path: event.worktree,
+              ...(typeof event.worktreeBranch === "string" && event.worktreeBranch
+                ? { branch: event.worktreeBranch }
+                : {}),
+              kept: true,
+              at: new Date().toISOString(),
+            });
           }
           host.emitLive(managed, "agentEnd", { runId: managed.runId, ...event });
           progress();

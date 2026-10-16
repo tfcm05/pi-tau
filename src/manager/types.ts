@@ -7,7 +7,7 @@ import type { AgentUsage } from "../infra/runtime/agent-usage.js";
 import type { WorkflowError } from "../infra/runtime/errors.js";
 import type {
   PendingDeliveryMarker,
-  PersistedAgentState,
+  PersistedAgentState, PersistedWorktreeEntry,
   RunLease,
   RunStatus,
 } from "../infra/persistence/run.js";
@@ -83,6 +83,14 @@ export interface ManagedRun {
    * 否则沿用上次的选择。undefined 与无法识别的旧值都按 prefix。
    */
   resumeMode: WorkflowResumeMode | undefined;
+  /**
+   * durable checkpoint 历史锚点（选点重跑用）；与 forceLive 下界落盘无关。
+   */
+  checkpointCallSites: Record<string, { runId: string; callIndex: number }> | undefined;
+  /**
+   * 本 run 保留的 worktree 旁证（L-M2）；随 persist 往返。kept:false 不写入。
+   */
+  worktrees: PersistedWorktreeEntry[];
   /**
    * 用量限制自动恢复的退避计数，内存里由此承担，并在**每次**管理器写入时落盘
    * ——裸的 `persistence.save` 旁路会被下一次 writeRunToDisk 抹掉。
@@ -251,6 +259,9 @@ export interface ExecOptions {
    * 之后的 resume() 沿用它，除非那次恢复自己再给一个合法值。
    */
   resumeMode?: WorkflowResumeMode;
+  /** 本次执行已解析的强制 live 下界（默认不落盘）。 */
+  forceLiveFromIndex?: number;
+  forceLiveFromRunId?: string;
   /**
    * 执行过程累积 token 计数器的种子——透传给 runWorkflow 的
    * WorkflowRunOptions.initialTokenUsage。只有 resume() 设置它（来自持久化
@@ -271,11 +282,27 @@ export interface WorkflowResumeOptions {
   script?: string;
   args?: unknown;
   maxAgents?: number;
+  /** 既有：HITL attach 消费路径；与 forceLiveFrom 互斥。 */
   checkpointId?: string;
   /**
    * 这次恢复采用的重放策略。合法值盖过盘上的；缺省或无法识别则沿用盘上的（没有则是 prefix）。
    */
   resumeMode?: WorkflowResumeMode;
+  /**
+   * 从指定点起强制 live（选点；不是 HITL）。三选一。
+   * 存在未结算 checkpoint 时一律拒绝（MF1-A）。
+   */
+  forceLiveFrom?: {
+    callId?: string;
+    /** 历史锚点，绝不暗含 attach */
+    checkpointId?: string;
+    /** 仅顶层 run */
+    callIndex?: number;
+  };
+  /**
+   * MVP：必须省略或 false。true → 直接拒绝（尚未实现粘性落盘，N3）。
+   */
+  persistForceLiveFrom?: boolean;
   /**
    * P1 scriptRev：有 UI 时传入（通常由 ExecOptions.confirm / ui.confirm 适配）。
    * 省略 → 哈希漂移 fail-closed（headless / 测试）。
