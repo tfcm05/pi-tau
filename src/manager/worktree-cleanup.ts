@@ -418,7 +418,7 @@ export async function cleanupRunWorktrees(
     const msg = [
       `将删除 ${resolvedTargets.length} 棵 worktree（不可恢复）：`,
       ...resolvedTargets.map((t) => `  ${t.real}${t.branch ? ` (${t.branch})` : ""}`),
-      "仅对 log/persist 可证归属的树；有 branch 且为 pi/wf/* 时会尝试 git branch -D。",
+      "只删能从日志（或日后持久化）对上本 run 的树；若带 `pi/wf/*` 分支会尝试删掉该分支。",
     ].join("\n");
     const ok = await opts.confirm(msg);
     if (!ok) {

@@ -52,7 +52,7 @@ export function renderNavigatorFrame(
     if (state.worktreeMessage) {
       lines.push(theme.fg("muted", state.worktreeMessage));
     }
-    lines.push(theme.fg("dim", "默认全保留；仅 log/persist 可证归属的树可勾选删除"));
+    lines.push(theme.fg("dim", "默认全保留（无一预勾选）；仅能从日志（或日后持久化）对上本 run 的树可勾选删除"));
     lines.push("");
     const bodyCap = Math.max(1, viewportRows - 8);
     const start = Math.max(0, Math.min(state.cursor, Math.max(0, state.worktreeRows.length - bodyCap)));

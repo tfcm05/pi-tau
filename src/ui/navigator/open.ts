@@ -262,7 +262,7 @@ export function openWorkflowNavigator(
             }
             if (key === "space") {
               if (!state.toggleWorktreeSelection()) {
-                ui.notify("该行不可勾选删除（heuristic-only / 占用 / 运行中）", "warning");
+                ui.notify("该行不可勾选删除（仅靠猜测 / 占用 / 运行中）", "warning");
               }
               rerender();
               return;
@@ -276,7 +276,7 @@ export function openWorkflowNavigator(
                 return;
               }
               if (!paths.length) {
-                ui.notify("未勾选可删项（默认全保留；Space 勾选 deletable 行）", "info");
+                ui.notify("未勾选可删项（默认全保留；Space 勾选可删行）", "info");
                 rerender();
                 return;
               }
@@ -549,7 +549,7 @@ export function openWorkflowNavigator(
                 );
                 ui.notify(
                   listed.rows.length
-                    ? `worktree 清理 · ${id}（默认全保留；Space 勾选 · Enter/d 确认删）`
+                    ? `worktree 清理 · ${id}（默认全保留，无一预勾选；Space 勾选 · Enter/d 确认删除）`
                     : `worktree 清理 · ${id} 无条目`,
                   "info",
                 );
