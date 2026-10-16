@@ -89,9 +89,12 @@ test("M7-3：缺文件 / 非法 taskKey / 非法 runId", async () => {
     });
     assert.equal(miss.ok, false);
     assert.equal((await openSealedPolicyFile({ cwd, runId: "../x", taskKey: "a" })).ok, false);
-    assert.equal((await openSealedPolicyFile({ cwd, runId: "run-ok", taskKey: "../etc" })).ok, false);
-    assert.equal((await openSealedPolicyFile({ cwd, runId: "run-ok", taskKey: "a/b" })).ok, false);
+    assert.equal((await openSealedPolicyFile({ cwd, runId: "run-ok", taskKey: ".." })).ok, false);
     assert.equal((await openSealedPolicyFile({ cwd, runId: "run-ok", taskKey: "" })).ok, false);
+    // X1：含 / 的 taskKey 不再预拒；无文件时仍 ok:false（文件不存在）
+    const slash = await openSealedPolicyFile({ cwd, runId: "run-ok", taskKey: "a/b" });
+    assert.equal(slash.ok, false);
+    if (!slash.ok) assert.match(slash.reason, /不存在|越界/);
   } finally {
     cleanup(cwd, runsDir);
   }

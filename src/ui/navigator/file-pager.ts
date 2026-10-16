@@ -159,8 +159,8 @@ export async function openSealedPolicyFile(options: {
   if (typeof taskKey !== "string" || !taskKey.trim()) {
     return { ok: false, reason: "缺 taskKey" };
   }
-  // 拒路径穿越；合法 taskKey 也不该带 / 或 ..
-  if (/\.\.|[/\\]/.test(taskKey)) {
+  // X1：写入允许 label 含 /；用 stem 定位文件，再校验卡内 taskKey 精确相等
+  if (taskKey.trim() === ".." || taskKey.includes("\0")) {
     return { ok: false, reason: "非法 taskKey" };
   }
   const safe = safePolicyFileStem(taskKey);
@@ -191,13 +191,24 @@ export async function openSealedPolicyFile(options: {
       return { ok: false, reason: "不是常规文件" };
     }
 
+    let runsReal: string;
+    let runDirReal: string;
     let policiesReal: string;
     let fileReal: string;
     try {
+      runsReal = await fsp.realpath(runsDir);
+      runDirReal = await fsp.realpath(runDir);
       policiesReal = await fsp.realpath(policiesDir);
       fileReal = await fsp.realpath(lexical);
     } catch {
       return { ok: false, reason: "无法解析路径" };
+    }
+    const expectedRunDir = join(runsReal, runId);
+    if (runDirReal !== expectedRunDir) {
+      return { ok: false, reason: "run 目录越界" };
+    }
+    if (policiesReal !== join(runDirReal, "policies")) {
+      return { ok: false, reason: "policies 目录越界" };
     }
     const prefix = policiesReal.endsWith("/") ? policiesReal : `${policiesReal}/`;
     if (!(fileReal === join(policiesReal, expected) || fileReal.startsWith(prefix))) {
@@ -225,6 +236,19 @@ export async function openSealedPolicyFile(options: {
     }
 
     let text = buf.toString("utf8");
+    if (!tailed) {
+      try {
+        const parsed = JSON.parse(text) as { taskKey?: string };
+        if (typeof parsed.taskKey === "string" && parsed.taskKey !== taskKey) {
+          return {
+            ok: false,
+            reason: `密封卡 taskKey 不符（文件为 ${JSON.stringify(parsed.taskKey)}）`,
+          };
+        }
+      } catch {
+        // 非 JSON：仍只读展示
+      }
+    }
     const notes: string[] = ["密封 TaskPolicy（只读；不是 HMAC 校验；不是 .policy.jsonl）"];
     if (tailed) {
       notes.push("仅显示尾部 256 KiB");
@@ -258,7 +282,7 @@ export async function openSealedPolicyFile(options: {
   }
 }
 
-/** MVP：从时间轴选中行 / 最近 denied / agent 标签解析 taskKey。 */
+/** MVP：仅显式 taskKey / denied.taskKey / taskKeyCost；不用 label 回退（S6）。 */
 export function resolveSealedPolicyTaskKey(input: {
   timelineCursor?: number;
   timeline?: ReadonlyArray<{ kind?: string; taskKey?: string; taskKeyCost?: string; label?: string }>;
@@ -270,13 +294,9 @@ export function resolveSealedPolicyTaskKey(input: {
   if (tl && cursor != null && cursor >= 0 && cursor < tl.length) {
     const entry = tl[cursor]!;
     if (typeof entry.taskKey === "string" && entry.taskKey.trim()) return entry.taskKey.trim();
-    // agent 行：label / taskKeyCost 常与密封 taskKey 同构
     if (entry.kind === "agent") {
       const fromCost = typeof entry.taskKeyCost === "string" ? entry.taskKeyCost.trim() : "";
       if (fromCost) return fromCost;
-      const lab = typeof entry.label === "string" ? entry.label.trim() : "";
-      // label 形如 "error stepX · runA:1" — 取状态后第一段不稳；优先 taskKeyCost
-      if (lab && !lab.includes(" · ")) return lab;
     }
   }
   const denied = input.denied;
@@ -285,9 +305,6 @@ export function resolveSealedPolicyTaskKey(input: {
       const tk = denied[i]?.taskKey;
       if (typeof tk === "string" && tk.trim()) return tk.trim();
     }
-  }
-  if (typeof input.agentLabel === "string" && input.agentLabel.trim()) {
-    return input.agentLabel.trim();
   }
   return undefined;
 }

@@ -444,18 +444,33 @@ export function openWorkflowNavigator(
             case "restart": {
               const id = state.activeRunId(model, snapshot());
               const run = id ? manager.listRuns().find((candidate) => candidate.runId === id) : undefined;
-              if (!run?.script)
+              if (!run?.script) {
                 ui.notify(id ? `无法重启 ${id}（未保存脚本）` : "未选择可重启的运行", "warning");
-              else {
-                try {
-                  const { runId: newId } = manager.startInBackground(run.script, run.args);
-                  ui.notify(`已重启 ${run.workflowName || "workflow"}（新运行 ID：${newId}）`, "info");
-                } catch (error) {
-                  ui.notify(
-                    `重启 ${run.workflowName || "workflow"} 失败：${error instanceof Error ? error.message : error}`,
-                    "error",
-                  );
-                }
+                break;
+              }
+              // S1：与 f/R 一致——无 confirm → fail-closed，避免误触烧 token
+              if (typeof ui.confirm !== "function") {
+                ui.notify("无法确认重启（宿主未提供确认框）；已取消", "warning");
+                break;
+              }
+              const ok = Boolean(
+                await ui.confirm(
+                  "重启运行",
+                  `确认新开 run（新 runId）？来源 ${id} · ${run.workflowName || "workflow"}`,
+                ),
+              );
+              if (!ok) {
+                ui.notify("已取消重启", "info");
+                break;
+              }
+              try {
+                const { runId: newId } = manager.startInBackground(run.script, run.args);
+                ui.notify(`已重启 ${run.workflowName || "workflow"}（新运行 ID：${newId}）`, "info");
+              } catch (error) {
+                ui.notify(
+                  `重启 ${run.workflowName || "workflow"} 失败：${error instanceof Error ? error.message : error}`,
+                  "error",
+                );
               }
               break;
             }

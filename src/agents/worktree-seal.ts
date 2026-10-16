@@ -7,7 +7,7 @@
  */
 
 import { execFile } from "node:child_process";
-import { lstat, realpath, rm, stat } from "node:fs/promises";
+import { lstat, realpath, rename, rm, stat, unlink } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import { promisify } from "node:util";
 
@@ -82,7 +82,8 @@ export interface RemoveSealedWorktreeOpts {
 export type RemoveSealedResult = { ok: true } | { ok: false; reason: string };
 
 /**
- * 删除当下重跑密封检查（M3）。候选词法路径 lstat 必须是真实目录。
+ * 删除当下重跑密封检查（M3）。
+ * MF2：先 rename 到密封根内 tombstone（rename 不跟随 symlink），再删 tomb，堵住 lstat→rm TOCTOU。
  */
 export async function removeSealedWorktree(opts: RemoveSealedWorktreeOpts): Promise<RemoveSealedResult> {
   const seal = await resolveWorktreeSeal(opts.repoRoot);
@@ -139,32 +140,80 @@ export async function removeSealedWorktree(opts: RemoveSealedWorktreeOpts): Prom
     }
   }
 
+  // MF2：原子迁出词法路径 → 密封内 tomb（若竞态换成 symlink，rename 只搬走链接，兄弟树安全）
+  const tomb = join(
+    seal.sealReal,
+    `.tomb-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`,
+  );
+  try {
+    await rename(candidateLexical, tomb);
+  } catch {
+    return { ok: false, reason: "rename-to-tomb-failed" };
+  }
+
+  let tombLst: Awaited<ReturnType<typeof lstat>>;
+  try {
+    tombLst = await lstat(tomb);
+  } catch {
+    return { ok: false, reason: "tomb-missing" };
+  }
+  if (tombLst.isSymbolicLink()) {
+    try {
+      await unlink(tomb);
+    } catch {
+      /* ignore */
+    }
+    return { ok: false, reason: "candidate-became-symlink" };
+  }
+  if (!tombLst.isDirectory()) {
+    try {
+      await unlink(tomb);
+    } catch {
+      try {
+        await rm(tomb, { recursive: true, force: true });
+      } catch {
+        /* ignore */
+      }
+    }
+    return { ok: false, reason: "tomb-not-directory" };
+  }
+
+  let tombReal: string;
+  try {
+    tombReal = await realpath(tomb);
+  } catch {
+    return { ok: false, reason: "tomb-unresolvable" };
+  }
+  if (!assertUnderWorktreeSeal(seal.sealReal, tombReal) || tombReal === seal.sealReal) {
+    return { ok: false, reason: "tomb-outside-seal" };
+  }
+
   const gitOpts =
     opts.timeoutMs !== undefined
       ? { ...GIT_EXEC_OPTIONS, timeout: opts.timeoutMs }
       : GIT_EXEC_OPTIONS;
 
+  // git 仍认原 worktree 注册路径；先对原 real 尝试 remove，再 rm tomb
   try {
     await exec("git", ["-C", opts.repoRoot, "worktree", "remove", "--force", candidateReal], gitOpts);
   } catch {
-    // 未注册时尽力 rm
-    try {
-      await rm(candidateReal, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
-    } catch {
-      return { ok: false, reason: "remove-failed" };
-    }
+    // 未注册或路径已迁走 — 继续拆 tomb
+  }
+  try {
+    await exec("git", ["-C", opts.repoRoot, "worktree", "remove", "--force", tombReal], gitOpts);
+  } catch {
+    /* optional */
   }
 
-  // 确认目录已消失；若 git remove 成功但残留，再 rm
   try {
-    await stat(candidateReal);
-    try {
-      await rm(candidateReal, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
-    } catch {
-      return { ok: false, reason: "remove-failed" };
-    }
+    await rm(tombReal, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
   } catch {
-    // 已不存在 — OK
+    try {
+      await stat(tombReal);
+      return { ok: false, reason: "remove-failed" };
+    } catch {
+      // 已不存在
+    }
   }
 
   const branch = opts.branch;
