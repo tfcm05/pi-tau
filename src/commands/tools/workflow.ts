@@ -30,7 +30,7 @@ const workflowToolSchema = Type.Object({
         "Use `await workflow(savedNameOrScript, childArgs)` to run a saved workflow or an inline script body. An unknown name throws and built-in names are not resolved here. Nesting is one level deep and shares the parent run's concurrency, agent, and token limits.",
         "Optional quality helpers: verify(), judgePanel(), loopUntilDry(), completenessCheck().",
         "Optional control helpers: retry(), gate(); budget provides total, spent(), remaining(); phase('name', { budget: N }) sets a per-phase token limit.",
-        "Optional `agentType` selects a named user/project definition that can bind tools, model, and role instructions; use it only when the context gives its name and purpose. The model bound by that definition overrides `tier`, and an explicit `model` overrides both.",
+        "Optional `agentType` selects a named user/project definition that can bind tools, model, and role instructions; use it only when the context gives its name and purpose. Unknown, empty, or whitespace-only names throw AGENT_TYPE_NOT_FOUND (no silent default); omit keeps default tools/model. The model bound by that definition overrides `tier`, and an explicit `model` overrides both.",
         "Only plain JavaScript is supported: import, require(), filesystem modules, Date.now(), Math.random(), new Date() are all unavailable.",
         "Available API: phase('name'), agent(prompt, opts), parallel(array of functions), pipeline(items, ...stages), log(message), args, cwd, process.cwd(), budget. A workflow must call agent() at least once.",
         "parallel() takes functions rather than Promises and returns results in input order: await parallel(items.map(item => () => agent(...))).",
