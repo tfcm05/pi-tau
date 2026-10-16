@@ -154,7 +154,7 @@ export function syncArtefactFromDispatchPlan(
     path,
   };
   const saved = savePlanArtefact(cwd, doc);
-  // 产物有变（或首次）时重写可审脚本；无变则保留人手改过的 `.workflow.js`。
+  // 产物有变（或首次）时重写可审脚本；无变则保留已改过的 `.workflow.js`。
   if (!existing || contentChanged) {
     writeWorkflowScript(cwd, saved.planId, buildScriptFromArtefact(saved));
   }

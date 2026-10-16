@@ -444,7 +444,7 @@ export interface AgentOptions<TSchemaDef extends TSchema | undefined = TSchema |
   /**
    * 宿主命令门：子代理成功返回后、写入 journal 前，在宿主执行该 shell 命令
    * （`/bin/sh -c`）。与质量助手 `gate()`（thunk+validator）不同。
-   * 可传字符串，或 `{ command, timeoutMs? }`（timeoutMs 单位毫秒，省略用默认）。
+   * 可传字符串，或 `{ command, timeoutMs? }`（timeoutMs 单位毫秒，省略则 120000）。
    * 非零退出 / 超时 / 管道超限 / 启动失败 → `HOST_GATE_FAILED`（不可恢复，不重试 agent）。
    * 省略则跳过；空串/仅空白在准备阶段拒绝。journal 回放命中不重跑。
    * 归一化后的命令（及显式 timeoutMs）进入 journal 身份哈希。

@@ -8,7 +8,7 @@
 /plan 审计 src/routes/ 下所有路由，找出缺失鉴权检查的路由
 ```
 
-`/plan` 是工作流的**编写与批准前端**，不是另一套运行时。复杂任务会先澄清（`[PLAN ASK]` / `[PLAN CHOOSE]`）；随后把设计、待办、文件引用和分发草稿落到 `.pi/plans/<planId>.md`。你按 **planId@rev** 批准后，扩展把该产物 **materialize** 成 saved 工作流 `plan--<planId>`（可带 tokenBudget / maxAgents / phases），再交给同一个 `WorkflowManager` 启动——和 `/workflows`、后台 `workflow` 工具走同一条链。运行记录里能看到 `plan id@rev`；失败可用「重跑上一轮」或 `/workflows resume`（journal 重放）。
+`/plan` 是工作流的**编写与批准前端**，不是另一套运行时。复杂任务会先澄清（`[PLAN ASK]` / `[PLAN CHOOSE]`）；随后把设计、待办、文件引用和分发草稿落到 `.pi/plans/<planId>.md`，并写出可审脚本 `.pi/plans/<planId>.workflow.js`。你按 **planId@rev** 批准后（可先改磁盘上的脚本），扩展优先用该脚本 **materialize** 成 saved 工作流 `plan--<planId>`（可带 tokenBudget / maxAgents / phases），再交给同一个 `WorkflowManager` 启动——和 `/workflows`、后台 `workflow` 工具走同一条链。运行记录里能看到 `plan id@rev`；失败可用「重跑上一轮」或 `/workflows resume`（journal 重放）。
 
 主会话只允许写规划产物（agentType、saved 脚本、`.pi/plans`）；源码改动由分发后的子代理完成。多轮级联仍留在规划模式内，直到 `[PLAN COMPLETE]`。
 
