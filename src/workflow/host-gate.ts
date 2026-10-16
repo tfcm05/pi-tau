@@ -5,11 +5,15 @@
  * 与质量助手 `gate(thunk, validator)`（LLM/校验循环）不同——本模块是零 LLM
  * 的本地校验，命名刻意用 `hostGate` 避开冲突。
  *
- * journal 回放命中时不重跑（历史已通过）。无显式 timeout 时身份为命令字符串（对齐 #22）；
- * 显式 timeoutMs 以对象入哈希。
+ * journal 回放命中时不重跑（历史已通过）。无显式 timeout/cwd/env 时身份为命令字符串（对齐 #22）；
+ * 显式 timeoutMs / cwd / env 以对象入哈希。
  */
 import { execFile } from "node:child_process";
+import { realpathSync, statSync } from "node:fs";
+import { isAbsolute, relative } from "node:path";
 import { promisify } from "node:util";
+import { isSensitivePath } from "../policy/enforce.js";
+import { isSensitiveEnvKey } from "./process-sandbox.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -28,21 +32,140 @@ export const HOST_GATE_MAX_OUTPUT_BYTES = 8 * 1024;
  */
 export const HOST_GATE_MAX_BUFFER_BYTES = 4 * 1024 * 1024;
 
-/** 调用点可传字符串命令，或带可选超时的对象。 */
-export type HostGateInput = string | { command: string; timeoutMs?: number };
+/** 调用点可传字符串命令，或带可选超时 / cwd / env 的对象。 */
+export type HostGateInput =
+  | string
+  | {
+      command: string;
+      timeoutMs?: number;
+      /** 绝对目录；须落在密封根（运行 baseCwd）内。省略则用 agent 有效 cwd。 */
+      cwd?: string;
+      /** 覆盖宿主 env 的键值；敏感键名拒。省略则继承 process.env。 */
+      env?: Record<string, string>;
+    };
 
-/** 归一化后的宿主门：命令必有；timeoutMs 仅在调用点显式给出时保留。 */
+/** 归一化后的宿主门：命令必有；可选字段仅在调用点显式给出时保留。 */
 export interface NormalizedHostGate {
   command: string;
   /** 毫秒；省略则 {@link DEFAULT_HOST_GATE_TIMEOUT_MS}。 */
   timeoutMs?: number;
+  /** realpath 后的绝对目录（已相对密封根校验）。 */
+  cwd?: string;
+  /** 排序后的稳定覆盖表（仅非敏感键）。 */
+  env?: Record<string, string>;
+}
+
+/** journal 身份：无可选字段时为裸字符串；否则为只含已设字段的对象。 */
+export type HostGateIdentity =
+  | string
+  | {
+      command: string;
+      timeoutMs?: number;
+      cwd?: string;
+      env?: Record<string, string>;
+    };
+
+const ALLOWED_HOST_GATE_KEYS = new Set(["command", "timeoutMs", "cwd", "env"]);
+
+function isInsideSealRoot(sealRoot: string, candidate: string): boolean {
+  if (candidate === sealRoot) return true;
+  const rel = relative(sealRoot, candidate);
+  return Boolean(rel) && !isAbsolute(rel) && !rel.split(/[\\/]/).some((s) => !s || s === "..");
+}
+
+/**
+ * 校验 hostGate.cwd：绝对、存在目录、realpath 落在密封根内、非敏感路径。
+ * `sealRoot` 为运行 baseCwd（已 realpath）。
+ */
+export function resolveHostGateCwd(cwd: string, sealRoot: string): string {
+  const trimmed = cwd.trim();
+  if (!trimmed) {
+    throw new TypeError(
+      `hostGate.cwd must be a non-empty absolute directory; got ${JSON.stringify(cwd)}`,
+    );
+  }
+  if (!isAbsolute(trimmed)) {
+    throw new TypeError(
+      `hostGate.cwd must be an absolute directory; got ${JSON.stringify(cwd)}`,
+    );
+  }
+  let resolved: string;
+  try {
+    resolved = realpathSync(trimmed);
+    if (!statSync(resolved).isDirectory()) {
+      throw new Error("not a directory");
+    }
+  } catch {
+    throw new TypeError(
+      `hostGate.cwd must be an existing directory: ${JSON.stringify(cwd)}`,
+    );
+  }
+  let sealReal: string;
+  try {
+    sealReal = realpathSync(sealRoot);
+  } catch {
+    sealReal = sealRoot;
+  }
+  if (!isInsideSealRoot(sealReal, resolved)) {
+    throw new TypeError(
+      `hostGate.cwd must be inside the sealed root ${JSON.stringify(sealReal)}; got ${JSON.stringify(resolved)}`,
+    );
+  }
+  if (isSensitivePath(resolved, sealReal)) {
+    throw new TypeError(
+      `hostGate.cwd must not be a sensitive path: ${JSON.stringify(resolved)}`,
+    );
+  }
+  return resolved;
+}
+
+/**
+ * 校验并归一化 `env` 覆盖表：仅字符串键值；敏感键名拒；按键名排序以稳哈希。
+ */
+export function normalizeHostGateEnv(value: unknown): Record<string, string> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new TypeError(
+      `hostGate.env must be a Record<string, string>; got ${JSON.stringify(value)}`,
+    );
+  }
+  const raw = value as Record<string, unknown>;
+  const out: Record<string, string> = {};
+  for (const key of Object.keys(raw).sort()) {
+    if (typeof key !== "string" || !key) {
+      throw new TypeError(`hostGate.env keys must be non-empty strings; got ${JSON.stringify(key)}`);
+    }
+    if (isSensitiveEnvKey(key)) {
+      throw new TypeError(`hostGate.env rejects sensitive key: ${JSON.stringify(key)}`);
+    }
+    const v = raw[key];
+    if (typeof v !== "string") {
+      throw new TypeError(
+        `hostGate.env[${JSON.stringify(key)}] must be a string; got ${JSON.stringify(v)}`,
+      );
+    }
+    out[key] = v;
+  }
+  return out;
+}
+
+/** 宿主 env + 覆盖（已校验）；敏感键不可由覆盖写入。 */
+export function mergeHostGateEnv(
+  overrides: Record<string, string> | undefined,
+  parent: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  if (!overrides || Object.keys(overrides).length === 0) {
+    return { ...parent };
+  }
+  return { ...parent, ...overrides };
 }
 
 /**
  * 校验并归一化调用点 `hostGate`。
  * - `undefined` → 跳过
- * - 字符串 / `{ command, timeoutMs? }` → 归一化
+ * - 字符串 / `{ command, timeoutMs?, cwd?, env? }` → 归一化
  * - 空串/仅空白 / 缺 command → TypeError（须省略选项，不可传空命令）
+ * - cwd 若给出：须为非空字符串（realpath/密封根在绑定 sealRoot 时再校验）
+ * - env 若给出：见 {@link normalizeHostGateEnv}
  * - timeoutMs 若给出：须为正有限整数，否则 TypeError
  */
 export function normalizeHostGate(value: unknown): NormalizedHostGate | undefined {
@@ -50,24 +173,33 @@ export function normalizeHostGate(value: unknown): NormalizedHostGate | undefine
 
   let commandRaw: unknown;
   let timeoutRaw: unknown = undefined;
+  let cwdRaw: unknown = undefined;
+  let envRaw: unknown = undefined;
   if (typeof value === "string") {
     commandRaw = value;
   } else if (value !== null && typeof value === "object" && !Array.isArray(value)) {
-    const obj = value as { command?: unknown; timeoutMs?: unknown };
+    const obj = value as Record<string, unknown>;
     commandRaw = obj.command;
     timeoutRaw = obj.timeoutMs;
-    const keys = Object.keys(obj);
-    for (const k of keys) {
-      if (k !== "command" && k !== "timeoutMs") {
-        throw new TypeError(`hostGate unknown field: ${k}`);
+    cwdRaw = obj.cwd;
+    envRaw = obj.env;
+    for (const k of Object.keys(obj)) {
+      if (!ALLOWED_HOST_GATE_KEYS.has(k)) {
+        throw new TypeError(
+          `hostGate unknown field: ${k}; expected shape string | { command, timeoutMs?, cwd?, env? }, got ${JSON.stringify(value)}`,
+        );
       }
     }
   } else {
-    throw new TypeError("hostGate must be a string command or { command, timeoutMs? }");
+    throw new TypeError(
+      `hostGate must be a string command or { command, timeoutMs?, cwd?, env? }; got ${JSON.stringify(value)}`,
+    );
   }
 
   if (typeof commandRaw !== "string") {
-    throw new TypeError("hostGate.command must be a string");
+    throw new TypeError(
+      `hostGate.command must be a string; got ${JSON.stringify(commandRaw)}`,
+    );
   }
   const trimmed = commandRaw.trim();
   if (!trimmed) {
@@ -77,23 +209,56 @@ export function normalizeHostGate(value: unknown): NormalizedHostGate | undefine
   const out: NormalizedHostGate = { command: trimmed };
   if (timeoutRaw !== undefined) {
     if (typeof timeoutRaw !== "number" || !Number.isFinite(timeoutRaw) || timeoutRaw <= 0) {
-      throw new TypeError("hostGate.timeoutMs must be a positive finite number");
+      throw new TypeError(
+        `hostGate.timeoutMs must be a positive finite number; got ${JSON.stringify(timeoutRaw)}`,
+      );
     }
     out.timeoutMs = Math.floor(timeoutRaw);
+  }
+  if (cwdRaw !== undefined) {
+    if (typeof cwdRaw !== "string" || !cwdRaw.trim()) {
+      throw new TypeError(
+        `hostGate.cwd must be a non-empty absolute directory; got ${JSON.stringify(cwdRaw)}`,
+      );
+    }
+    // 保留原文；realpath + 密封根在 bindHostGateToSealRoot / 执行前完成。
+    out.cwd = cwdRaw.trim();
+  }
+  if (envRaw !== undefined) {
+    out.env = normalizeHostGateEnv(envRaw);
   }
   return out;
 }
 
 /**
- * 写入 journal 身份哈希的稳定形态。
- * 无显式 timeoutMs 时返回裸字符串（对齐 #22 resume）；显式 timeout 用对象。
+ * 在已知密封根时解析 hostGate.cwd（若有）。返回新对象，不改入参。
  */
-export function hostGateIdentity(
+export function bindHostGateToSealRoot(
   gate: NormalizedHostGate,
-): string | { command: string; timeoutMs: number } {
-  return gate.timeoutMs !== undefined
-    ? { command: gate.command, timeoutMs: gate.timeoutMs }
-    : gate.command;
+  sealRoot: string,
+): NormalizedHostGate {
+  if (gate.cwd === undefined) return gate;
+  return { ...gate, cwd: resolveHostGateCwd(gate.cwd, sealRoot) };
+}
+
+/**
+ * 写入 journal 身份哈希的稳定形态。
+ * 无显式 timeoutMs/cwd/env 时返回裸字符串（对齐 #22 resume）；任一显式字段用对象。
+ */
+export function hostGateIdentity(gate: NormalizedHostGate): HostGateIdentity {
+  const hasExtras =
+    gate.timeoutMs !== undefined || gate.cwd !== undefined || gate.env !== undefined;
+  if (!hasExtras) return gate.command;
+  const id: {
+    command: string;
+    timeoutMs?: number;
+    cwd?: string;
+    env?: Record<string, string>;
+  } = { command: gate.command };
+  if (gate.timeoutMs !== undefined) id.timeoutMs = gate.timeoutMs;
+  if (gate.cwd !== undefined) id.cwd = gate.cwd;
+  if (gate.env !== undefined) id.env = gate.env;
+  return id;
 }
 
 export interface HostGateSuccess {
@@ -132,20 +297,22 @@ function isMaxBufferError(err: { code?: string | number; message?: string }): bo
 
 /**
  * 在宿主上执行 `command`（经 `/bin/sh -c`）。
- * cwd 须为已解析的绝对目录（调用方负责：显式 cwd > worktree > baseCwd）。
+ * cwd 须为已解析的绝对目录（调用方负责：hostGate.cwd > 显式 cwd > worktree > baseCwd）。
  */
 export async function runHostGateCommand(options: {
   command: string;
   cwd: string;
   timeoutMs?: number;
+  env?: Record<string, string>;
 }): Promise<HostGateOutcome> {
   const timeout = options.timeoutMs ?? DEFAULT_HOST_GATE_TIMEOUT_MS;
+  const env = mergeHostGateEnv(options.env);
   try {
     const { stdout, stderr } = await execFileAsync("/bin/sh", ["-c", options.command], {
       cwd: options.cwd,
       timeout,
       maxBuffer: HOST_GATE_MAX_BUFFER_BYTES,
-      env: process.env,
+      env,
     });
     return {
       ok: true,

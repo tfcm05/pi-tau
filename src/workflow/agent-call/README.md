@@ -37,7 +37,7 @@ runLiveCall（限流器体内）
   指数退避 ≤2000ms，退避期间保留并发槽位）→ 每次尝试独立 AbortController
   （链接外部 signal 与 runFatalController）→ withTimeout → 空输出判
   AGENT_EMPTY_OUTPUT（可恢复）
-  → 成功后若设 hostGate（字符串或 `{ command, timeoutMs? }`）：宿主 `/bin/sh -c` 校验（cwd=显式 cwd>worktree>baseCwd）；失败 → HOST_GATE_FAILED（不重试 agent）
+  → 成功后若设 hostGate（字符串或 `{ command, timeoutMs?, cwd?, env? }`）：宿主 `/bin/sh -c` 校验（cwd=hostGate.cwd>显式 cwd>worktree>baseCwd；env 覆盖须非敏感键）；失败 → HOST_GATE_FAILED（不重试 agent）；可选 maxCost 提交后软闸
   → commitWithFallback 提交用量
   → 成功：onAgentJournal({index, runId, hash, result, model, storeDelta})
   → 失败尝试：store.discardDelta 回滚写入，可恢复耗尽返回 null，不可恢复抛出

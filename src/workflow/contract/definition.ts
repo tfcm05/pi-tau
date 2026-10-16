@@ -71,13 +71,19 @@ const AGENT_OPTIONS: OptionShape = {
     ]),
     option("timeoutMs", "number | null", true, "run timeout; null disables"),
     option("retries", "number", true, "run retry count", ["finite values are floored and clamped to 0..3"]),
-    option("hostGate", 'string | { command: string; timeoutMs?: number }', true, null, [
+    option("maxCost", "number", true, null, [
+      "soft per-agent maxCost gate on this call's committed tokenUsage.cost (same units as the provider)",
+      "checked after success and usage commit, before journal; overrun throws COST_BUDGET_EXHAUSTED (nonrecoverable); omit = unlimited",
+      "when set, participates in journal resume identity",
+    ]),
+    option("hostGate", 'string | { command: string; timeoutMs?: number; cwd?: string; env?: Record<string, string> }', true, null, [
       "host shell command run after a successful agent result and before journal commit (/bin/sh -c); not the quality helper gate()",
-      "string form or { command, timeoutMs? }; timeoutMs is milliseconds (omit → 120000); unknown fields fail validation",
+      "string form or { command, timeoutMs?, cwd?, env? }; timeoutMs is milliseconds (omit → 120000); unknown fields fail validation",
+      "cwd must be an absolute directory inside the sealed run baseCwd; omit → agent effective cwd (explicit cwd, else worktree, else baseCwd)",
+      "env overlays process.env with string values; sensitive key names are rejected; omit → inherit process.env",
       "non-zero exit, timeout, buffer overrun, or spawn failure throws HOST_GATE_FAILED (nonrecoverable; does not retry the agent)",
       "empty or whitespace-only command fails validation before dispatch; omit to skip",
-      "journal replay hits do not re-run the command; when set, command and explicit timeoutMs participate in journal resume identity",
-      "cwd is the agent effective cwd (explicit cwd, else worktree, else run baseCwd)",
+      "journal replay hits do not re-run the command; when set, command and explicit timeoutMs/cwd/env participate in journal resume identity",
     ]),
   ],
 };
@@ -221,7 +227,7 @@ const capabilities: readonly CapabilityDescriptor[] = [
       "each live execution creates a uniquely owned worktree; retries or resume never reuse or overwrite a retained worktree",
       "call-site skills (including []) participate in journal resume identity; agentType skills participate via the resolved definition key",
       "contextMode defaults to focused; legacy (and other non-default values) participate in journal resume identity",
-      "hostGate is a host shell check after success (not gate()); string or {command,timeoutMs?}; failure is HOST_GATE_FAILED; when set (command + explicit timeoutMs), participates in journal resume identity; replay skips re-run",
+      "hostGate is a host shell check after success (not gate()); string or {command,timeoutMs?,cwd?,env?}; failure is HOST_GATE_FAILED; when set (command + explicit timeoutMs/cwd/env), participates in journal resume identity; replay skips re-run",
       "recoverable agent failures return null after retries — authors must treat null as missing coverage (stable IDs + failure ledger) and must not silently filter it away before downstream prompts",
     ],
     evidence: ["tests/workflow-manager.test.ts", "tests/shared-store.test.ts", "tests/structured-output.test.ts", "tests/context-mode-and-skills.test.ts", "tests/agenttype-fail-closed.test.ts", "tests/host-gate-and-cost-budget.test.ts"],

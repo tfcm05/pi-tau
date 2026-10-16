@@ -79,6 +79,15 @@ const SENSITIVE_ENV_EXACT = new Set([
   "DW_ORCHESTRATOR_SANDBOX", // child must not re-assert / recurse
 ]);
 
+/** 与子进程白名单同规则：敏感键名不得经 hostGate.env 覆盖。 */
+export function isSensitiveEnvKey(key: string): boolean {
+  if (SENSITIVE_ENV_EXACT.has(key)) return true;
+  if (SENSITIVE_ENV_PREFIXES.some((p) => key.startsWith(p))) return true;
+  if (/secret|password|token|api[_-]?key|credential/i.test(key)) return true;
+  return false;
+}
+
+
 /**
  * docker **客户端**进程的 env：PATH + 让 rootless/context/远端 daemon 能连上的变量。
  * 只给 docker CLI 本身，不进容器（容器 env 只来自显式 `-e`）。
