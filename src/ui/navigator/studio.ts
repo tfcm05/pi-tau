@@ -39,6 +39,8 @@ export interface TimelineEntry {
   tokens?: number;
   cost?: number;
   taskKeyCost?: string;
+  /** agent 行：`${runId}:${callIndex}`，供导航器 r 选点重跑。 */
+  callId?: string;
 }
 
 export interface StudioRunProjection {
@@ -67,6 +69,7 @@ export function buildStudioProjection(options: {
     status?: unknown;
     tokens?: number;
     tokenUsage?: { cost?: number };
+    callId?: string;
   }>;
   const status = live?.status ?? run.status;
   const runsDir = workflowProjectPaths(cwd).runsDir;
@@ -120,12 +123,16 @@ export function buildStudioProjection(options: {
   for (const a of agents) {
     const label = typeof a.label === "string" ? a.label : `agent#${a.id ?? "?"}`;
     const tokens = typeof a.tokens === "number" ? a.tokens : undefined;
+    const callId = typeof (a as { callId?: unknown }).callId === "string"
+      ? (a as { callId: string }).callId
+      : undefined;
     timeline.push({
       kind: "agent",
-      label: `${String(a.status ?? "?")} ${label}`,
+      label: `${String(a.status ?? "?")} ${label}${callId ? ` · ${callId}` : ""}`,
       tokens,
       cost: a.tokenUsage?.cost,
       taskKeyCost: label,
+      callId,
     });
   }
 

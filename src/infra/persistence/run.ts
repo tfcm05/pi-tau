@@ -155,6 +155,11 @@ export interface PersistedRunState {
    */
   resumeMode?: import("../../workflow/types.js").WorkflowResumeMode;
   /**
+   * durable checkpointId → 当时的 (runId, callIndex)，供选点重跑解析。
+   * 与 forceLive 下界落盘无关（MVP 不下界落盘）。
+   */
+  checkpointCallSites?: Record<string, { runId: string; callIndex: number }>;
+  /**
    * 该运行已解析的硬性 token 预算，开始时固定（每次运行的值，否则为
    * 当时的管理器默认值）。恢复时重新应用的正是此值——绝非当前默认值——
    * 因此显式的无预算（`null`）或自定义上限能在暂停/恢复周期中存活。

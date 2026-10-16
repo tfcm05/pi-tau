@@ -49,6 +49,20 @@ const workflowControlSchema = Type.Object(
           "Journal replay policy. For resume only. prefix (default): the first changed, new, or never-completed call onward re-runs. replay-completed: completed calls in the same parallel() or pipeline() window also replay across a never-completed gap. Omitted keeps the policy stored on the run.",
       }),
     ),
+    forceLiveFromCallId: Type.Optional(
+      Type.String({
+        minLength: 1,
+        description:
+          "For resume only: force live from this callId (runId:callIndex). Mutually exclusive with forceLiveFromCheckpointId and with HITL checkpointId. Not an attach.",
+      }),
+    ),
+    forceLiveFromCheckpointId: Type.Optional(
+      Type.String({
+        minLength: 1,
+        description:
+          "For resume only: force live from a historical durable checkpoint anchor. Not HITL attach. Mutually exclusive with forceLiveFromCallId and checkpointId.",
+      }),
+    ),
     signalName: Type.Optional(
       Type.String({
         minLength: 1,
@@ -151,12 +165,21 @@ export function createWorkflowControlTool(
             if (!manager.pause(run.runId)) return invalidTransition("pause", run);
             return actionSuccess("pause", "paused", currentSummary(manager, run));
           case "resume": {
+            const forceLiveFrom =
+              params.forceLiveFromCallId !== undefined
+                ? { callId: params.forceLiveFromCallId }
+                : params.forceLiveFromCheckpointId !== undefined
+                  ? { checkpointId: params.forceLiveFromCheckpointId }
+                  : undefined;
             const resumeOptions =
-              params.checkpointId === undefined && params.resumeMode === undefined
+              params.checkpointId === undefined &&
+              params.resumeMode === undefined &&
+              forceLiveFrom === undefined
                 ? undefined
                 : {
                     ...(params.checkpointId === undefined ? {} : { checkpointId: params.checkpointId }),
                     ...(params.resumeMode === undefined ? {} : { resumeMode: params.resumeMode }),
+                    ...(forceLiveFrom === undefined ? {} : { forceLiveFrom }),
                   };
             if (!(await manager.resume(run.runId, resumeOptions))) return invalidTransition("resume", run);
             return actionSuccess("resume", "resumed", currentSummary(manager, run));
@@ -209,7 +232,14 @@ function normalizeInput(value: unknown): WorkflowControlInput {
     input.action === "list"
       ? new Set(["action"])
       : input.action === "resume"
-        ? new Set(["action", "runId", "checkpointId", "resumeMode"])
+        ? new Set([
+            "action",
+            "runId",
+            "checkpointId",
+            "resumeMode",
+            "forceLiveFromCallId",
+            "forceLiveFromCheckpointId",
+          ])
         : input.action === "signal"
           ? new Set(["action", "runId", "signalName", "signalPayload"])
           : new Set(["action", "runId"]);
@@ -233,6 +263,26 @@ function normalizeInput(value: unknown): WorkflowControlInput {
     input.resumeMode !== "replay-completed"
   ) {
     throw new Error('workflow_control action "resume" requires resumeMode "prefix" or "replay-completed"');
+  }
+  if (input.action === "resume") {
+    const hasCall = Object.hasOwn(input, "forceLiveFromCallId");
+    const hasCp = Object.hasOwn(input, "forceLiveFromCheckpointId");
+    if (hasCall && hasCp) {
+      throw new Error(
+        'workflow_control action "resume" accepts only one of forceLiveFromCallId or forceLiveFromCheckpointId',
+      );
+    }
+    if ((hasCall || hasCp) && Object.hasOwn(input, "checkpointId")) {
+      throw new Error(
+        'workflow_control action "resume" cannot combine forceLiveFrom* with HITL checkpointId',
+      );
+    }
+    if (hasCall && (typeof input.forceLiveFromCallId !== "string" || !input.forceLiveFromCallId)) {
+      throw new Error('workflow_control action "resume" requires a non-empty forceLiveFromCallId');
+    }
+    if (hasCp && (typeof input.forceLiveFromCheckpointId !== "string" || !input.forceLiveFromCheckpointId)) {
+      throw new Error('workflow_control action "resume" requires a non-empty forceLiveFromCheckpointId');
+    }
   }
   if (
     input.action === "signal" &&

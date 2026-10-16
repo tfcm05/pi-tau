@@ -217,11 +217,27 @@ export async function executeManagedRun(
         resumeJournal,
         resumeFromRunId: resumeJournal ? managed.runId : undefined,
         resumeMode: managed.resumeMode,
+        forceLiveFromIndex: exec.forceLiveFromIndex,
+        forceLiveFromRunId: exec.forceLiveFromRunId,
         resumeCheckpoint,
         onWorkflowCheckpoint: (checkpoint) => {
           const previousCheckpoint = managed.checkpoint;
           const previousStatus = managed.status;
+          const previousSites = managed.checkpointCallSites;
           managed.checkpoint = checkpoint;
+          // 记录历史锚点（选点重跑）；与 forceLive 下界落盘无关
+          if (
+            typeof checkpoint.callIndex === "number" &&
+            typeof checkpoint.frameRunId === "string"
+          ) {
+            managed.checkpointCallSites = {
+              ...managed.checkpointCallSites,
+              [checkpoint.checkpointId]: {
+                runId: checkpoint.frameRunId,
+                callIndex: checkpoint.callIndex,
+              },
+            };
+          }
           // 挂在等待回应的检查点上 => 这次运行算作暂停。
           if (checkpointIsAwaitingResponse(checkpoint)) managed.status = "paused";
           try {
@@ -229,6 +245,7 @@ export async function executeManagedRun(
           } catch (error) {
             managed.checkpoint = previousCheckpoint;
             managed.status = previousStatus;
+            managed.checkpointCallSites = previousSites;
             throw error;
           }
         },
