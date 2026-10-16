@@ -11,9 +11,11 @@ export type {
 export {
   aggregateAgentUsage,
   fmtCost,
+  fmtCostBudget,
   fmtFull,
   fmtTokenCount,
   fmtTokenSegment,
+  planRefLabel,
   tokenFigures,
 } from "./format.js";
 

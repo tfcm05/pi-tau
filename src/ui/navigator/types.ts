@@ -45,10 +45,14 @@ export interface RunRow {
   /** 显示的数字含字符启发式估算——展示需加 "~" 前缀。 */
   estimated: boolean;
   cost: number;
+  /** 软性成本预算（无则 undefined）；列表与 spent 对照。 */
+  costBudget?: number;
   /** P1：存在 policy.denied（列表红条）。 */
   policyDenied?: boolean;
   /** 最近一次 denied 的 cardId（钉卡）。 */
   deniedCardId?: string;
+  /** 来自 args.planRef 的短标注（已含前导 ` · plan …`）；无则空。 */
+  planRefLabel?: string;
 }
 export interface PhaseRow {
   title: string;

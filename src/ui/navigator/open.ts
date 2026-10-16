@@ -172,6 +172,10 @@ export function openWorkflowNavigator(
                 return;
               }
               ui.notify(manager.stop(target.runId) ? `已停止 ${target.runId}` : `无法停止 ${target.runId}`, "info");
+            } else if (action === "deleteRun") {
+              const ok = manager.deleteRun(target.runId);
+              ui.notify(ok ? `已删除 ${target.runId}` : `无法删除 ${target.runId}`, ok ? "info" : "warning");
+              if (ok && state.runId === target.runId) state.back();
             }
             return;
           }
@@ -234,6 +238,7 @@ export function openWorkflowNavigator(
             const pendingAction = state.confirmationAction;
             const action: ConfirmKind | undefined =
               (pendingAction === "pause" && key === "p") ||
+              (pendingAction === "deleteRun" && key === "d") ||
               ((pendingAction === "stop" || pendingAction === "deleteSaved") && key === "x")
                 ? pendingAction
                 : undefined;
@@ -280,11 +285,15 @@ export function openWorkflowNavigator(
                 rerender();
                 return;
               }
+              // M1：导航器路径必须二次确认；无 ui.confirm 则 fail-closed，不调 cleanup。
+              if (typeof ui.confirm !== "function") {
+                ui.notify("无法确认删除（宿主未提供确认框）；已取消", "warning");
+                rerender();
+                return;
+              }
               const mgr = opts.getManager?.() ?? manager;
-              const confirmFn =
-                typeof ui.confirm === "function"
-                  ? async (message: string) => Boolean(await ui.confirm!("清理 worktree", message))
-                  : undefined;
+              const confirmFn = async (message: string) =>
+                Boolean(await ui.confirm!("清理 worktree", message));
               try {
                 const result = await mgr.cleanupRunWorktrees(runId, paths, { confirm: confirmFn });
                 if (!result.ok) {
@@ -367,6 +376,11 @@ export function openWorkflowNavigator(
             case "deleteSaved": {
               const workflow = state.activeSaved(snapshot(), model.saved());
               if (workflow) state.beginConfirmation("deleteSaved", savedIdentity(workflow), snapshot());
+              break;
+            }
+            case "deleteRun": {
+              const runId = state.activeRunId(model, snapshot()) ?? state.runId;
+              if (runId) state.beginConfirmation("deleteRun", { kind: "run", runId }, snapshot());
               break;
             }
             case "pause": {
@@ -520,6 +534,25 @@ export function openWorkflowNavigator(
                   ok ? `已从 ${callId} 重跑 · ${id}` : `无法重跑 ${id}`,
                   ok ? "info" : "warning",
                 );
+                // P1.6：重跑成功后深链 worktree 清理面板（只导航，不自动删）。
+                if (ok) {
+                  const mgr = opts.getManager?.() ?? manager;
+                  try {
+                    const listed = await mgr.listRunWorktrees(id);
+                    if (listed.ok) {
+                      state.beginWorktreeCleanup(
+                        id,
+                        listed.rows,
+                        listed.lexicalSeal || listed.sealReal,
+                        listed.rows.length
+                          ? "重跑已启动；旧树默认保留，Space 勾选后 Enter/d 确认删除"
+                          : "重跑已启动；无相关 worktree",
+                      );
+                    }
+                  } catch {
+                    // 列表失败不挡重跑结果通知
+                  }
+                }
               } catch (error) {
                 ui.notify(`重跑失败：${error instanceof Error ? error.message : error}`, "error");
               }

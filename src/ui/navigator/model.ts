@@ -8,7 +8,7 @@ import {
   type WorkflowStorage,
 } from "../../infra/persistence/saved.js";
 import type { WorkflowAgentSnapshot, WorkflowSnapshot } from "../../infra/runtime/snapshot.js";
-import { aggregateAgentUsage, tokenFigures } from "../display/index.js";
+import { aggregateAgentUsage, planRefLabel, tokenFigures } from "../display/index.js";
 import { savedIdentity } from "./identity.js";
 import type {
   AgentRow,
@@ -147,6 +147,8 @@ export class NavigatorModel {
         fromAgents.fresh + fromAgents.cacheRead > fromUsage.fresh + fromUsage.cacheRead ? fromAgents : fromUsage;
       const denied = runHasPolicyDenied(this.getCwd(), p.runId);
       const deniedCardId = denied ? latestVerifiedDeniedCardId(this.getCwd(), p.runId) : undefined;
+      const budget = live?.costBudget !== undefined ? live.costBudget : p.costBudget;
+      const label = planRefLabel(p.args);
       return {
         runId: p.runId,
         name: asText(live?.snapshot.name ?? p.workflowName),
@@ -159,8 +161,10 @@ export class NavigatorModel {
         // 是哪个来源（运行级聚合或逐 agent 汇总）决定了它是否是估算值。
         estimated: figures.estimated,
         cost: usage?.cost ?? 0,
+        costBudget: typeof budget === "number" && budget > 0 ? budget : undefined,
         policyDenied: denied || undefined,
         deniedCardId,
+        planRefLabel: label || undefined,
       };
     });
   }
@@ -181,7 +185,7 @@ export class NavigatorModel {
       !needle || values.some((value) => asText(value).toLocaleLowerCase().includes(needle));
     const items: VisibleNavigatorItem[] = [];
     for (const row of this.runs()) {
-      if (contains(row.name, row.runId, row.status)) {
+      if (contains(row.name, row.runId, row.status, row.planRefLabel)) {
         items.push({ kind: "run", identity: { kind: "run", runId: row.runId }, row });
       }
     }

@@ -4,7 +4,7 @@
  */
 
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { fmtFull, fmtTokenSegment, renderWorkflowText, tokenFigures } from "../../ui/display/index.js";
+import { fmtFull, fmtTokenSegment, planRefLabel, renderWorkflowText, tokenFigures } from "../../ui/display/index.js";
 import { recomputeWorkflowSnapshot, type WorkflowSnapshot } from "../../infra/runtime/snapshot.js";
 import { runSummary, type PersistedRunState } from "../../infra/persistence/run.js";
 import { createSavedCommands, registerSavedWorkflow } from "./saved.js";
@@ -30,13 +30,6 @@ const STATUS_ICON: Record<string, string> = {
 const USAGE =
   "用法：/workflows [list] | status <id> | watch <id> | stop <id> | pause <id> | resume <id> | rerun <id> <callId|checkpoint:<id>> | signal <id> <name> [json] | rm <id> | save <name> [runId]";
 
-function planRefLabel(args: unknown): string {
-  if (!args || typeof args !== "object") return "";
-  const ref = (args as { planRef?: { planId?: unknown; rev?: unknown } }).planRef;
-  if (!ref || typeof ref.planId !== "string") return "";
-  const rev = typeof ref.rev === "number" ? `@${ref.rev}` : "";
-  return ` · plan ${ref.planId}${rev}`;
-}
 
 function summarizeRun(run: PersistedRunState): string {
   const icon = STATUS_ICON[run.status] ?? "?";
