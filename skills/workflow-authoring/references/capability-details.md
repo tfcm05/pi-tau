@@ -24,6 +24,8 @@ Each fact below is projected from the installed extension's capability contract.
 - `cwd`: string (optional, non-empty absolute existing directory; resolved to its real path, coding tools and session cwd use the target directory; settings and AGENTS/skill resources also use it unless explicitly injected by the embedding host, cannot combine with worktree isolation)
 - `thread`: string (optional, non-empty name; same-name calls must be sequential)
 - `agentType`: string (optional, must come from provided context, dynamic reference: agent-types)
+- `skills`: string[] (optional, call-site allowlist overrides agentType skills; [] means zero skills; omitted keeps agentType (or all loaded skills), when set (including []), participates in journal resume identity alongside prompt/model/phase/agentType)
+- `contextMode`: "focused" | "legacy" (optional, default "focused", focused does not load host AGENTS.md / APPEND_SYSTEM.md into the subagent; legacy keeps the previous loader behavior; call-site overrides agentType; non-default values participate in journal resume identity)
 - `timeoutMs`: number | null (optional, default run timeout; null disables)
 - `retries`: number (optional, default run retry count, finite values are floored and clamped to 0..3)
 - Constraints: recoverable failures return null after retries; nonrecoverable failures throw
@@ -42,6 +44,8 @@ Each fact below is projected from the installed extension's capability contract.
 - Constraints: isolation: false opts out of an agentType worktree default
 - Constraints: keepWorktree defaults true (worktree kept for merge); false deletes after the call
 - Constraints: each live execution creates a uniquely owned worktree; retries or resume never reuse or overwrite a retained worktree
+- Constraints: call-site skills (including []) participate in journal resume identity; agentType skills participate via the resolved definition key
+- Constraints: contextMode defaults to focused; legacy (and other non-default values) participate in journal resume identity
 
 <a id="parallel"></a>
 ## parallel
@@ -390,7 +394,8 @@ Each fact below is projected from the installed extension's capability contract.
 - Signature: —
 - Constraints: live values must not be copied into static contract data
 - Constraints: its `tools` frontmatter (allowlist) and `disallowedTools` frontmatter (denylist) filter subagent-visible tools (applyToolPolicy: filter by allowlist first, then strip the denylist)
-- Constraints: its `skills` frontmatter determines the allowlist of subagent-visible skills (FilteredSkillsLoader)
+- Constraints: its `skills` frontmatter determines the allowlist of subagent-visible skills (FilteredSkillsLoader); [] means zero skills; call-site `agent({ skills })` overrides it
+- Constraints: its `contextMode` frontmatter is `focused` (default: no host AGENTS.md / APPEND_SYSTEM.md) or `legacy`; call-site overrides it
 - Constraints: `subagentSkillPaths`-injected (configured in `~/.pi/workflows/settings.json`) extra skill directories are visible only to subagents; the main session does not scan them
 - Constraints: `subagentExtensionPaths`-injected (configured in `~/.pi/workflows/settings.json`) extra extension packages are likewise visible only to subagents; the main-session loader does not load them
 - Dynamic reference owner: `agent-registry`

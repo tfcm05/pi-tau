@@ -68,7 +68,9 @@ import {
 } from "./usage.js";
 import {
   FilteredSkillsLoader,
+  FocusedContextLoader,
   subagentExcludedTools,
+  type ContextMode,
 } from "./tools.js";
 import { getActivePolicySeal } from "../../policy/bind.js";
 import { maybeWrapToolsForActiveSeal } from "../../policy/path-b.js";
@@ -195,6 +197,29 @@ export class WorkflowAgent {
       this.registry = await ensureFallbackRegistry();
     }
     return this.registry;
+  }
+
+  /**
+   * 组装子代理 ResourceLoader：按 contextMode 取共享加载器（或包装注入的
+   * loader），再按 skillNames（含空数组）套 FilteredSkillsLoader。
+   */
+  private async resolveResourceLoader(
+    agentDir: string,
+    runCwd: string,
+    options: Pick<AgentRunOptions, "contextMode" | "skillNames">,
+  ): Promise<ResourceLoader> {
+    const contextMode: ContextMode = options.contextMode ?? "focused";
+    const injected = this.sessionOptions.resourceLoader;
+    let loader: ResourceLoader =
+      injected ?? (await this.resourceLoaderCache.get(agentDir, runCwd, contextMode));
+    // 注入路径未走 cache 的 noContextFiles / append 覆盖，focused 时再包一层。
+    if (contextMode === "focused" && injected) {
+      loader = new FocusedContextLoader(loader);
+    }
+    if (options.skillNames !== undefined) {
+      loader = new FilteredSkillsLoader(loader, options.skillNames);
+    }
+    return loader;
   }
 
   /**
@@ -563,14 +588,8 @@ export class WorkflowAgent {
         // 无宿主扩展的共享按次运行加载器——见 ./resource-loader.js。
         // 注入的 resourceLoader（测试/集成方）优先并完全跳过共享构建，
         // 下方 ...this.sessionOptions 展开会无害地重放同一注入值。
-        // agentType 定义钉住 `skills` 时，包装加载器，使子代理在其系统
-        // 提示词中只能看到允许列表内的技能。
-        resourceLoader: options.skillNames?.length
-          ? new FilteredSkillsLoader(
-              this.sessionOptions.resourceLoader ?? (await this.resourceLoaderCache.get(agentDir, runCwd)),
-              options.skillNames,
-            )
-          : (this.sessionOptions.resourceLoader ?? (await this.resourceLoaderCache.get(agentDir, runCwd))),
+        // focused（默认）挡 AGENTS/APPEND；skillNames 含 `[]` 时仍包装过滤。
+        resourceLoader: await this.resolveResourceLoader(agentDir, runCwd, options),
         // 宿主版本差异（见上方 modelRuntime）：原版 pi 取 modelRuntime；
         // omp 分支取 modelRegistry。展开式类型转换保留运行时取值，
         // 同时满足上游的 CreateAgentSessionOptions 类型。
