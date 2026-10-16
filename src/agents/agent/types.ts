@@ -12,6 +12,9 @@ import type { AgentUsage } from "../../infra/runtime/agent-usage.js";
 import type { ModelThinkingLevel } from "../../infra/models/spec.js";
 import type { ModelSource, PreSpawnModelResolver } from "../../infra/models/pre-spawn.js";
 import type { ImplicitModelRoute } from "./model.js";
+import type { ContextMode } from "./tools.js";
+
+export type { ContextMode };
 
 export interface WorkflowAgentOptions {
   cwd?: string;
@@ -183,11 +186,16 @@ export interface AgentRunOptions<TSchemaDef extends TSchema | undefined = undefi
   /** 在允许列表之后移除这些编码工具名（agentType `disallowedTools` 拒绝列表）。 */
   disallowedToolNames?: string[];
   /**
-   * 将子代理的技能限制为这些名字（agentType 定义的 `skills` 允许列表）。
-   * 未定义 = 全部全局加载的技能。设置后，子代理的资源加载器仅暴露
-   * 这些技能，其系统提示词也只宣传列出的那几个。
+   * 将子代理的技能限制为这些名字（调用点 `skills` 或 agentType `skills`）。
+   * `undefined` = 全部已加载技能；`[]` = 零技能。设置后（含空数组），
+   * 子代理的资源加载器仅暴露列出的技能。
    */
   skillNames?: string[];
+  /**
+   * 子代理上下文模式。`focused`（默认）：不加载主会话 AGENTS.md /
+   * APPEND_SYSTEM.md。`legacy`：保持原先加载行为。
+   */
+  contextMode?: ContextMode;
 
   /**
    * 提供商级用户标识，以 `user_id` 注入该子代理的每个请求体（经由

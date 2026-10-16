@@ -10,6 +10,7 @@ export type { AgentUsage } from "../../infra/runtime/agent-usage.js";
 export type {
   AgentRunOptions,
   AgentRunResult,
+  ContextMode,
   WorkflowAgentOptions,
 } from "./types.js";
 export type { StructuredOutputCapture, StructuredOutputToolOptions, StructuredSession } from "./structured.js";
@@ -29,7 +30,12 @@ export {
 export { resolveAgentModelSpec } from "./model.js";
 export { usageFromStats } from "./usage.js";
 export {
+  DEFAULT_CONTEXT_MODE,
   DEFAULT_EXCLUDED_SUBAGENT_TOOLS,
+  FilteredSkillsLoader,
+  FocusedContextLoader,
+  resolveAgentContextMode,
+  resolveAgentSkills,
   subagentExcludedTools,
 } from "./tools.js";
 export { installHostCreateAgentSession } from "./host-sdk.js";

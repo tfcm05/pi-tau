@@ -2,7 +2,7 @@
  * workflow 运行时公开类型（workflow 公开类型）。
  */
 import type { TSchema } from "typebox";
-import type { AgentRunOptions, WorkflowAgentOptions } from "../agents/agent/index.js";
+import type { AgentRunOptions, ContextMode, WorkflowAgentOptions } from "../agents/agent/index.js";
 import type { AgentHistoryEntry } from "../infra/runtime/agent-history.js";
 import type { WorkflowCheckpoint, WorkflowCheckpointInput } from "../infra/runtime/checkpoint.js";
 import type { AgentRegistry } from "../agents/registry.js";
@@ -409,6 +409,16 @@ export interface AgentOptions<TSchemaDef extends TSchema | undefined = TSchema |
   /** P0：对应 capsule.policies[].taskKey；缺省用 label。 */
   taskKey?: string;
   agentType?: string;
+  /**
+   * 本调用可见技能名允许列表。覆盖 agentType `skills`；`[]` = 零技能；
+   * 省略则用 agentType（再省略则不过滤）。改变此列表会进入 journal 身份哈希。
+   */
+  skills?: string[];
+  /**
+   * 子代理上下文模式。覆盖 agentType `contextMode`；缺省 `focused`
+   *（不加载主会话 AGENTS.md / APPEND_SYSTEM.md）。`legacy` 保持原先行为；非默认值会进入 journal 身份哈希。
+   */
+  contextMode?: ContextMode;
   /**
    * 提供商级用户标识符，作为 `user_id` 注入本 agent 的每个请求体
    * （例如 DeepSeek 按用户的 KVCache/限流隔离）。覆盖 agentType
