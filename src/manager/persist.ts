@@ -149,6 +149,7 @@ export function buildPersistedRunState(managed: ManagedRun, now: Date = new Date
     // 阶段子预算表：声明/警告翻转时由 onPhaseBudgets 合进受管记录，这里随每
     // 次 persistRun 落盘——否则只活在内存，崩溃/重启后 resume 退化成重定基。
     ...(managed.phaseBudgets ? { phaseBudgets: managed.phaseBudgets } : {}),
+    ...(managed.worktrees.length ? { worktrees: managed.worktrees } : {}),
     startedAt: managed.startedAt.toISOString(),
     updatedAt: now.toISOString(),
     completedAt: terminal ? now.toISOString() : undefined,

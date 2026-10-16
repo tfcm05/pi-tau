@@ -56,7 +56,7 @@ ui/display（ThemeLike、token 格式化）
 
 - 按 `d`：确认后 **删除当前 run**（走 `manager.deleteRun`，含伴生文件）。
 - 列表：有预算时显示已花/预算/剩余；有 `planRef` 时标 `plan id[@rev]`；failed/aborted 显示失败短摘要。**不**在列表堆 hostGate/maxCost。
-- 按 `w`：**Worktree 清理面板**——列出该 run 相关树；默认全保留（无一预勾选）；仅能从日志（或日后持久化）对上本 run 的树可删；Space 勾选；Enter/d 须宿主 `ui.confirm` 二次确认（缺确认框则取消、不删）；Esc 退出（不删）。**`m`** 把勾选且可并的 `pi/wf/…` 分支 merge --no-ff 进当前检出（须干净工作区与确认；冲突自动 abort；成功不自动清树）。
+- 按 `w`：**Worktree 清理面板**——列出该 run 相关树；默认全保留（无一预勾选）；仅能从日志或持久化清单（`worktrees[]`）对上本 run 的树可删；Space 勾选；Enter/d 须宿主 `ui.confirm` 二次确认（缺确认框则取消、不删）；Esc 退出（不删）。**`m`** 把勾选且可并的 `pi/wf/…` 分支 merge --no-ff 进当前检出（须干净工作区与确认；冲突自动 abort；成功不自动清树）。
 
 ## hostGate / maxCost 可见性与只读旁证
 

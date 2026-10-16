@@ -434,6 +434,21 @@ export async function executeManagedRun(
             managed.replayedAgentCalls.delete(event.id);
             managed.agentsById.delete(event.id);
           }
+          // L-M2：keep 路径才带 event.worktree；同 callId 追加新 path，保留旧行
+          if (typeof event.worktree === "string" && event.worktree.length > 0) {
+            const colon = event.id.lastIndexOf(":");
+            const maybeIdx = colon >= 0 ? Number(event.id.slice(colon + 1)) : NaN;
+            managed.worktrees.push({
+              callId: event.id,
+              ...(Number.isInteger(maybeIdx) ? { callIndex: maybeIdx } : {}),
+              path: event.worktree,
+              ...(typeof event.worktreeBranch === "string" && event.worktreeBranch
+                ? { branch: event.worktreeBranch }
+                : {}),
+              kept: true,
+              at: new Date().toISOString(),
+            });
+          }
           host.emitLive(managed, "agentEnd", { runId: managed.runId, ...event });
           progress();
         },

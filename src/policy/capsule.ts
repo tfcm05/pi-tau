@@ -2,8 +2,17 @@
  * DispatchCapsule 签发与落盘（P0：无 merkle / 无签名）。
  */
 
-import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import {
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+  renameSync,
+  existsSync,
+  lstatSync,
+  readdirSync,
+  realpathSync,
+} from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { PlanArtefact } from "../plan/artefact/types.js";
 import { WorkflowError, WorkflowErrorCode } from "../infra/runtime/errors.js";
@@ -153,4 +162,132 @@ export function capsuleArgsPointer(capsule: DispatchCapsule): Record<string, unk
       contentSha256: capsule.planRef.contentSha256,
     },
   };
+}
+
+export interface CapsuleFileRow {
+  id: string;
+  path: string;
+  mtimeMs?: number;
+  bytes?: number;
+  parseOk: boolean;
+}
+
+/**
+ * 只读列出 capsulesDir 下 basename=`UUID.json` 的文件（L-M3 / L3-N2）。
+ * 跳过非 UUID 名、子目录、symlink；路径必须落在 dir 内。坏 JSON → parseOk:false，不抛垮。
+ */
+export function listCapsuleFiles(capsulesDirectory: string): CapsuleFileRow[] {
+  let dirReal: string;
+  try {
+    const st = lstatSync(capsulesDirectory);
+    if (!st.isDirectory() || st.isSymbolicLink()) return [];
+    dirReal = realpathSync(capsulesDirectory);
+  } catch {
+    return [];
+  }
+
+  let names: string[];
+  try {
+    names = readdirSync(dirReal);
+  } catch {
+    return [];
+  }
+
+  const rows: CapsuleFileRow[] = [];
+  for (const name of names) {
+    if (!name.toLowerCase().endsWith(".json")) continue;
+    const idCandidate = name.slice(0, -".json".length);
+    if (!CAPSULE_ID_RE.test(idCandidate)) continue; // L3-N2：拒奇怪名
+    if (idCandidate.includes("..") || idCandidate.includes("/") || idCandidate.includes("\\")) continue;
+
+    const lexical = join(dirReal, name);
+    let st;
+    try {
+      st = lstatSync(lexical);
+    } catch {
+      continue;
+    }
+    if (st.isSymbolicLink() || !st.isFile()) continue; // L3-N2：拒 symlink / 非文件
+
+    let fileReal: string;
+    try {
+      fileReal = realpathSync(lexical);
+    } catch {
+      continue;
+    }
+    // 必须仍在 capsulesDir 下（basename 一致）
+    if (dirname(fileReal) !== dirReal) continue;
+    if (basename(fileReal).toLowerCase() !== name.toLowerCase()) continue;
+
+    const id = idCandidate.toLowerCase();
+    let parseOk = false;
+    try {
+      const raw = JSON.parse(readFileSync(fileReal, "utf8")) as DispatchCapsule;
+      parseOk = Boolean(raw && raw.v === 1 && raw.capsuleId && Array.isArray(raw.policies));
+      if (parseOk) {
+        try {
+          assertValidCapsuleId(String(raw.capsuleId));
+          parseOk = String(raw.capsuleId).toLowerCase() === id;
+        } catch {
+          parseOk = false;
+        }
+      }
+    } catch {
+      parseOk = false;
+    }
+    rows.push({
+      id,
+      path: fileReal,
+      mtimeMs: st.mtimeMs,
+      bytes: st.size,
+      parseOk,
+    });
+  }
+  rows.sort((a, b) => (b.mtimeMs ?? 0) - (a.mtimeMs ?? 0));
+  return rows;
+}
+
+export interface FindOrphanCapsuleIdsOpts {
+  capsulesDir: string;
+  /** 建议近 300；只读 args.capsuleId */
+  recentRuns: readonly { args?: unknown }[];
+}
+
+export interface FindOrphanCapsuleIdsResult {
+  orphans: string[];
+  referenced: Set<string>;
+  corrupt: number;
+  rows: CapsuleFileRow[];
+}
+
+function capsuleIdFromArgs(args: unknown): string | undefined {
+  if (!args || typeof args !== "object" || args === null) return undefined;
+  if (!("capsuleId" in args)) return undefined;
+  const raw = (args as { capsuleId?: unknown }).capsuleId;
+  if (typeof raw !== "string") return undefined;
+  try {
+    return assertValidCapsuleId(raw);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * orphan = 磁盘 UUID ∉ 近 N run 的 args.capsuleId（L-M3）。
+ * **不是**「可安全删除」——仅可发现（L3-N1）。
+ */
+export function findOrphanCapsuleIds(opts: FindOrphanCapsuleIdsOpts): FindOrphanCapsuleIdsResult {
+  const referenced = new Set<string>();
+  for (const run of opts.recentRuns) {
+    const id = capsuleIdFromArgs(run.args);
+    if (id) referenced.add(id);
+  }
+  const rows = listCapsuleFiles(opts.capsulesDir);
+  let corrupt = 0;
+  const orphans: string[] = [];
+  for (const row of rows) {
+    if (!row.parseOk) corrupt += 1;
+    if (!referenced.has(row.id)) orphans.push(row.id);
+  }
+  return { orphans, referenced, corrupt, rows };
 }

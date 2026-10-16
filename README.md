@@ -54,7 +54,7 @@ return await agent(
 - **并行编排**——一次脚本最多同时扇出 16 个、全程累计 1000 个子代理。
 - **按 agent 路由模型**——用 `small`、`medium` 或 `big` 档位，或指定确切的 provider/model 与思考层级。
 - **带日志的恢复（Journaled resume）**——中断后重放已完成的 agent，无需重跑、也无需再花它们的 token（前提是 journal 侧文件完整，即 `journalStatus: complete`）。侧文件写入失败会记进运行日志并标 `journalFragile`，恢复时按 `partial` 重跑缺口。编排器还能用**编辑过的脚本**恢复（`resumeFromRunId`）。缺省 `resumeMode` 是 `prefix`：未改动的 `agent()` 调用从缓存重放，第一个改过、新加或没跑完的调用之后全部重跑。`replay-completed` 多一件事：同一次 `parallel()` / `pipeline()` 里已经做完的调用可以跨过没跑完的缺口；改过的调用仍会让它后面全部重跑。
-- **Git worktree 隔离**——用 `isolation: "worktree"` 让并行 agent 在一次性分支上安全编辑。创建失败会带 `reason` 抛错，不会悄悄共用主工作目录。`keepWorktree` 默认 `true`（留给后续合并）；设为 `false` 则在调用结束后删除。残留树可在 `/workflows` 导航器按 **`w`** 打开清理面板：默认全保留；只有运行日志（或日后持久化清单）能对上的树可勾选删除；单靠目录名前缀猜的只展示不可删。删除遵守密封规则（拒 symlink 密封根；只删严格子目录；禁删密封根自身）。
+- **Git worktree 隔离**——用 `isolation: "worktree"` 让并行 agent 在一次性分支上安全编辑。创建失败会带 `reason` 抛错，不会悄悄共用主工作目录。`keepWorktree` 默认 `true`（留给后续合并）；设为 `false` 则在调用结束后删除。残留树可在 `/workflows` 导航器按 **`w`** 打开清理面板：默认全保留；只有运行日志或持久化清单（`worktrees[]`）能对上的树可勾选删除；单靠目录名前缀猜的只展示不可删。删除遵守密封规则（拒 symlink 密封根；只删严格子目录；禁删密封根自身）。**业务仓建议**在 `.gitignore` 加入 `.pi/worktrees/`（worktree 检出树大，易被 `git add -A` 误加）；勿用同一规则忽略 `.pi/plans`（人审产物）。
 - **用量可量化**——报告每个子代理会话的真实 token 与费用；只在需要时添加 run/phase/agent 预算。
 - **后台运行可见**——从进度面板或 `/workflows` 导航器查看阶段、agent、模型、fresh/缓存 token、费用和实时 tok/s。
 - **质量模式**——用 `verify()`、`judgePanel()`、`loopUntilDry()` 和 `completenessCheck()` 组合，而不用自己重建评审循环。
@@ -294,7 +294,7 @@ function parseOrFlag(text, requiredKeys) {
 - **脚本漂移：** resume / 导航器 Fork 时若脚本相对批准哈希变化 → UI `confirm`，无 UI 则失败。
 - **信号：** 脚本里 `waitForSignal(name)`；用 `/workflows signal` 或 `workflow_control` 的 `signal` 投递。DW **进程内**总线，不是 Pi `waitForEvent`，也不是跨机器 durable sleep。
 - **Fork-from-journal：** 导航器 `f` = DW `resumeFromRunId` + `prefix` 重放，明确不是会话/`ctx.fork`；无宿主确认框则取消（与 `r`/`R` 一致）。
-- **Worktree 清理：** 导航器 `w` → 按 run 列出 `.pi/worktrees` 相关树；默认全保留（无一预勾选）；可删靠本 run 的 `worktree kept:` 日志（或日后持久化清单）；单靠目录名前缀猜的、以及扫盘+git 但对不上本 run 日志的，只展示不可删；running/pending 整表只读；未知 path 整批拒绝。删除拒 symlink 密封根，只删密封根下的严格子目录，禁止删密封根自身。重跑不会自动删旧树。
+- **Worktree 清理：** 导航器 `w` → 按 run 列出 `.pi/worktrees` 相关树；默认全保留（无一预勾选）；可删靠本 run 的 `worktree kept:` 日志或持久化清单（`worktrees[]`）；单靠目录名前缀猜的、以及扫盘+git 但对不上本 run 日志或持久化清单（`worktrees[]`）的，只展示不可删；running/pending 整表只读；未知 path 整批拒绝。删除拒 symlink 密封根，只删密封根下的严格子目录，禁止删密封根自身。重跑不会自动删旧树。业务仓建议 ignore `.pi/worktrees/`（见上文「Git worktree 隔离」）。
 
 - **从指定点重跑：** `/workflows rerun <runId> <callId|checkpoint:<id>>`、`/workflows rerun-failed <runId>`、导航器时间轴 `r`，或失败 run 上的 **`R`（从失败步）**。与 `prefix` / `replay-completed` **正交**：该点起强制 live（即使 hash 命中）；下界默认不落盘，`persistForceLiveFrom: true` 会拒绝。未结算 HITL（waiting/resuming）时拒绝；aborted 不能 `R`（既有 resume 门闩）。父帧 forceLive 时嵌套子工作流全部重新执行（不重放子 journal）。**不是** fork 树，也不是 Pi `ctx.fork`，也不是「重答」waiting 闸。 重答未结算闸请用 **`H` / `reset-checkpoint`**（清除人工闸后重新 attach），不要用 forceLive 冒充。
 
@@ -322,7 +322,13 @@ function parseOrFlag(text, requiredKeys) {
   - 只读叠加只覆盖每个写根**顶层**已存在的 `.git` / `.husky` / `.githooks`（含 worktree 的 `.git` 文件）；顶层若是 symlink 或叠加路径含 `,` `"` 等字符 → fail-closed。嵌套 `sub/.git`、`node_modules/.husky`、容器内新建的 `.git` 不在保护范围内。
   - 没有可写路径白名单（需策略字段）；整棵 writeRoot 仍是 rw。
   - 容器的清理：先等 `docker create` 执行完（避免 CLI 被杀后 daemon 才建出容器，留下 `Created` 状态的孤儿；前提是 create 在 120 秒内完成，见下一条）；超时、中止或输出超限时按名 `docker kill`，返回前再 inspect → `rm -f` 重试，最多 10 秒；超时仍没删掉就放弃重试、不抛错，但会 `console.warn` 一次，此时可能残留容器。
-  - 容器创建阶段不可中断：超时 / 中止要等 `docker create` 结束才生效，所以 `timeout` 不等于 exec 的最大耗时；create 自身上限 120 秒，超过会杀掉 CLI，daemon 之后仍可能建出 `Created` 孤儿。宿主进程被强杀时，正在运行的容器会残留（容器内没有自带的运行时长上限）。容器上的 `--label dw-tool-sandbox=<id>` 只用于观测，没有按标签的清扫。
+  - 容器创建阶段不可中断：超时 / 中止要等 `docker create` 结束才生效，所以 `timeout` 不等于 exec 的最大耗时；create 自身上限 120 秒，超过会杀掉 CLI，daemon 之后仍可能建出 `Created` 孤儿。宿主进程被强杀时，正在运行的容器会残留（容器内没有自带的运行时长上限）。容器上的 `--label dw-tool-sandbox=<id>` 只用于观测，没有按标签的清扫。 怀疑残留时可复制诊断（**只读**，勿按 label 批量 `rm`）：
+
+```bash
+docker ps -a --filter label=dw-tool-sandbox --format 'table {{.ID}}\t{{.Names}}\t{{.Status}}\t{{.Labels}}'
+```
+
+或 `/workflows docker-sandboxes`（docker 不可用则明确报错）。正常清理仍按容器名 `dockerEnsureGone`。
 - `container` 的根路径校验是**有限名单**（精确 / 前缀 / `$HOME` 下的凭据目录 / symlink 根），名单外的敏感目录不会被拦。
 - `container` 的网络一律是 `none`；TaskPolicy 里写了 `public-http` / `allowlist` 也放不开（没有代理实现），实际比策略更严。
 - `container` 的验证环境：docker 26.1.5（rootful、vfs）；网络只验证了容器内没有外部网卡；rootless / podman / Docker Desktop / 远端 daemon 未验证。

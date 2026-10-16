@@ -103,7 +103,13 @@ export interface ListRunWorktreesContext {
   /** 管理器 cwd，用于解析 git toplevel */
   managerCwd: string;
   /** 完整阶段：persist 清单；MVP 可省略 */
-  persistedWorktrees?: readonly { path: string; branch?: string; callId?: string; callIndex?: number }[];
+  persistedWorktrees?: readonly {
+    path: string;
+    branch?: string;
+    callId?: string;
+    callIndex?: number;
+    kept?: boolean;
+  }[];
 }
 
 export type ListRunWorktreesResult =
@@ -135,6 +141,12 @@ async function collectOccupiedPaths(
       const kept = parseWorktreeKeptLogLine(line);
       if (!kept) continue;
       const real = await normalizePath(kept.path);
+      if (real && assertUnderWorktreeSeal(sealReal, real)) occupied.add(real);
+    }
+    // L2-N1：他 run 的 persist worktrees[] 也算占用（尚未写 kept 日志的 live 树）
+    for (const wt of r.worktrees ?? []) {
+      if (!wt || wt.kept === false || typeof wt.path !== "string") continue;
+      const real = await normalizePath(wt.path);
       if (real && assertUnderWorktreeSeal(sealReal, real)) occupied.add(real);
     }
     // active run 的 fs 前缀树也算占用（保护尚未写 kept 日志的 live 树）
@@ -268,8 +280,9 @@ export async function listRunWorktrees(ctx: ListRunWorktreesContext): Promise<Li
     );
   }
 
-  // 2) persist（完整阶段）
+  // 2) persist（完整阶段）；L2-N2：kept:false 不升 deletable
   for (const wt of ctx.persistedWorktrees ?? []) {
+    if ((wt as { kept?: boolean }).kept === false) continue;
     const real = await normalizePath(wt.path);
     if (!real || !assertUnderWorktreeSeal(seal.sealReal, real)) continue;
     let deletable = true;
@@ -458,7 +471,7 @@ export async function cleanupRunWorktrees(
     const msg = [
       `将删除 ${resolvedTargets.length} 棵 worktree（不可恢复）：`,
       ...resolvedTargets.map((t) => `  ${t.real}${t.branch ? ` (${t.branch})` : ""}`),
-      "只删能从日志（或日后持久化）对上本 run 的树；若带 `pi/wf/*` 分支会尝试删掉该分支。",
+      "只删能从日志或持久化清单（`worktrees[]`）对上本 run 的树；若带 `pi/wf/*` 分支会尝试删掉该分支。",
     ].join("\n");
     const ok = await opts.confirm(msg);
     if (!ok) {
