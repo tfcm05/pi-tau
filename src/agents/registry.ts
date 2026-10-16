@@ -204,7 +204,7 @@ export function loadAgentRegistry(cwd: string, opts?: { projectDir?: string; use
   return registry;
 }
 
-/** 将 agentType 名字解析为其定义，未注册时返回 undefined。 */
+/** 将 agentType 名字解析为其定义；未注册返回 undefined（调用方抛 AGENT_TYPE_NOT_FOUND）。 */
 export function resolveAgentType(name: string | undefined, registry: AgentRegistry): AgentDefinition | undefined {
   if (!name) return undefined;
   return registry.get(name);

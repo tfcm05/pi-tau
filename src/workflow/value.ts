@@ -241,8 +241,8 @@ export function buildAgentInstructions(
   resolvedIsolation?: "worktree",
 ): string | undefined {
   const lines: string[] = [];
-  // 已解析的 agentType 绑定真实角色提示词（定义正文）。仅当 agentType 未
-  // 命名任何已知定义时才回退到散文式提示。
+  // 已解析的 agentType 绑定真实角色提示词（定义正文）。定义无正文时回退到
+  // 散文式提示。未知 agentType 在 prepareCall 已抛 AGENT_TYPE_NOT_FOUND。
   if (def?.prompt) lines.push(def.prompt);
   else if (options.agentType) lines.push(`Act as workflow subagent type: ${options.agentType}`);
   if (phase) lines.push(`Workflow phase: ${phase}`);

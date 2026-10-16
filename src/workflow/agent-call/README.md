@@ -15,6 +15,7 @@
 ```text
 prepareCall（同步，无 await）
   throwIfAborted → validateThinkingLevel → resolveAgentType(agentType)
+  → 未知/空串/仅空白 agentType → AGENT_TYPE_NOT_FOUND（不静默落到默认工具/模型；省略仍走默认）
   → isolation/cwd 互斥校验 → 捕获 fanoutScope 取消批次
   → ensureAgentCapacity + 预算/阶段子预算软闸门（80% 警告、100% 抛）
   → 模型优先级：显式 model > agentType.model > tier > 阶段模型
