@@ -114,6 +114,7 @@ export async function startPlanDispatch(
 
   const exec: Parameters<WorkflowManager["startInBackground"]>[2] = {};
   if (pack.tokenBudget != null) exec.tokenBudget = pack.tokenBudget;
+  if (pack.costBudget != null) exec.costBudget = pack.costBudget;
   if (pack.maxAgents != null) exec.maxAgents = pack.maxAgents;
   if (pack.toolset === "web-research") {
     exec.toolset = "web-research";
@@ -131,7 +132,7 @@ export async function startPlanDispatch(
     deps.persistSession();
     const cards = pack.capsule.policies.length;
     ctx.ui.notify(
-      `已批准 ${pack.planRef.planId}@${pack.planRef.rev} → capsule ${pack.capsule.capsuleId.slice(0, 8)}…（${cards} 张策略卡）→ saved「${pack.savedName}」→ 运行 ${runId}（第 ${session.round} 轮）。`,
+      `已批准 ${pack.planRef.planId}@${pack.planRef.rev} → ${pack.workflowScriptPath} → capsule ${pack.capsule.capsuleId.slice(0, 8)}…（${cards} 张策略卡）→ saved「${pack.savedName}」→ 运行 ${runId}（第 ${session.round} 轮）。`,
       "info",
     );
     return runId;

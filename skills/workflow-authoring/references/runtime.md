@@ -21,7 +21,7 @@
 | `workflow(savedNameOrScript, childArgs)` | Saved name, or an inline script body. Unknown names throw; built-ins are not resolved here. One level of nesting; shares limits and the shared store |
 | `phase(title, opts)` | Mark entry into a named phase; `{ budget: N }` sets that phase's soft pre-call token gate |
 | `log(message)` | Log messages visible in the run output |
-| `args` / `cwd` / `process.cwd()` / `budget` | Input arguments, working directory, token budget view (`total` / `spent()` / `remaining()`) |
+| `args` / `cwd` / `process.cwd()` / `budget` | Input arguments, working directory, token/cost budget view (`total` / `spent()` / `remaining()` / `costTotal` / `spentCost()` / `remainingCost()`) |
 
 ## Topology
 
@@ -38,8 +38,9 @@
 - Consume structured fields from JavaScript only after a small plain JSON Schema validates them; synthesis should receive complete coverage and a failure ledger.
 - Recoverable failures (timeout, connection error, empty output) return `null` after retries; unrecoverable failures (e.g. schema noncompliance, `HOST_GATE_FAILED`) throw directly.
 - Treat `null` as "missing coverage": keep stable IDs + a failure ledger, and report gaps; do not silently `filter(Boolean)` (or drop nulls) before a downstream prompt.
-- Soft budgets: `tokenBudget` is soft maxTokens (`tokenUsage.total`); `costBudget` is soft maxCost (`tokenUsage.cost`). Both are pre-call gates; in-flight work may overrun.
-- `agent({ hostGate: "…" })` runs a host shell check after success (not the quality helper `gate()`). Non-zero exit fails closed with `HOST_GATE_FAILED`. Journal replay skips re-running it.
+- Soft budgets: `tokenBudget` is soft token cap (`tokenUsage.total`); `costBudget` is soft run-level cost cap (`tokenUsage.cost`). Both are pre-call gates; in-flight work may overrun. Scripts read spend via `budget.spent()` / `budget.spentCost()` (and matching `remaining*` / totals).
+- `agent({ hostGate })` accepts a string or `{ command, timeoutMs?, cwd?, env? }` and runs a host shell check after success (not the quality helper `gate()`). Optional `cwd` must sit inside the sealed run root; `env` overlays `process.env` (sensitive keys rejected). Non-zero exit fails closed with `HOST_GATE_FAILED`. Journal replay skips re-running it.
+- `agent({ maxCost })` is a soft per-call cost cap (same units as `costBudget`); checked after usage commit; overrun throws `COST_BUDGET_EXHAUSTED`.
 - Complete semantic-retry skeleton with an accepted/feedback state machine: [bounded-semantic-retry.js](../examples/bounded-semantic-retry.js).
 
 ## Named threads

@@ -40,7 +40,14 @@ export interface AgentCallerContext {
   store: SharedStore;
   log: (message: string) => void;
   phase: (title: string, phaseOptions?: { budget?: number }) => void;
-  budget: { readonly total: number | null; readonly spent: () => number; readonly remaining: () => number };
+  budget: {
+    readonly total: number | null;
+    readonly spent: () => number;
+    readonly remaining: () => number;
+    readonly costTotal: number | null;
+    readonly spentCost: () => number;
+    readonly remainingCost: () => number;
+  };
   /** 阶段子预算表快照上报（80% 警告翻 warned 后必须再 emit 一次，见 impl）。 */
   emitPhaseBudgets: () => void;
   agentLimitError: (requiredSlots?: number, helper?: string) => WorkflowError;

@@ -3,16 +3,21 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WorkflowError, WorkflowErrorCode } from "../src/infra/runtime/errors.js";
 import { runWorkflow } from "../src/workflow/index.js";
 import { hashAgentCall } from "../src/workflow/value.js";
 import {
+  bindHostGateToSealRoot,
   formatHostGateFailure,
   HOST_GATE_MAX_OUTPUT_BYTES,
+  hostGateIdentity,
+  mergeHostGateEnv,
   normalizeHostGate,
+  normalizeHostGateEnv,
+  resolveHostGateCwd,
   runHostGateCommand,
 } from "../src/workflow/host-gate.js";
 import type { AgentRunOptionsLike } from "./helpers/agent-opts.js";
@@ -25,12 +30,26 @@ function stubAgent(result: unknown = "ok") {
   };
 }
 
-test("normalizeHostGate：省略 / 非空 / 空白拒", () => {
+test("normalizeHostGate：省略 / 字符串 / 对象 / 空白拒", () => {
   assert.equal(normalizeHostGate(undefined), undefined);
-  assert.equal(normalizeHostGate("  npm test  "), "npm test");
+  assert.deepEqual(normalizeHostGate("  npm test  "), { command: "npm test" });
+  assert.deepEqual(normalizeHostGate({ command: " npm test ", timeoutMs: 1500.9 }), {
+    command: "npm test",
+    timeoutMs: 1500,
+  });
   assert.throws(() => normalizeHostGate(""), /non-empty/);
   assert.throws(() => normalizeHostGate("   "), /non-empty/);
-  assert.throws(() => normalizeHostGate(1 as unknown), /string/);
+  assert.throws(() => normalizeHostGate({ command: "  " }), /non-empty/);
+  assert.throws(() => normalizeHostGate(1 as unknown), /string command or/);
+  assert.throws(() => normalizeHostGate({ command: "x", timeoutMs: 0 }), /timeoutMs/);
+  assert.throws(() => normalizeHostGate({ command: "x", extra: 1 } as unknown), /unknown field/);
+  assert.deepEqual(normalizeHostGate({ command: "npm test", cwd: "/tmp/x", env: { FOO: "1" } }), {
+    command: "npm test",
+    cwd: "/tmp/x",
+    env: { FOO: "1" },
+  });
+  assert.throws(() => normalizeHostGate({ command: "x", env: { API_KEY: "s" } }), /sensitive key/);
+  assert.throws(() => normalizeHostGateEnv({ FOO: 1 } as unknown), /must be a string/);
 });
 
 test("runHostGateCommand：成功退出 0", async () => {
@@ -166,12 +185,49 @@ test("hostGate cwd：使用显式 agent cwd", async () => {
   assert.equal(result.result, "ok");
 });
 
-test("hostGate 进入 call 身份哈希", () => {
+test("hostGate 身份：无 timeout/cwd/env 为裸字符串（对齐 #22）；显式字段改哈希", () => {
+  assert.equal(hostGateIdentity(normalizeHostGate("npm test")!), "npm test");
+  assert.equal(hostGateIdentity(normalizeHostGate({ command: "npm test" })!), "npm test");
+  assert.deepEqual(hostGateIdentity(normalizeHostGate({ command: "npm test", timeoutMs: 5_000 })!), {
+    command: "npm test",
+    timeoutMs: 5_000,
+  });
+  assert.deepEqual(hostGateIdentity(normalizeHostGate({ command: "npm test", cwd: "/tmp/a" })!), {
+    command: "npm test",
+    cwd: "/tmp/a",
+  });
+  assert.deepEqual(hostGateIdentity(normalizeHostGate({ command: "npm test", env: { Z: "1", A: "2" } })!), {
+    command: "npm test",
+    env: { A: "2", Z: "1" },
+  });
+  // #22 journal 身份字节：hostGate 值为字符串，不是 { command }
+  assert.equal(JSON.stringify({ hostGate: hostGateIdentity(normalizeHostGate("npm test")!) }), '{"hostGate":"npm test"}');
+
   const a = hashAgentCall("p", undefined, undefined, {}, null, undefined);
   const b = hashAgentCall("p", undefined, undefined, { hostGate: "npm test" }, null, undefined);
-  const c = hashAgentCall("p", undefined, undefined, { hostGate: "npm test" }, null, undefined);
+  const c = hashAgentCall("p", undefined, undefined, { hostGate: { command: "npm test" } }, null, undefined);
+  const d = hashAgentCall(
+    "p",
+    undefined,
+    undefined,
+    { hostGate: { command: "npm test", timeoutMs: 5_000 } },
+    null,
+    undefined,
+  );
+  const e = hashAgentCall(
+    "p",
+    undefined,
+    undefined,
+    { hostGate: { command: "npm test", cwd: "/tmp/a" } },
+    null,
+    undefined,
+  );
+  const f = hashAgentCall("p", undefined, undefined, { maxCost: 1.5 }, null, undefined);
   assert.notEqual(a, b);
   assert.equal(b, c);
+  assert.notEqual(b, d);
+  assert.notEqual(b, e);
+  assert.notEqual(a, f);
 });
 
 test("journal 回放命中：不重跑 hostGate", async () => {
@@ -269,4 +325,226 @@ test("costBudget 未设：不限成本", async () => {
     persistLogs: false,
   });
   assert.equal(result.result, "ok");
+});
+
+test("hostGate 对象形：自定义 timeoutMs 超时", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "dw-hostgate-obj-"));
+  const script = `
+    export const meta = { name: "hg-obj", description: "fail" };
+    return await agent("go", {
+      hostGate: { command: "sleep 10", timeoutMs: 80 },
+      label: "a",
+    });
+  `;
+  await assert.rejects(
+    () => runWorkflow(script, { agent: stubAgent("x"), cwd, persistLogs: false }),
+    (err: unknown) =>
+      err instanceof WorkflowError &&
+      err.code === WorkflowErrorCode.HOST_GATE_FAILED &&
+      /timed out/.test(err.message),
+  );
+});
+
+test("hostGate 对象形：成功", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "dw-hostgate-objok-"));
+  const script = `
+    export const meta = { name: "hg-obj-ok", description: "ok" };
+    return await agent("go", {
+      hostGate: { command: "exit 0", timeoutMs: 5_000 },
+      label: "a",
+    });
+  `;
+  const result = await runWorkflow(script, {
+    agent: stubAgent("payload"),
+    cwd,
+    persistLogs: false,
+  });
+  assert.equal(result.result, "payload");
+});
+
+test("budget.spentCost / remainingCost：与 costBudget 对齐", async () => {
+  const agent = {
+    async run(_p: string, opts?: AgentRunOptionsLike) {
+      opts?.onUsage?.({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 10, cost: 2.5 });
+      return "ok";
+    },
+  };
+  const script = `
+    export const meta = { name: "cost-view", description: "ok" };
+    const before = { costTotal: budget.costTotal, spentCost: budget.spentCost(), remainingCost: budget.remainingCost() };
+    await agent("one", { label: "a" });
+    return {
+      before,
+      after: { spentCost: budget.spentCost(), remainingCost: budget.remainingCost() },
+    };
+  `;
+  const { result } = await runWorkflow(script, {
+    agent,
+    cwd: process.cwd(),
+    persistLogs: false,
+    costBudget: 10,
+  });
+  const r = result as {
+    before: { costTotal: number | null; spentCost: number; remainingCost: number };
+    after: { spentCost: number; remainingCost: number };
+  };
+  assert.equal(r.before.costTotal, 10);
+  assert.equal(r.before.spentCost, 0);
+  assert.equal(r.before.remainingCost, 10);
+  assert.equal(r.after.spentCost, 2.5);
+  assert.equal(r.after.remainingCost, 7.5);
+});
+
+test("budget.costTotal 未设：remainingCost 为 Infinity", async () => {
+  const { result } = await runWorkflow(
+    `
+    export const meta = { name: "cost-free-view", description: "ok" };
+    return { costTotal: budget.costTotal, remainingCost: budget.remainingCost(), spentCost: budget.spentCost() };
+  `,
+    { agent: stubAgent("x"), cwd: process.cwd(), persistLogs: false },
+  );
+  const r = result as { costTotal: null; remainingCost: number; spentCost: number };
+  assert.equal(r.costTotal, null);
+  assert.equal(r.remainingCost, Infinity);
+  assert.equal(r.spentCost, 0);
+});
+
+
+test("hostGate cwd：对象形覆盖 agent cwd，且须在密封根内", async () => {
+  const root = mkdtempSync(join(tmpdir(), "dw-hg-cwd-obj-"));
+  const gateDir = join(root, "gate-only");
+  mkdirSync(gateDir);
+  writeFileSync(join(gateDir, "gate-marker.txt"), "yes");
+  const agentDir = join(root, "agent-cwd");
+  mkdirSync(agentDir);
+  const script = `
+    export const meta = { name: "hg-cwd-obj", description: "ok" };
+    return await agent("go", {
+      hostGate: { command: "test -f gate-marker.txt", cwd: ${JSON.stringify(gateDir)} },
+      cwd: ${JSON.stringify(agentDir)},
+      label: "a",
+    });
+  `;
+  const result = await runWorkflow(script, {
+    agent: stubAgent("ok"),
+    cwd: root,
+    persistLogs: false,
+  });
+  assert.equal(result.result, "ok");
+
+  await assert.rejects(
+    async () => {
+      const outside = mkdtempSync(join(tmpdir(), "dw-hg-outside-"));
+      const script2 = `
+        export const meta = { name: "hg-cwd-out", description: "fail" };
+        return await agent("go", {
+          hostGate: { command: "exit 0", cwd: ${JSON.stringify("/tmp")} },
+          label: "a",
+        });
+      `;
+      await runWorkflow(script2, { agent: stubAgent("x"), cwd: root, persistLogs: false });
+    },
+    (err: unknown) =>
+      err instanceof WorkflowError &&
+      err.code === WorkflowErrorCode.SCRIPT_VALIDATION_ERROR &&
+      /sealed root/.test(err.message),
+  );
+});
+
+test("hostGate env：覆盖可见且敏感键拒", async () => {
+  const root = mkdtempSync(join(tmpdir(), "dw-hg-env-"));
+  const hostGate = {
+    command: "node -e \"if (process.env.DW_HOSTGATE_PROBE !== 'from-gate') process.exit(2)\"",
+    env: { DW_HOSTGATE_PROBE: "from-gate" },
+  };
+  const script = `
+    export const meta = { name: "hg-env", description: "ok" };
+    return await agent("go", {
+      hostGate: ${JSON.stringify(hostGate)},
+      label: "a",
+    });
+  `;
+  const result = await runWorkflow(script, {
+    agent: stubAgent("ok"),
+    cwd: root,
+    persistLogs: false,
+  });
+  assert.equal(result.result, "ok");
+
+  await assert.rejects(
+    () =>
+      runWorkflow(
+        `
+        export const meta = { name: "hg-env-bad", description: "fail" };
+        return await agent("go", {
+          hostGate: { command: "exit 0", env: { OPENAI_API_KEY: "sk" } },
+          label: "a",
+        });
+      `,
+        { agent: stubAgent("x"), cwd: root, persistLogs: false },
+      ),
+    (err: unknown) =>
+      err instanceof WorkflowError &&
+      err.code === WorkflowErrorCode.SCRIPT_VALIDATION_ERROR &&
+      /sensitive key/.test(err.message),
+  );
+
+  const merged = mergeHostGateEnv({ FOO: "bar" }, { PATH: "/bin", FOO: "old" });
+  assert.equal(merged.FOO, "bar");
+  assert.equal(merged.PATH, "/bin");
+
+  const seal = mkdtempSync(join(tmpdir(), "dw-hg-seal-"));
+  const nested = join(seal, "n");
+  mkdirSync(nested);
+  assert.equal(resolveHostGateCwd(nested, seal), realpathSync(nested));
+  const bound = bindHostGateToSealRoot(normalizeHostGate({ command: "x", cwd: nested })!, seal);
+  assert.equal(bound.cwd, realpathSync(nested));
+});
+
+test("agent maxCost：超额 COST_BUDGET_EXHAUSTED；未超额通过", async () => {
+  const agent = {
+    async run(_p: string, opts?: AgentRunOptionsLike) {
+      opts?.onUsage?.({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 10, cost: 2.0 });
+      return "ok";
+    },
+  };
+  await assert.rejects(
+    () =>
+      runWorkflow(
+        `
+        export const meta = { name: "maxcost-fail", description: "fail" };
+        return await agent("one", { label: "a", maxCost: 1.0 });
+      `,
+        { agent, cwd: process.cwd(), persistLogs: false },
+      ),
+    (err: unknown) =>
+      err instanceof WorkflowError &&
+      err.code === WorkflowErrorCode.COST_BUDGET_EXHAUSTED &&
+      /maxCost exceeded/.test(err.message) &&
+      err.recoverable === false,
+  );
+
+  const ok = await runWorkflow(
+    `
+      export const meta = { name: "maxcost-ok", description: "ok" };
+      return await agent("one", { label: "a", maxCost: 2.0 });
+    `,
+    { agent, cwd: process.cwd(), persistLogs: false },
+  );
+  assert.equal(ok.result, "ok");
+
+  await assert.rejects(
+    () =>
+      runWorkflow(
+        `
+        export const meta = { name: "maxcost-bad", description: "fail" };
+        return await agent("one", { label: "a", maxCost: 0 });
+      `,
+        { agent: stubAgent("x"), cwd: process.cwd(), persistLogs: false },
+      ),
+    (err: unknown) =>
+      err instanceof WorkflowError &&
+      err.code === WorkflowErrorCode.SCRIPT_VALIDATION_ERROR &&
+      /maxCost/.test(err.message),
+  );
 });

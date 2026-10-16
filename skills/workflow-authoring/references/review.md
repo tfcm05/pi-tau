@@ -16,7 +16,8 @@ Review **author-visible behavior**, not formatting preferences. When behavior de
 - Is every agent label short and unique?
 - Are stable work-unit IDs retained beside ordered results?
 - Are failed/null identities recorded before any filtering (no silent `filter(Boolean)` before downstream prompts)?
-- If `hostGate` is used: is it a host command string (not confused with quality `gate()`), and is failure treated as hard stop?
+- If `hostGate` is used: is it a string or `{ command, timeoutMs?, cwd?, env? }` (not confused with quality `gate()`), and is failure treated as hard stop?
+- If `maxCost` is set on an agent: is the soft overrun path (`COST_BUDGET_EXHAUSTED`) acceptable for that call?
 
 ## Data and routing
 

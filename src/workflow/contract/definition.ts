@@ -71,12 +71,19 @@ const AGENT_OPTIONS: OptionShape = {
     ]),
     option("timeoutMs", "number | null", true, "run timeout; null disables"),
     option("retries", "number", true, "run retry count", ["finite values are floored and clamped to 0..3"]),
-    option("hostGate", "string", true, null, [
+    option("maxCost", "number", true, null, [
+      "soft per-agent maxCost gate on this call's committed tokenUsage.cost (same units as the provider)",
+      "checked after success and usage commit, before journal; overrun throws COST_BUDGET_EXHAUSTED (nonrecoverable); omit = unlimited",
+      "when set, participates in journal resume identity",
+    ]),
+    option("hostGate", 'string | { command: string; timeoutMs?: number; cwd?: string; env?: Record<string, string> }', true, null, [
       "host shell command run after a successful agent result and before journal commit (/bin/sh -c); not the quality helper gate()",
-      "non-zero exit, timeout, or spawn failure throws HOST_GATE_FAILED (nonrecoverable; does not retry the agent)",
-      "empty or whitespace-only values fail validation before dispatch; omit to skip",
-      "journal replay hits do not re-run the command; when set, participates in journal resume identity",
-      "cwd is the agent effective cwd (explicit cwd, else worktree, else run baseCwd)",
+      "string form or { command, timeoutMs?, cwd?, env? }; timeoutMs is milliseconds (omit → 120000); unknown fields fail validation",
+      "cwd must be an absolute directory inside the sealed run baseCwd; omit → agent effective cwd (explicit cwd, else worktree, else baseCwd)",
+      "env overlays process.env with string values; sensitive key names are rejected; omit → inherit process.env",
+      "non-zero exit, timeout, buffer overrun, or spawn failure throws HOST_GATE_FAILED (nonrecoverable; does not retry the agent)",
+      "empty or whitespace-only command fails validation before dispatch; omit to skip",
+      "journal replay hits do not re-run the command; when set, command and explicit timeoutMs/cwd/env participate in journal resume identity",
     ]),
   ],
 };
@@ -220,7 +227,8 @@ const capabilities: readonly CapabilityDescriptor[] = [
       "each live execution creates a uniquely owned worktree; retries or resume never reuse or overwrite a retained worktree",
       "call-site skills (including []) participate in journal resume identity; agentType skills participate via the resolved definition key",
       "contextMode defaults to focused; legacy (and other non-default values) participate in journal resume identity",
-      "hostGate is a host shell check after success (not gate()); failure is HOST_GATE_FAILED; when set, participates in journal resume identity; replay skips re-run",
+      "hostGate is a host shell check after success (not gate()); string or {command,timeoutMs?,cwd?,env?}; failure is HOST_GATE_FAILED; when set (command + explicit timeoutMs/cwd/env), participates in journal resume identity; replay skips re-run",
+      "maxCost is a soft per-call cost gate checked after usage commit (before journal); overrun throws COST_BUDGET_EXHAUSTED; when set, participates in journal resume identity",
       "recoverable agent failures return null after retries — authors must treat null as missing coverage (stable IDs + failure ledger) and must not silently filter it away before downstream prompts",
     ],
     evidence: ["tests/workflow-manager.test.ts", "tests/shared-store.test.ts", "tests/structured-output.test.ts", "tests/context-mode-and-skills.test.ts", "tests/agenttype-fail-closed.test.ts", "tests/host-gate-and-cost-budget.test.ts"],
@@ -382,9 +390,10 @@ const capabilities: readonly CapabilityDescriptor[] = [
   runtimeGlobal("cwd", { signature: "cwd: string" }),
   runtimeGlobal("process", { signature: "process: { cwd(): string }" }),
   runtimeGlobal("budget", {
-    signature: "budget: { total, spent(), remaining() }",
+    signature: "budget: { total, spent(), remaining(), costTotal, spentCost(), remainingCost() }",
     constraints: [
-      "frozen view over shared soft token accounting",
+      "frozen view over shared soft token and cost accounting",
+      "total/spent/remaining track tokenUsage.total; costTotal/spentCost/remainingCost track tokenUsage.cost (same units as the provider)",
       "spend accrues after agents finish, so in-flight work can overshoot",
       "nested workflows share the same accounting",
     ],
@@ -410,7 +419,7 @@ const capabilities: readonly CapabilityDescriptor[] = [
     "soft maxTokens pre-call gate (tokenUsage.total); in-flight work may overrun",
   ]),
   toolInput("costBudget", "costBudget?: number = unlimited", [
-    "soft maxCost pre-call gate (tokenUsage.cost); same overrun semantics as tokenBudget; exhausted throws COST_BUDGET_EXHAUSTED",
+    "soft run-level cost pre-call gate (tokenUsage.cost); same overrun semantics as tokenBudget; exhausted throws COST_BUDGET_EXHAUSTED",
   ]),
   toolInput("resumeFromRunId", "resumeFromRunId?: string", [
     "resumes a previously unfinished run with the edited script",

@@ -4,14 +4,15 @@
 本目录把两者钉在同一条链上：
 
 ```text
-.pi/plans/<planId>.md   ← 人可改的源（todos / 文件 / 预算 / 分发草稿）
+.pi/plans/<planId>.md          ← 人可改的源（todos / 文件 / 预算 / 分发草稿）
+.pi/plans/<planId>.workflow.js ← 可审分发脚本（sync 默认扁平；写策略允许 .pi/plans/**/*.workflow.js）
         │ sync / 编辑
         ▼
- materialize()          ← 一等交接：写成 saved 脚本 + args.planRef
+ materialize()          ← 一等交接：优先用 .workflow.js → saved + args.planRef
         │
         ▼
  storage.save(plan--<planId>)
- WorkflowManager.startInBackground(script, args, budgets)
+ WorkflowManager.startInBackground(script, args, { tokenBudget, costBudget, maxAgents })
         │
         ▼
  /workflows 列表里能看到 planId@rev

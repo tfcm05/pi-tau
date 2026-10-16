@@ -15,7 +15,7 @@
 | `parse.ts` | — | acorn 解析脚本、剥离并校验 `export const meta`（必须首语句、纯字面量）；`meta.phases` 接受 `string | {title}`；`DETERMINISM_BLOCKLIST` 快检 + `DETERMINISM_PRELUDE`（Math/Date 不可还原桩） |
 | `script-worker.ts` | 沙箱 worker 端：vm context（`Object.create(null)` 全局 + 1000ms 同步超时）内建桩——await 型 RPC、void 型 log、本地组合子、SAB 同步预算查询；回报注入面喂 `diagnoseAlignment` |
 | `error-wire.ts` | 宿主↔worker 错误载荷的线格式单源：`SerializedWorkerError` 形状 + 两端各一对序列化/还原（宿主侧重建成 `WorkflowError`/`WorkflowCheckpointSuspensionError` 实例供分类；worker 侧只还原带附加字段的裸 Error，vm 里的脚本拿不到宿主的类） |
-| `sync-protocol.ts` | 宿主↔worker 同步 RPC 通道（`budget.spent/remaining`）的字段布局与编解码单源；Infinity 走显式哨兵 |
+| `sync-protocol.ts` | 宿主↔worker 同步 RPC 通道（`budget.spent/remaining/spentCost/remainingCost`）的字段布局与编解码单源；Infinity 走显式哨兵 |
 | `value.ts` | 322 | 值层工具：限流器、调用/检查点 sha256 哈希、无损 JSON 克隆、并发/重试/超时归一化、退避、`withTimeout` |
 | `types.ts` | 379 | 公开类型：`WorkflowMeta`/`WorkflowRunOptions`/`WorkflowRunResult`/`AgentOptions`/`JournalEntry`/`SharedRuntime` 等 |
 | `events.ts` | 209 | `WorkflowManager` 事件词汇表唯一来源：名字、载荷、订阅分组（`satisfies` 锁死），并对 `WorkflowManager` 做声明合并按键收窄 emit/on/off |
@@ -46,7 +46,7 @@ runWorkflow：组装 runtimeImplementations（agent/parallel/…/checkpoint/budg
 脚本可见全局分三类：
   ├─ RPC 桩：agent/phase/checkpoint/waitForSignal/workflow/verify/judgePanel/completenessCheck/log
   ├─ 本地组合子：parallel/pipeline/retry/gate/loopUntilDry（函数不能跨线程）
-  └─ budget.spent/remaining：SAB + Atomics（worker 宿主共享；subprocess/container 为子进程本地 SAB + IPC sync-result）
+  └─ budget.spent/remaining/spentCost/remainingCost：SAB + Atomics（worker 宿主共享；subprocess/container 为子进程本地 SAB + IPC sync-result）
   ▼
 agent() → prepareCall（词法 callIndex、sha256 callHash、deltaKey=`${runId}:${callIndex}`；有 capsule 时经 `../policy` prepareAgentPolicyGate fail-closed）
        → replayFromJournal：prefix 在 callIndex < firstMiss 时重放；replay-completed 在编辑之前、且没被更早的缺口挡住时重放

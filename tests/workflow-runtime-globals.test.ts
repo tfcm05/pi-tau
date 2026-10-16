@@ -159,19 +159,43 @@ test("cwd 与 process.cwd() 同源，且都取自运行选项", async () => {
 });
 
 test("budget：声明了预算时报总额，未声明时为无上限且 remaining 为 Infinity", async () => {
-  const { result: unbounded } = await run<{ total: unknown; remaining: unknown; spent: number }>(
-    `return { total: budget.total, remaining: budget.remaining(), spent: budget.spent() }`,
+  const { result: unbounded } = await run<{
+    total: unknown;
+    remaining: unknown;
+    spent: number;
+    costTotal: unknown;
+    remainingCost: unknown;
+    spentCost: number;
+  }>(
+    `return {
+      total: budget.total,
+      remaining: budget.remaining(),
+      spent: budget.spent(),
+      costTotal: budget.costTotal,
+      remainingCost: budget.remainingCost(),
+      spentCost: budget.spentCost(),
+    }`,
   );
   assert.equal(unbounded.total, null);
   assert.equal(unbounded.remaining, Infinity);
   assert.equal(unbounded.spent, 0);
+  assert.equal(unbounded.costTotal, null);
+  assert.equal(unbounded.remainingCost, Infinity);
+  assert.equal(unbounded.spentCost, 0);
 
-  const { result: bounded } = await run<{ total: unknown; remaining: unknown }>(
-    `return { total: budget.total, remaining: budget.remaining() }`,
-    { tokenBudget: 500 },
+  const { result: bounded } = await run<{ total: unknown; remaining: unknown; costTotal: unknown; remainingCost: unknown }>(
+    `return {
+      total: budget.total,
+      remaining: budget.remaining(),
+      costTotal: budget.costTotal,
+      remainingCost: budget.remainingCost(),
+    }`,
+    { tokenBudget: 500, costBudget: 12 },
   );
   assert.equal(bounded.total, 500);
   assert.equal(bounded.remaining, 500);
+  assert.equal(bounded.costTotal, 12);
+  assert.equal(bounded.remainingCost, 12);
 });
 
 test("verify 的 item / reviewers / threshold / lens 都经 RPC 走到宿主实现", async () => {

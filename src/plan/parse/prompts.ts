@@ -17,7 +17,7 @@ This task looks multi-part or broad. Before writing Tasks/Agents/Script or creat
 1. Output [PLAN ASK] with 2–5 concrete clarifying questions, OR
 2. Output [PLAN CHOOSE] with labeled options (A. … / B. …).
 
-Do NOT output Tasks:/Agents:/Script: in this turn. After the user answers, write \`.pi/plans/<slug>.md\` (front matter: planId, rev, optional tokenBudget/maxAgents/phases) with Design, checkable todos, file refs, and a 分发草稿 section, then output Tasks:/Agents:/Script: matching that file.
+Do NOT output Tasks:/Agents:/Script: in this turn. After the user answers, write \`.pi/plans/<slug>.md\` (front matter: planId, rev, optional tokenBudget/costBudget/maxAgents/phases) with Design, checkable todos, file refs, and a 分发草稿 section, then output Tasks:/Agents:/Script: matching that file.
 
 Plan mode only authors and approves; dispatch materializes the plan into a saved workflow (plan--<planId>) and starts it in WorkflowManager. Sub-agents are not under plan bash/write hooks.
 
@@ -47,7 +47,7 @@ Agents:
 Script: plan
 - plan: parallel task dispatch (default) → saved as plan--<planId>
 - deep-research: question defaults to the first task, or Script: deep-research {"question":"..."}
-- Optional front matter on the plan file: tokenBudget, maxAgents, phases
+- Optional front matter on the plan file: tokenBudget, costBudget, maxAgents, phases
 
 Before Tasks, [PLAN ASK] plus the question, or [PLAN CHOOSE] plus "A. …" / "B. …", occupies the round.
 When finished, one exclusive line: [PLAN COMPLETE]`;
