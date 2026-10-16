@@ -162,6 +162,7 @@ export function materializePlan(doc: PlanArtefact, options: MaterializeOptions =
     capsule,
     description: `来自计划 ${planRef.planId}@${planRef.rev}`,
     ...(doc.budget.tokenBudget != null ? { tokenBudget: doc.budget.tokenBudget } : {}),
+    ...(doc.budget.costBudget != null ? { costBudget: doc.budget.costBudget } : {}),
     ...(doc.budget.maxAgents != null ? { maxAgents: doc.budget.maxAgents } : {}),
     ...(doc.scriptTemplate === "deep-research" ? { toolset: "web-research" } : {}),
   };

@@ -99,7 +99,7 @@ const workflowToolSchema = Type.Object({
   costBudget: Type.Optional(
     Type.Number({
       description:
-        "Optional soft maxCost cap on tokenUsage.cost (must be proposed by the user; do not set it yourself). Same soft pre-call semantics as tokenBudget; exhausted throws COST_BUDGET_EXHAUSTED. When omitted, cost is unlimited. Already-concurrent tasks may overspend.",
+        "Optional soft run-level cost cap on tokenUsage.cost (must be proposed by the user; do not set it yourself). Same soft pre-call semantics as tokenBudget; exhausted throws COST_BUDGET_EXHAUSTED. When omitted, cost is unlimited. Already-concurrent tasks may overspend.",
     }),
   ),
   resumeFromRunId: Type.Optional(

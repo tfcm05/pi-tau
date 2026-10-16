@@ -24,6 +24,7 @@ export function formatPlanArtefact(doc: PlanArtefact): string {
   lines.push(`created: ${doc.createdAt}`);
   lines.push(`updated: ${doc.updatedAt}`);
   if (doc.budget.tokenBudget != null) lines.push(`tokenBudget: ${doc.budget.tokenBudget}`);
+  if (doc.budget.costBudget != null) lines.push(`costBudget: ${doc.budget.costBudget}`);
   if (doc.budget.maxAgents != null) lines.push(`maxAgents: ${doc.budget.maxAgents}`);
   if (doc.phases.length) {
     lines.push("phases:");

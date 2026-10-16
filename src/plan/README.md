@@ -2,7 +2,7 @@
 
 `/plan` **不是**第二套工作流引擎。它只做两件事：
 
-1. 把任务写成版本化产物（`.pi/plans/<planId>.md`，含 todos / 文件 / 预算 / 分发草稿），并写出可审脚本 `.pi/plans/<planId>.workflow.js`
+1. 把任务写成版本化产物（`.pi/plans/<planId>.md`，含 todos / 文件 / 预算 / 分发草稿），并写出可审脚本 `.pi/plans/<planId>.workflow.js`（写策略允许 `.pi/plans/**/*.workflow.js`）
 2. 用户按 **planId@rev** 批准后，`materialize` 优先用该磁盘脚本（可先改过）落成 saved 工作流 `plan--<planId>`，再交给 `WorkflowManager`
 
 子代理、journal、resume、预算上限全部仍走 `manager` / `workflow`——和 `/workflows`、工具入口是同一条执行链。
@@ -35,7 +35,7 @@ ui.ts                   交互弹窗
 materialize() ──▶ 优先用磁盘 .workflow.js（无则生成并落盘）→ saved plan--<id>  +  args.planRef
   │
   ▼
-WorkflowManager.startInBackground(script, args, { tokenBudget, maxAgents })
+WorkflowManager.startInBackground(script, args, { tokenBudget, costBudget, maxAgents })
   │
   ▼
 /workflows 列表显示 · plan id@rev；失败可 resume（journal）
