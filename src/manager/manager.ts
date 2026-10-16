@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 /**
  * 工作流管理器：后台执行、暂停/恢复与运行管理。
  */
@@ -1178,12 +1179,7 @@ export class WorkflowManager extends EventEmitter {
    * 列出该 run 相关的 worktree（清理面板）。fs-slug-only 不可删；可删靠 log/persist。
    */
   async listRunWorktrees(runId: string): Promise<ListRunWorktreesResult> {
-    const run =
-      this.listAllRuns().find((r) => r.runId === runId) ??
-      (() => {
-        const live = this.registry.get(runId);
-        return live ? buildPersistedRunState(live, live.startedAt) : undefined;
-      })();
+    const run = this.resolveRunForWorktrees(runId);
     if (!run) {
       return { ok: false, reason: "run-not-found", rows: [] };
     }
@@ -1192,36 +1188,38 @@ export class WorkflowManager extends EventEmitter {
       run,
       allRuns: this.listAllRuns(),
       managerCwd: this.config.cwd,
+      persistedWorktrees: run.worktrees ?? [],
     });
   }
 
   /**
    * 删除用户勾选且 deletable 的 worktree。未知/heuristic path → 整批 fail-closed。
+   * 成功删除的 path 从 persist `worktrees[]` 移除（L-M2）。
    */
   async cleanupRunWorktrees(
     runId: string,
     paths: string[],
     opts?: { confirm?: (message: string) => Promise<boolean> },
   ): Promise<CleanupRunWorktreesResult> {
-    const run =
-      this.listAllRuns().find((r) => r.runId === runId) ??
-      (() => {
-        const live = this.registry.get(runId);
-        return live ? buildPersistedRunState(live, live.startedAt) : undefined;
-      })();
+    const run = this.resolveRunForWorktrees(runId);
     if (!run) {
       return { ok: false, reason: "run-not-found", deleted: [], failed: [] };
     }
-    return cleanupRunWorktreesImpl(
+    const result = await cleanupRunWorktreesImpl(
       {
         runId,
         run,
         allRuns: this.listAllRuns(),
         managerCwd: this.config.cwd,
+        persistedWorktrees: run.worktrees ?? [],
       },
       paths,
       opts,
     );
+    if (result.ok && result.deleted.length) {
+      this.prunePersistedWorktrees(runId, result.deleted);
+    }
+    return result;
   }
 
   /**
@@ -1233,25 +1231,68 @@ export class WorkflowManager extends EventEmitter {
     paths: string[],
     opts?: { confirm?: (message: string) => Promise<boolean>; cleanupAfter?: boolean },
   ): Promise<MergeRunWorktreesResult> {
-    const run =
-      this.listAllRuns().find((r) => r.runId === runId) ??
-      (() => {
-        const live = this.registry.get(runId);
-        return live ? buildPersistedRunState(live, live.startedAt) : undefined;
-      })();
+    const run = this.resolveRunForWorktrees(runId);
     if (!run) {
       return { ok: false, reason: "run-not-found", merged: [] };
     }
-    return mergeRunWorktreesImpl(
+    const result = await mergeRunWorktreesImpl(
       {
         runId,
         run,
         allRuns: this.listAllRuns(),
         managerCwd: this.config.cwd,
+        persistedWorktrees: run.worktrees ?? [],
       },
       paths,
       opts,
     );
+    if (result.ok && result.cleaned && result.cleaned.ok && result.cleaned.deleted.length) {
+      this.prunePersistedWorktrees(runId, result.cleaned.deleted);
+    }
+    return result;
+  }
+
+  private resolveRunForWorktrees(runId: string) {
+    return (
+      this.listAllRuns().find((r) => r.runId === runId) ??
+      (() => {
+        const live = this.registry.get(runId);
+        return live ? buildPersistedRunState(live, live.startedAt) : undefined;
+      })()
+    );
+  }
+
+  /** 删树成功后从 live/磁盘 `worktrees[]` 移除对应 path（deleted 为 realpath）。 */
+  private prunePersistedWorktrees(runId: string, deletedReals: readonly string[]): void {
+    const drop = new Set(deletedReals);
+    const matches = (stored: string): boolean => {
+      if (drop.has(stored)) return true;
+      try {
+        return drop.has(realpathSync(stored));
+      } catch {
+        return false;
+      }
+    };
+    const live = this.registry.get(runId);
+    if (live) {
+      live.worktrees = live.worktrees.filter((w) => !matches(w.path));
+      try {
+        this.persistRun(live);
+      } catch {
+        /* ignore */
+      }
+      return;
+    }
+    const loaded = this.persistence.load(runId);
+    if (!loaded?.worktrees?.length) return;
+    const next = loaded.worktrees.filter((w) => !matches(w.path));
+    if (next.length === loaded.worktrees.length) return;
+    loaded.worktrees = next.length ? next : undefined;
+    try {
+      this.persistence.save(loaded);
+    } catch {
+      /* ignore */
+    }
   }
 }
 

@@ -323,6 +323,8 @@ export interface WorkflowRunOptions extends WorkflowAgentOptions {
     tokens?: number;
     tokenUsage?: AgentUsage;
     worktree?: string;
+    /** pi/wf 分支；仅 keep 时随 worktree 给出 */
+    worktreeBranch?: string;
     model?: string;
     error?: string;
     errorCode?: WorkflowErrorCode;

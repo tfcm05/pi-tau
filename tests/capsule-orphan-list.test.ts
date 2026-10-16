@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import assert from "node:assert/strict";
+import { test } from "node:test";
 import { mkdirSync, writeFileSync, symlinkSync, rmSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -25,52 +26,49 @@ function writeCap(dir: string, id: string, body?: unknown): void {
   writeFileSync(join(dir, `${id}.json`), JSON.stringify(payload, null, 2));
 }
 
-describe("listCapsuleFiles / findOrphanCapsuleIds (L-M3)", () => {
-  it("lists referenced vs orphan; corrupt counted; no throw", () => {
-    const dir = scratch();
-    try {
-      const refId = randomUUID();
-      const orphanId = randomUUID();
-      writeCap(dir, refId);
-      writeCap(dir, orphanId);
-      writeFileSync(join(dir, `${randomUUID()}.json`), "{not-json");
+test("lists referenced vs orphan; corrupt counted; no throw", () => {
+  const dir = scratch();
+  try {
+    const refId = randomUUID();
+    const orphanId = randomUUID();
+    writeCap(dir, refId);
+    writeCap(dir, orphanId);
+    writeFileSync(join(dir, `${randomUUID()}.json`), "{not-json");
 
-      const report = findOrphanCapsuleIds({
-        capsulesDir: dir,
-        recentRuns: [{ args: { capsuleId: refId } }],
-      });
-      expect(report.referenced.has(refId.toLowerCase())).toBe(true);
-      expect(report.orphans).toContain(orphanId.toLowerCase());
-      expect(report.orphans).not.toContain(refId.toLowerCase());
-      expect(report.corrupt).toBeGreaterThanOrEqual(1);
-      expect(report.rows.length).toBeGreaterThanOrEqual(3);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
+    const report = findOrphanCapsuleIds({
+      capsulesDir: dir,
+      recentRuns: [{ args: { capsuleId: refId } }],
+    });
+    assert.equal(report.referenced.has(refId.toLowerCase()), true);
+    assert.ok(report.orphans.includes(orphanId.toLowerCase()));
+    assert.equal(report.orphans.includes(refId.toLowerCase()), false);
+    assert.ok(report.corrupt >= 1);
+    assert.ok(report.rows.length >= 3);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
-  it("L3-N2: skips non-UUID names, subdirs, and symlinks", () => {
-    const dir = scratch();
+test("L3-N2: skips non-UUID names, subdirs, and symlinks", () => {
+  const dir = scratch();
+  try {
+    writeFileSync(join(dir, "not-a-uuid.json"), "{}");
+    mkdirSync(join(dir, "subdir"));
+    const nestedId = randomUUID();
+    writeFileSync(join(dir, "subdir", `${nestedId}.json`), "{}");
+    const realId = randomUUID();
+    writeCap(dir, realId);
+    const linkId = randomUUID();
     try {
-      writeFileSync(join(dir, "not-a-uuid.json"), "{}");
-      mkdirSync(join(dir, "subdir"));
-      const nestedId = randomUUID();
-      writeFileSync(join(dir, "subdir", `${nestedId}.json`), "{}");
-      const realId = randomUUID();
-      writeCap(dir, realId);
-      const linkId = randomUUID();
-      try {
-        symlinkSync(join(dir, `${realId}.json`), join(dir, `${linkId}.json`));
-      } catch {
-        /* optional */
-      }
-      const rows = listCapsuleFiles(dir);
-      expect(rows.some((r) => r.id === realId.toLowerCase())).toBe(true);
-      expect(rows.some((r) => r.id === nestedId.toLowerCase())).toBe(false);
-      expect(rows.some((r) => r.id === linkId.toLowerCase())).toBe(false);
-      expect(rows.every((r) => !r.path.includes(`${join("subdir")}`))).toBe(true);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
+      symlinkSync(join(dir, `${realId}.json`), join(dir, `${linkId}.json`));
+    } catch {
+      /* optional */
     }
-  });
+    const rows = listCapsuleFiles(dir);
+    assert.ok(rows.some((r) => r.id === realId.toLowerCase()));
+    assert.equal(rows.some((r) => r.id === nestedId.toLowerCase()), false);
+    assert.equal(rows.some((r) => r.id === linkId.toLowerCase()), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

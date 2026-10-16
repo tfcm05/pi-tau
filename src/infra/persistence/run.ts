@@ -103,6 +103,17 @@ export interface PersistedJournalEntry {
   v?: number;
 }
 
+
+/** 完整阶段：该 run 保留的 worktree 旁证（L-M2）；缺省 = 旧 run 仅靠 log。 */
+export interface PersistedWorktreeEntry {
+  callId: string;
+  callIndex?: number;
+  path: string;
+  branch?: string;
+  kept: boolean;
+  at: string;
+}
+
 export interface PersistedRunState {
   runId: string;
   workflowName: string;
@@ -220,7 +231,13 @@ export interface PersistedRunState {
    * 时从持久化结果重算文本，因此不保留第二份完整副本。
    */
   pendingDelivery?: PendingDeliveryMarker;
+  /**
+   * 本 run 保留的 worktree 清单（#26 完整阶段）。omit = 旧记录。
+   * 删树成功后移除对应 path；kept:false 不参与可删旁证。
+   */
+  worktrees?: PersistedWorktreeEntry[];
 }
+
 
 /**
  * 后台结果仍待投递进对话时的磁盘/内存标记。

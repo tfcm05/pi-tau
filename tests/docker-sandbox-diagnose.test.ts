@@ -1,23 +1,18 @@
-import { describe, expect, it, vi } from "vitest";
+import assert from "node:assert/strict";
+import { test } from "node:test";
 import { EventEmitter } from "node:events";
 import { listDockerSandboxContainers } from "../src/policy/docker-diagnose.js";
 
-function fakeSpawn(opts: {
-  code?: number;
-  stdout?: string;
-  stderr?: string;
-  error?: Error;
-}) {
+function fakeSpawn(opts: { code?: number; stdout?: string; stderr?: string; error?: Error }) {
   return ((_cmd: string, _args: string[]) => {
     const child = new EventEmitter() as EventEmitter & {
       stdout: EventEmitter;
       stderr: EventEmitter;
-      kill: ReturnType<typeof vi.fn>;
+      kill: () => void;
     };
     child.stdout = new EventEmitter();
     child.stderr = new EventEmitter();
-    child.kill = vi.fn();
-    // 防止 Node 在 listener 挂上前把 error 当未捕获抛出
+    child.kill = () => {};
     child.on("error", () => {});
     setImmediate(() => {
       if (opts.error) {
@@ -32,33 +27,31 @@ function fakeSpawn(opts: {
   }) as typeof import("node:child_process").spawn;
 }
 
-describe("listDockerSandboxContainers (L-M4)", () => {
-  it("lists containers (read-only)", async () => {
-    const result = await listDockerSandboxContainers({
-      spawnFn: fakeSpawn({
-        stdout: "CONTAINER ID\tNAMES\tSTATUS\tLABELS\nabc\tdw-tool-1\tExited\tdw-tool-sandbox=x\n",
-      }),
-    });
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.empty).toBe(false);
-      expect(result.output).toContain("dw-tool-1");
-    }
+test("lists containers (read-only)", async () => {
+  const result = await listDockerSandboxContainers({
+    spawnFn: fakeSpawn({
+      stdout: "CONTAINER ID\tNAMES\tSTATUS\tLABELS\nabc\tdw-tool-1\tExited\tdw-tool-sandbox=x\n",
+    }),
   });
+  assert.equal(result.ok, true);
+  if (result.ok) {
+    assert.equal(result.empty, false);
+    assert.match(result.output, /dw-tool-1/);
+  }
+});
 
-  it("reports empty when only header", async () => {
-    const result = await listDockerSandboxContainers({
-      spawnFn: fakeSpawn({ stdout: "CONTAINER ID\tNAMES\tSTATUS\tLABELS\n" }),
-    });
-    expect(result.ok).toBe(true);
-    if (result.ok) expect(result.empty).toBe(true);
+test("reports empty when only header", async () => {
+  const result = await listDockerSandboxContainers({
+    spawnFn: fakeSpawn({ stdout: "CONTAINER ID\tNAMES\tSTATUS\tLABELS\n" }),
   });
+  assert.equal(result.ok, true);
+  if (result.ok) assert.equal(result.empty, true);
+});
 
-  it("docker unavailable → ok:false (no throw)", async () => {
-    const result = await listDockerSandboxContainers({
-      spawnFn: fakeSpawn({ error: new Error("ENOENT") }),
-    });
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.reason).toBe("docker-unavailable");
+test("docker unavailable → ok:false (no throw)", async () => {
+  const result = await listDockerSandboxContainers({
+    spawnFn: fakeSpawn({ error: new Error("ENOENT") }),
   });
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.reason, "docker-unavailable");
 });
