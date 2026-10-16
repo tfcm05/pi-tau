@@ -42,6 +42,8 @@ export interface TimelineEntry {
   taskKeyCost?: string;
   /** agent 行：`${runId}:${callIndex}`，供导航器 r 选点重跑。 */
   callId?: string;
+  /** agent 行状态（error/done/…）；供滚到失败行。 */
+  agentStatus?: string;
 }
 
 export interface StudioRunProjection {
@@ -133,6 +135,7 @@ export function buildStudioProjection(options: {
       hostGateSummary: typeof a.hostGateSummary === "string" ? a.hostGateSummary : undefined,
       maxCost: typeof a.maxCost === "number" ? a.maxCost : undefined,
     });
+    const agentStatus = typeof a.status === "string" ? a.status : undefined;
     timeline.push({
       kind: "agent",
       label: `${String(a.status ?? "?")} ${label}${callId ? ` · ${callId}` : ""}${gate}`,
@@ -140,6 +143,7 @@ export function buildStudioProjection(options: {
       cost: a.tokenUsage?.cost,
       taskKeyCost: label,
       callId,
+      agentStatus,
     });
   }
 
@@ -194,3 +198,45 @@ export function latestVerifiedDeniedCardId(cwd: string, runId: string): string |
   return undefined;
 }
 
+/** 第一条失败 agent 行在时间轴中的下标；没有则 -1。 */
+export function indexOfFirstFailedAgent(timeline: ReadonlyArray<TimelineEntry>): number {
+  return timeline.findIndex((e) => e.kind === "agent" && e.agentStatus === "error");
+}
+
+/**
+ * 优先按 forceLive 锚点 callId 定位时间轴行（与 resolveFailedForceLiveTarget 同构）；
+ * 找不到再回退第一条 error agent。
+ */
+export function indexOfFailedTimelineTarget(
+  timeline: ReadonlyArray<TimelineEntry>,
+  preferredCallId?: string,
+): number {
+  if (preferredCallId) {
+    const byId = timeline.findIndex(
+      (e) => e.kind === "agent" && e.callId === preferredCallId,
+    );
+    if (byId >= 0) return byId;
+  }
+  return indexOfFirstFailedAgent(timeline);
+}
+
+/**
+ * 时间轴条目在渲染 body 中的起始行（denied 行可能占 2 行）。
+ * 用于进 Studio 时把 scroll 对齐到失败行附近。
+ */
+export function timelineBodyOffset(
+  timeline: ReadonlyArray<TimelineEntry>,
+  entryIndex: number,
+): number {
+  let lines = 0;
+  const lim = Math.max(0, Math.min(entryIndex, timeline.length));
+  for (let i = 0; i < lim; i++) {
+    const e = timeline[i]!;
+    if (e.kind === "policy.denied" || e.kind === "policy.denied.claim") {
+      lines += e.cardId ? 2 : 1;
+    } else {
+      lines += 1;
+    }
+  }
+  return lines;
+}

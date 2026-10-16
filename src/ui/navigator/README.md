@@ -46,9 +46,10 @@ ui/display（ThemeLike、token 格式化）
 
 - 运行详情按 `T` 进入 **Studio 时间轴**（denied + logs + agents）。已校验红条 = sidecar 且 `verify === ok`；伪造/未签名主 logs、坏 HMAC → claim（警告色），不点亮权威红条。
 - HMAC 密钥与 runs 同权，防本机无钥篡改，**不是**跨信任边界证明。
-- 按 `f`：**DW Fork-from-journal** = `resumeFromRunId` + `prefix`（先确认，再走 scriptRev confirm）。明确 **不是** Pi `ctx.fork` / 会话 fork。
+- 按 `T`：打开 Studio 时间轴；若有失败 agent 行，光标与滚动落到该行。
+- 按 `f`：**DW Fork-from-journal** = `resumeFromRunId` + `prefix`（须宿主确认框，无则取消；再走 scriptRev confirm）。明确 **不是** Pi `ctx.fork` / 会话 fork。
 - 时间轴 `r` 重跑成功后打开 `w` 面板（不自动删）；无宿主确认框则取消、不重跑。
-- 失败 run 按 **`R`**：从失败步 force live（与时间轴 `r` 同确认流）；小写 `r` = 重启新 run。已中止（aborted）不能 `R`。
+- 失败 run 按 **`R`**（或 slash `/workflows rerun-failed`）：从失败步 force live（与时间轴 `r` 同确认流）；小写 `r` = 重启新 run。已中止（aborted）不能 `R`。
 
 ## 删除、列表标注与 worktree 清理
 

@@ -179,6 +179,7 @@ Pi 可以直接用 `workflow_control` 工具管理后台运行，而不必让你
 | `/workflows status <id>` | 观察一次运行，完成时打印其结果 |
 | `/workflows pause\|resume\|stop\|rm <id>` | 控制一次运行 |
 | `/workflows signal <id> <name> [json]` | 向运行中/暂停的 run 投递 DW 进程内信号（唤醒 `waitForSignal`；**不是** Pi `waitForEvent`） |
+| `/workflows rerun-failed <id>` | 从失败步 forceLive（仅 failed；无确认框则取消） |
 | `/workflows save <name>` | 把最新脚本保存为可复用命令 |
 | `/plan` / `/plan help` | 子命令帮助卡 |
 | `/plan <任务>` | 进入规划（复杂任务先澄清；级联直到 `[PLAN COMPLETE]` / `/plan exit`） |
@@ -191,7 +192,8 @@ Pi 可以直接用 `workflow_control` 工具管理后台运行，而不必让你
 | `/workflows-progress compact\|detailed\|status\|max <N>` | 实时面板的详细程度（detailed 模式下每阶段最多显示的 agent 数） |
 | `/workflows-models` | 查看模型档位与思考层级的映射 |
 
-导航器按键：`↑/↓` 选择 · `PgUp/PgDn` 翻页 · `Home/End` 跳转 · `/` 过滤（运行按名称/ID/状态，已保存工作流按名称/描述）· `enter/→` 打开 · `esc/←` 返回。过滤即时更新可见列表，`enter` 提交草稿；过滤编辑中 `esc` 取消草稿但保留已提交的查询，浏览中 `esc` 先清过滤、再按一次才返回/关闭。运行上 `p` 暂停、`x` 停止、`d` 删除（均再按确认）、`r` 重启、`s` 保存，查看阶段/agent/详情时仍绑定该运行。运行详情还可：`T` 打开 Studio 时间轴；`f` 做 DW Fork-from-journal（`resumeFromRunId` + `prefix`，**不是** Pi `ctx.fork`；先确认，脚本哈希漂移再 confirm）；时间轴上 `r` 对选中的 agent 行做**从指定点重跑**（强制 live；确认卡含费用/嵌套/后续 checkpoint/并行警告；无宿主确认框则取消、不重跑；成功后打开 `w` 清理面板，不自动删）。失败 run 列表显示错码与失败步；按 **`R`** 从失败步重跑（与时间轴 `r` 相同确认流，不是新开 run；小写 `r` 仍是重启新 run）。已中止（aborted）不能 `R`，可用小写 `r` 新开。列表有预算时显示已花/预算/剩余，有 `planRef` 时标 `plan id[@rev]`。运行上 **`w`** 打开 **worktree 清理面板**（默认全保留，无一预勾选；Space 勾选可删行；Enter/d 二次确认后删除）。时间轴 / agents / 详情可见 **hostGate·maxCost**（新跑落盘；旧 run 无则不标；runs 列表不堆）。**`l`** / **`o`** 只读打开该 run 的 `.log` / `.policy.jsonl`（大文件只看尾部；`o` 不是 HMAC 校验；不自动执行 hostGate）。**`y`** 只读打开密封 `policies/<taskKey>.json`（与 `o` 不同；优先时间轴 DENIED 行的 taskKey）。hostGate 摘要是命令截断，**可能含命令行密钥**，与 `.log` 同级，共享截图请谨慎。已保存工作流上 `r` 重命名、`x` 删除（再按确认）；重命名 `enter` 提交、`esc` 取消；名称不能含空白、控制字符或路径分隔符。`q` 退出。
+导航器按键：`↑/↓` 选择 · `PgUp/PgDn` 翻页 · `Home/End` 跳转 · `/` 过滤（运行按名称/ID/状态，已保存工作流按名称/描述）· `enter/→` 打开 · `esc/←` 返回。过滤即时更新可见列表，`enter` 提交草稿；过滤编辑中 `esc` 取消草稿但保留已提交的查询，浏览中 `esc` 先清过滤、再按一次才返回/关闭。运行上 `p` 暂停、`x` 停止、`d` 删除（均再按确认）、`r` 重启、`s` 保存，查看阶段/agent/详情时仍绑定该运行。运行详情还可：`T` 打开 Studio 时间轴（有失败 agent 时滚到该行）；`f` 做 DW Fork-from-journal（`resumeFromRunId` + `prefix`，**不是** Pi `ctx.fork`；须宿主确认框，无则取消；脚本哈希漂移再 confirm）；时间轴上 `r` 对选中的 agent 行做**从指定点重跑**（强制 live；确认卡含费用/嵌套/后续 checkpoint/并行警告；无宿主确认框则取消、不重跑；成功后打开 `w` 清理面板，不自动删）。失败 run 列表显示错码与失败步；按 **`R`** 或 `/workflows rerun-failed <id>` 从失败步重跑（与时间轴 `r` 相同确认流，不是新开 run；小写 `r` 仍是重启新 run）。已中止（aborted）不能 `R`，可用小写 `r` 新开。列表有预算时显示已花/预算/剩余，有 `planRef` 时标 `plan id[@rev]`。运行上 **`w`** 打开 **worktree 清理面板**（默认全保留，无一预勾选；Space 勾选可删行；Enter/d 二次确认后删除）。时间轴 / agents / 详情可见 **hostGate·maxCost**（新跑落盘；旧 run 无则不标；runs 列表不堆）。**`l`** / **`o`** 只读打开该 run 的 `.log` / `.policy.jsonl`（大文件只看尾部；`o` 不是 HMAC 校验；不自动执行 hostGate）。**`y`** 只读打开密封 `policies/<taskKey>.json`（与 `o` 不同；优先时间轴 DENIED 行的 taskKey）。hostGate 摘要是命令截断，**可能含命令行密钥**，与 `.log` 同级，共享截图请谨慎。已保存工作流上 `r` 重命名、`x` 删除（再按确认）；重命名 `enter` 提交、`esc` 取消；名称不能含空白、控制字符或路径分隔符。`q` 退出。
+
 
 agent 详情默认使用紧凑摘要：已完成的 agent 显示最终结果，活跃 agent 显示提示词和最近两条历史事件。按 `enter` 打开完整的语法高亮翻页器；翻页器内用 `j/k` 或 `↑/↓` 逐行、`PgUp/PgDn` 翻页、`g/G` 跳到首尾、`t` 切换实时尾随模式。
 
@@ -290,10 +292,10 @@ function parseOrFlag(text, requiredKeys) {
 - **观测：** 策略拒绝进 sidecar（`<runId>.policy.jsonl`），可带本地 HMAC；Studio 时间轴红条只认 **校验通过的 sidecar**。主 logs 里的 `policy.denied` 前缀只是 claim（log-only），不升格为已校验拒绝。HMAC 防本机无钥篡改，**不是**跨权证明。
 - **脚本漂移：** resume / 导航器 Fork 时若脚本相对批准哈希变化 → UI `confirm`，无 UI 则失败。
 - **信号：** 脚本里 `waitForSignal(name)`；用 `/workflows signal` 或 `workflow_control` 的 `signal` 投递。DW **进程内**总线，不是 Pi `waitForEvent`，也不是跨机器 durable sleep。
-- **Fork-from-journal：** 导航器 `f` = DW `resumeFromRunId` + `prefix` 重放，明确不是会话/`ctx.fork`。
+- **Fork-from-journal：** 导航器 `f` = DW `resumeFromRunId` + `prefix` 重放，明确不是会话/`ctx.fork`；无宿主确认框则取消（与 `r`/`R` 一致）。
 - **Worktree 清理：** 导航器 `w` → 按 run 列出 `.pi/worktrees` 相关树；默认全保留（无一预勾选）；可删靠本 run 的 `worktree kept:` 日志（或日后持久化清单）；单靠目录名前缀猜的、以及扫盘+git 但对不上本 run 日志的，只展示不可删；running/pending 整表只读；未知 path 整批拒绝。删除拒 symlink 密封根，只删密封根下的严格子目录，禁止删密封根自身。重跑不会自动删旧树。
 
-- **从指定点重跑：** `/workflows rerun <runId> <callId|checkpoint:<id>>`、导航器时间轴 `r`，或失败 run 上的 **`R`（从失败步）**。与 `prefix` / `replay-completed` **正交**：该点起强制 live（即使 hash 命中）；下界默认不落盘，`persistForceLiveFrom: true` 会拒绝。未结算 HITL（waiting/resuming）时拒绝；aborted 不能 `R`（既有 resume 门闩）。父帧 forceLive 时嵌套子工作流全部重新执行（不重放子 journal）。**不是** fork 树，也不是 Pi `ctx.fork`，也不是「重答」waiting 闸。
+- **从指定点重跑：** `/workflows rerun <runId> <callId|checkpoint:<id>>`、`/workflows rerun-failed <runId>`、导航器时间轴 `r`，或失败 run 上的 **`R`（从失败步）**。与 `prefix` / `replay-completed` **正交**：该点起强制 live（即使 hash 命中）；下界默认不落盘，`persistForceLiveFrom: true` 会拒绝。未结算 HITL（waiting/resuming）时拒绝；aborted 不能 `R`（既有 resume 门闩）。父帧 forceLive 时嵌套子工作流全部重新执行（不重放子 journal）。**不是** fork 树，也不是 Pi `ctx.fork`，也不是「重答」waiting 闸。
 
 **路径闸限制（字面量 / token 级）：** 静态抽取命令里的路径与模式，**不是** bash AST，拦不住任意间接引用。在 `worktree-only` / `readonly-probe` 下，命令串里未解析的 `$var` / `$''` / `$(…)` / 反引号会 deny。
 

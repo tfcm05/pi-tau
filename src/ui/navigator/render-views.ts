@@ -303,25 +303,26 @@ export function renderTimelineView(ctx: ViewContext): void {
     lines.push(theme.fg("warning", "  ⚠ 存在未校验 / 缺 HMAC 的 policy.denied 行"));
   }
   const body: string[] = [];
-  for (const entry of studio.timeline) {
+  studio.timeline.forEach((entry, i) => {
+    const mark = i === state.cursor ? "▸" : " ";
     if (entry.kind === "policy.denied") {
       // Verified sidecar only — true provenance red bar.
-      body.push(theme.fg("error", `⛔ ${entry.label}`));
-      if (entry.cardId) body.push(theme.fg("error", `   cardId=${entry.cardId} taskKey=${entry.taskKey ?? "?"}`));
-      continue;
+      body.push(theme.fg("error", `${mark}⛔ ${entry.label}`));
+      if (entry.cardId) body.push(theme.fg("error", `    cardId=${entry.cardId} taskKey=${entry.taskKey ?? "?"}`));
+      return;
     }
     if (entry.kind === "policy.denied.claim") {
       const hmac = entry.hmacStatus ? dim(` · hmac=${entry.hmacStatus}`) : "";
-      body.push(theme.fg("warning", `⚠ claim ${entry.label}${hmac}`));
-      if (entry.cardId) body.push(theme.fg("warning", `   cardId=${entry.cardId} taskKey=${entry.taskKey ?? "?"}`));
-      continue;
+      body.push(theme.fg("warning", `${mark}⚠ claim ${entry.label}${hmac}`));
+      if (entry.cardId) body.push(theme.fg("warning", `    cardId=${entry.cardId} taskKey=${entry.taskKey ?? "?"}`));
+      return;
     }
     const cost = entry.cost != null && entry.cost > 0 ? dim(` · $${entry.cost.toFixed(4)}`) : "";
     const tok = entry.tokens != null ? dim(` · ${entry.tokens} tok`) : "";
     const prefix =
       entry.kind === "replayed" ? "↺ " : entry.kind === "fresh" ? "◆ " : entry.kind === "phase" ? "▸ " : "· ";
-    body.push(`${prefix}${entry.label}${tok}${cost}`);
-  }
+    body.push(`${mark}${prefix}${entry.label}${tok}${cost}`);
+  });
   if (!body.length) body.push(dim("  （空时间轴）"));
   pushScrollable(ctx, body);
 }

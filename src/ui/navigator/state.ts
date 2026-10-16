@@ -250,13 +250,14 @@ export class NavigatorState {
     }
     return false;
   }
-  /** P1 Studio：进入该 run 的时间轴视图。 */
-  enterTimeline(runId: string): void {
+  /** P1 Studio：进入该 run 的时间轴视图；可把光标/滚动落到失败行。 */
+  enterTimeline(runId: string, opts?: { cursor?: number; scroll?: number }): void {
     this.cancelConfirmation();
-    this.scroll = 0;
     this.tailing = false;
     this.pagerOpen = false;
-    this.stack.push({ kind: "timeline", cursor: 0, runId });
+    const cursor = Math.max(0, opts?.cursor ?? 0);
+    this.scroll = Math.max(0, opts?.scroll ?? 0);
+    this.stack.push({ kind: "timeline", cursor, runId });
   }
 
   back(): boolean {

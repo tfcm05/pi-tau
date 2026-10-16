@@ -50,6 +50,7 @@ import {
   resolveFailedForceLiveTargetForView,
   rerunFromFailedGate,
 } from "./fail-target.js";
+import { indexOfFailedTimelineTarget, timelineBodyOffset } from "./studio.js";
 
 export interface NavigatorOptions {
   storage?: WorkflowStorage;
@@ -490,8 +491,40 @@ export function openWorkflowNavigator(
             }
             case "timeline": {
               const id = state.activeRunId(model, snapshot()) ?? state.runId;
-              if (!id) ui.notify("未选择运行，无法打开时间轴", "warning");
-              else state.enterTimeline(id);
+              if (!id) {
+                ui.notify("未选择运行，无法打开时间轴", "warning");
+                break;
+              }
+              // M6：滚到与 resolveFailedForceLiveTarget 同 callId 的行；找不到 → 0
+              const studio = model.studio(id);
+              let cursor = 0;
+              let scroll = 0;
+              if (studio?.timeline?.length) {
+                const run = manager.listRuns().find((r) => r.runId === id);
+                const live = manager.getRun(id);
+                const liveAgents = live
+                  ? Array.isArray(live.snapshot.agents)
+                    ? live.snapshot.agents
+                    : []
+                  : undefined;
+                const target = run
+                  ? resolveFailedForceLiveTarget(
+                      {
+                        runId: run.runId,
+                        error: run.error,
+                        errorCode: run.errorCode,
+                        agents: run.agents,
+                      },
+                      liveAgents,
+                    )
+                  : undefined;
+                const idx = indexOfFailedTimelineTarget(studio.timeline, target?.callId);
+                if (idx >= 0) {
+                  cursor = idx;
+                  scroll = timelineBodyOffset(studio.timeline, idx);
+                }
+              }
+              state.enterTimeline(id, { cursor, scroll });
               break;
             }
             case "forkJournal": {
@@ -502,23 +535,23 @@ export function openWorkflowNavigator(
                 ui.notify(id ? `无法 Fork ${id}（无脚本）` : "未选择可 Fork 的运行", "warning");
                 break;
               }
-              // M4：误触 f 会重启跑——先确认是否 Fork，再走 scriptRev confirm
-              if (typeof ui.confirm === "function") {
-                const forkOk = Boolean(
-                  await ui.confirm(
-                    "DW Fork-from-journal",
-                    `确认从 journal Fork 运行 ${id}？（resume prefix，非 Pi ctx.fork）`,
-                  ),
-                );
-                if (!forkOk) {
-                  ui.notify("已取消 Fork", "info");
-                  break;
-                }
+              // M6/A8：与 r/R/d/w 一致——无 ui.confirm → fail-closed，不调 resume
+              if (typeof ui.confirm !== "function") {
+                ui.notify("无法确认 Fork（宿主未提供确认框）；已取消", "warning");
+                break;
               }
-              const uiConfirm =
-                typeof ui.confirm === "function"
-                  ? async (message: string) => Boolean(await ui.confirm!("DW Fork-from-journal", message))
-                  : undefined;
+              const forkOk = Boolean(
+                await ui.confirm(
+                  "DW Fork-from-journal",
+                  `确认从 journal Fork 运行 ${id}？（resume prefix，非 Pi ctx.fork）`,
+                ),
+              );
+              if (!forkOk) {
+                ui.notify("已取消 Fork", "info");
+                break;
+              }
+              const uiConfirm = async (message: string) =>
+                Boolean(await ui.confirm!("DW Fork-from-journal", message));
               try {
                 const ok = await manager.resume(id, {
                   script: run.script,
