@@ -49,14 +49,14 @@ ui/display（ThemeLike、token 格式化）
 - 按 `T`：打开 Studio 时间轴；若有失败 agent 行，光标与滚动落到该行。
 - 按 `f`：**DW Fork-from-journal** = `resumeFromRunId` + `prefix`（须宿主确认框，无则取消；再走 scriptRev confirm）。明确 **不是** Pi `ctx.fork` / 会话 fork。
 - 时间轴 `r` 重跑成功后打开 `w` 面板（不自动删）；无宿主确认框则取消、不重跑。
-- 失败 run 按 **`R`**（或 slash `/workflows rerun-failed`）：从失败步 force live（与时间轴 `r` 同确认流）；小写 `r` = 重启新 run。已中止（aborted）不能 `R`。
+- 失败 run 按 **`R`**（或 slash `/workflows rerun-failed`）：从失败步 forceLive（与时间轴 `r` 同确认流）；小写 `r` = 重启新 run。已中止（aborted）不能 `R`。
 - **`H`**：仅 `paused` 且 checkpoint 为 waiting/resuming 时清除未结算人工闸（须 `ui.confirm`，无则 fail-closed）；成功后保持 paused，请重新 attach 或自行 resume。≠ `R`/`r`。
 
 ## 删除、列表标注与 worktree 清理
 
 - 按 `d`：确认后 **删除当前 run**（走 `manager.deleteRun`，含伴生文件）。
 - 列表：有预算时显示已花/预算/剩余；有 `planRef` 时标 `plan id[@rev]`；failed/aborted 显示失败短摘要。**不**在列表堆 hostGate/maxCost。
-- 按 `w`：**Worktree 清理面板**——列出该 run 相关树；默认全保留（无一预勾选）；仅能从日志（或日后持久化）对上本 run 的树可删；Space 勾选；Enter/d 须宿主 `ui.confirm` 二次确认（缺确认框则取消、不删）；Esc 退出（不删）。
+- 按 `w`：**Worktree 清理面板**——列出该 run 相关树；默认全保留（无一预勾选）；仅能从日志（或日后持久化）对上本 run 的树可删；Space 勾选；Enter/d 须宿主 `ui.confirm` 二次确认（缺确认框则取消、不删）；Esc 退出（不删）。**`m`** 把勾选且可并的 `pi/wf/…` 分支 merge --no-ff 进当前检出（须干净工作区与确认；冲突自动 abort；成功不自动清树）。
 
 ## hostGate / maxCost 可见性与只读旁证
 

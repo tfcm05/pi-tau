@@ -661,7 +661,7 @@ export function openWorkflowNavigator(
                 break;
               }
               if (typeof ui.confirm !== "function") {
-                ui.notify("无法确认清闸（宿主未提供确认框）；已取消", "warning");
+                ui.notify("无法确认清除人工闸（宿主未提供确认框）；已取消", "warning");
                 break;
               }
               const uiConfirm = async (title: string, message: string) =>
@@ -672,12 +672,12 @@ export function openWorkflowNavigator(
                 });
                 ui.notify(
                   ok
-                    ? "人工闸已清除；请重新作答（attach）或自行 resume / 需要时再 forceLive"
-                    : "已取消清闸",
+                    ? "人工闸已清除（保持 paused）；请重新 attach 或自行 resume"
+                    : "已取消清除人工闸",
                   "info",
                 );
               } catch (error) {
-                ui.notify(`清闸失败：${error instanceof Error ? error.message : error}`, "error");
+                ui.notify(`清除人工闸失败：${error instanceof Error ? error.message : error}`, "error");
               }
               break;
             }

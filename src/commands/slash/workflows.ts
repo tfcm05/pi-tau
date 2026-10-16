@@ -154,7 +154,7 @@ export function registerWorkflowCommands(
 
   pi.registerCommand("workflows", {
     description:
-      "管理工作流运行：无参数打开导航器；status/stop/pause/resume/rerun-failed <id>｜rm <id>｜save <name> [runId]",
+      "管理工作流运行：无参数打开导航器；status/stop/pause/resume/rerun-failed <id>｜reset-checkpoint <id> <checkpointId>｜rm <id>｜save <name> [runId]",
     async handler(args: string, ctx: ExtensionCommandContext) {
       const manager = getManager();
       const parts = args.trim().split(/\s+/).filter(Boolean);
@@ -348,7 +348,7 @@ export function registerWorkflowCommands(
           const yes = parts.includes("--yes");
           if (!yes) {
             if (!(ctx.hasUI && typeof ctx.ui?.confirm === "function")) {
-              ctx.ui.notify("无法确认清闸（需确认框或 --yes）", "warning");
+              ctx.ui.notify("无法确认清除人工闸（需确认框或 --yes）", "warning");
               return;
             }
           }
@@ -360,11 +360,11 @@ export function registerWorkflowCommands(
             ctx.ui.notify(
               ok
                 ? `已清除人工闸 ${checkpointId} · ${id}（保持 paused；请重新 attach 或自行 resume）`
-                : "已取消清闸",
+                : "已取消清除人工闸",
               "info",
             );
           } catch (error) {
-            ctx.ui.notify(`清闸失败：${error instanceof Error ? error.message : error}`, "error");
+            ctx.ui.notify(`清除人工闸失败：${error instanceof Error ? error.message : error}`, "error");
           }
           return;
         }
