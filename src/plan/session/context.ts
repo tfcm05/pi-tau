@@ -59,8 +59,8 @@ export function planStateText(session: PlanSessionState): string {
     perm,
     planLine,
     `Clarified: ${session.clarified ? "yes" : "no — use [PLAN ASK]/[PLAN CHOOSE] first if the task is broad"}`,
-    "Default writes: .pi/agents/*.md, ~/.pi/agent/agents/*.md, saved scripts (*.json), .pi/plans/*.md. Source changes by sub-agents.",
-    "Handoff: approve planId@rev → materialize saved plan--<id> → WorkflowManager. Plan hooks cover this session only.",
+    "Default writes: .pi/agents/*.md, ~/.pi/agent/agents/*.md, saved scripts (*.json), .pi/plans/*.md, .pi/plans/*.workflow.js. Source changes by sub-agents.",
+    "Handoff: approve planId@rev → review .workflow.js → materialize saved plan--<id> → WorkflowManager. Plan hooks cover this session only.",
     "Exit: [PLAN COMPLETE] or /plan exit. Lift limits (this session only — never subagent TaskPolicy): /plan unlock. Inspect: /plan status|show|list. Approve: /plan approve [id@rev]. Help: /plan",
   ].join("\n");
 }

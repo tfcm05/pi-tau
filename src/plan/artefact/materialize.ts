@@ -4,8 +4,8 @@
  * P0：同时签发瘦 DispatchCapsule（contentSha256 + scriptSha256 + policies[]）。
  */
 
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { generatePlanWorkflow } from "../../workflow/patterns/plan/index.js";
 import { generateDeepResearchWorkflow } from "../../workflow/patterns/research/index.js";
 import { buildDispatchArgs } from "../parse/dispatch.js";
@@ -20,6 +20,35 @@ import type { PlanArtefact, PlanDispatchPackage, PlanRef } from "./types.js";
 export function savedNameForPlan(planId: string): string {
   const safe = planId.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
   return `plan--${safe || "untitled"}`;
+}
+
+/** 可审 workflow 源文件相对路径（与 `.md` 产物同目录）。 */
+export function workflowScriptRelativePath(planId: string): string {
+  const safe = planId.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "untitled";
+  return `.pi/plans/${safe}.workflow.js`;
+}
+
+/** 写盘与 capsule 共用：保证尾换行，避免 rematerialize 漂移 scriptSha256。 */
+export function ensureTrailingNewline(script: string): string {
+  return script.endsWith("\n") ? script : `${script}\n`;
+}
+
+/** 把生成的脚本落到磁盘，供批准前审阅；不引入第二套运行时。 */
+export function writeWorkflowScript(cwd: string, planId: string, script: string): string {
+  const rel = workflowScriptRelativePath(planId);
+  const abs = resolve(cwd, rel);
+  mkdirSync(dirname(abs), { recursive: true });
+  writeFileSync(abs, ensureTrailingNewline(script), "utf8");
+  return rel;
+}
+
+/** 读取已落盘的可审源；缺文件或空内容返回 undefined。 */
+export function readWorkflowScript(cwd: string, planId: string): string | undefined {
+  const abs = resolve(cwd, workflowScriptRelativePath(planId));
+  if (!existsSync(abs)) return undefined;
+  const text = readFileSync(abs, "utf8");
+  const trimmed = text.trim();
+  return trimmed ? text : undefined;
 }
 
 function phasesForMeta(doc: PlanArtefact): Array<{ title: string; detail?: string }> {
@@ -82,7 +111,11 @@ export function materializePlan(doc: PlanArtefact, options: MaterializeOptions =
   const projectRoot = options.projectRoot ?? process.cwd();
   const planRef = planRefFromArtefact(doc);
   const savedName = savedNameForPlan(doc.planId);
-  const script = buildScriptFromArtefact(doc);
+  // 可审源：若磁盘已有 `.workflow.js`（sync 写出或人改过）则用之；否则按产物生成并落盘。
+  // 写前归一化尾换行，与 issueCapsule 共用同一字符串，避免 disk/hash 漂移。
+  const existingScript = readWorkflowScript(projectRoot, doc.planId);
+  const script = ensureTrailingNewline(existingScript ?? buildScriptFromArtefact(doc));
+  const workflowScriptPath = writeWorkflowScript(projectRoot, doc.planId, script);
   const sharedContext = [
     doc.task,
     doc.design ? `Design document:\n${doc.design}` : "",
@@ -124,6 +157,7 @@ export function materializePlan(doc: PlanArtefact, options: MaterializeOptions =
     planRef,
     savedName,
     script,
+    workflowScriptPath,
     args,
     capsule,
     description: `来自计划 ${planRef.planId}@${planRef.rev}`,

@@ -1,5 +1,5 @@
 /**
- * 宿主 ↔ 沙箱 worker 的同步 RPC 通道协议（budget.spent/remaining）。
+ * 宿主 ↔ 沙箱 worker 的同步 RPC 通道协议（budget.spent/remaining/spentCost/remainingCost）。
  *
  * 通道两端各写一半：worker 侧发起请求并等待，宿主侧同步应答。字段布局与
  * 编解码若两侧各写一份，一旦改动就会静默漂移（值能过、语义变了），故集中

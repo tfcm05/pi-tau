@@ -33,7 +33,7 @@ type ChildToHost =
   | { type: "ready" }
   | { type: "call"; id: number; fn: string; args: unknown[]; fanout?: number }
   | { type: "fanout-close"; id: number }
-  | { type: "sync-request"; id: number; fn: "spent" | "remaining" }
+  | { type: "sync-request"; id: number; fn: "spent" | "remaining" | "spentCost" | "remainingCost" }
   | { type: "execute-done"; ok: boolean; value?: unknown; error?: unknown }
   | { type: "observed-globals"; names: readonly string[] }
   | { type: "child-error"; message: string };
@@ -100,12 +100,13 @@ function startWorker(payload: InitPayload): void {
   }
 
   worker.on("message", (message: unknown) => {
-    const msg = message as { type?: string; id?: number; fn?: "spent" | "remaining" };
+    const syncFns = new Set(["spent", "remaining", "spentCost", "remainingCost"]);
+    const msg = message as { type?: string; id?: number; fn?: string };
     if (!msg || typeof msg !== "object") return;
 
-    if (msg.type === "sync-request" && typeof msg.id === "number" && (msg.fn === "spent" || msg.fn === "remaining")) {
+    if (msg.type === "sync-request" && typeof msg.id === "number" && typeof msg.fn === "string" && syncFns.has(msg.fn)) {
       const id = msg.id;
-      const fn = msg.fn;
+      const fn = msg.fn as "spent" | "remaining" | "spentCost" | "remainingCost";
       pendingSync.set(id, (value) => {
         const bytes = Buffer.from(encodeSyncValue(value), "utf-8");
         view[2] = bytes.byteLength <= payloadBytes.byteLength ? bytes.byteLength : 0;
