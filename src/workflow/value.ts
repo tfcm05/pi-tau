@@ -174,6 +174,8 @@ export function hashAgentCall(
     ...(options.contextMode && options.contextMode !== "focused"
       ? { contextMode: options.contextMode }
       : {}),
+    // 宿主命令门：变更使 resume 身份失效；省略以保持旧哈希。
+    ...(options.hostGate !== undefined ? { hostGate: options.hostGate } : {}),
   });
   return createHash("sha256").update(identity).digest("hex");
 }

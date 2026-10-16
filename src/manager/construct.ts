@@ -157,6 +157,8 @@ export function buildLiveRun(input: {
     // 开始时解析一次并冻结在运行上（见 ManagedRun.tokenBudget），让恢复保持
     // 开始时的语义。
     tokenBudget: exec.tokenBudget !== undefined ? exec.tokenBudget : defaults.defaultTokenBudget,
+    // 成本预算无管理器默认：仅显式传入时设限；省略 → null（不限）。
+    costBudget: exec.costBudget !== undefined ? exec.costBudget : null,
     ...context,
     agentTimestamps: new Map(),
     agentsById: new Map(),
@@ -359,6 +361,7 @@ export function buildResumedRun(input: {
     // 恢复启动时的执行上下文：运行启动时的预算（旧运行没有预算就按无预算恢复
     // ——绝不把当前默认值重新施加给早于该默认值的运行）。
     tokenBudget: persisted.tokenBudget !== undefined ? persisted.tokenBudget : null,
+    costBudget: persisted.costBudget !== undefined ? persisted.costBudget : null,
     // 为其余旋钮恢复同样的开始时执行上下文（见 ManagedRun 文档注释）——理由同
     // tokenBudget：绝不对照管理器当前默认值重新解析。autoResume 也在其中：原始退出
     // 选择随恢复向前携带，它在运行开始时固定，persistRun() 每次后续写入时重持久化。

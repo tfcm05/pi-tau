@@ -161,6 +161,11 @@ export interface PersistedRunState {
    */
   tokenBudget?: number | null;
   /**
+   * 该运行已解析的软性成本预算，开始时固定。恢复时重新应用此值。
+   * 旧记录没有此字段 → 按未设置（不限）恢复。
+   */
+  costBudget?: number | null;
+  /**
    * 阶段子预算表（键 `${帧runId}:${标题}`）。resume 时经 initialPhaseBudgets
    * 读回，让首次声明的基线跨暂停/恢复存活而非重定基（见
    * WorkflowRunOptions.initialPhaseBudgets）。旧记录没有此字段。

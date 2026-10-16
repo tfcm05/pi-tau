@@ -30,7 +30,7 @@ const items = await loopUntilDry({
 
 ## gate
 
-Iterative retry with validator feedback:
+Iterative retry with validator feedback (quality helper — **not** `agent({ hostGate })`):
 
 ```js
 const outcome = await gate(

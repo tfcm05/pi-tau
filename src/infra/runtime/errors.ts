@@ -21,6 +21,16 @@ export enum WorkflowErrorCode {
   /** token 预算耗尽。 */
   TOKEN_BUDGET_EXHAUSTED = "TOKEN_BUDGET_EXHAUSTED",
   /**
+   * 成本软预算耗尽（与 TOKEN_BUDGET_EXHAUSTED 同为软预调用闸：
+   * 进行中的并发调用可能超支）。对照 shared.tokenUsage.cost（单位与提供商上报一致）。
+   */
+  COST_BUDGET_EXHAUSTED = "COST_BUDGET_EXHAUSTED",
+  /**
+   * `agent({ hostGate })` 宿主命令门失败（非零退出 / 超时 / 启动失败）。
+   * 不可恢复：子代理已成功，但本地校验未过；不重试 agent。
+   */
+  HOST_GATE_FAILED = "HOST_GATE_FAILED",
+  /**
    * 命中提供商订阅/用量/配额/速率限制。有别于用户自设的 TOKEN_BUDGET_EXHAUSTED：
    * 提供商限制会自行恢复，因此运行会 checkpoint（暂停）并由 resume() 重放，而不是直接失败。
    */

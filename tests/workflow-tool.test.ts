@@ -120,6 +120,7 @@ test("入参清单与契约声明的 tool-input 面逐字相等", () => {
     "args",
     "background",
     "concurrency",
+    "costBudget",
     "maxAgents",
     "name",
     "resumeFromRunId",
@@ -147,7 +148,7 @@ test("args 声明为显式 object，而不是无类型的 Any", () => {
 test("布尔与数值旋钮的类型与契约一致", () => {
   const tool = createWorkflowTool();
   assert.equal(parameterSchema(tool, "background").type, "boolean");
-  for (const name of ["maxAgents", "concurrency", "agentRetries", "agentTimeoutMs", "tokenBudget"]) {
+  for (const name of ["maxAgents", "concurrency", "agentRetries", "agentTimeoutMs", "tokenBudget", "costBudget"]) {
     assert.equal(parameterSchema(tool, name).type, "number", `${name} 必须是数值`);
   }
   assert.equal(parameterSchema(tool, "resumeFromRunId").type, "string");

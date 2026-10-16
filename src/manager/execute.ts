@@ -113,6 +113,7 @@ export async function executeManagedRun(
     const resolvedConcurrency = managed.concurrency;
     const resolvedAgentRetries = managed.agentRetries;
     const resolvedTokenBudget = managed.tokenBudget;
+    const resolvedCostBudget = managed.costBudget;
     // 本次执行显式工具胜出，否则重新解析运行持久化的工具集标签（恢复的
     // /deep-research 如何保留其 web 工具），否则用 agent 层的默认编码工具。
     const resolvedTools = tools ?? (managed.toolset ? host.config.toolsets?.[managed.toolset]?.() : undefined);
@@ -208,6 +209,7 @@ export async function executeManagedRun(
         agentTimeoutMs: resolvedAgentTimeoutMs,
         drainAbortGraceMs: exec.drainAbortGraceMs,
         tokenBudget: resolvedTokenBudget,
+        costBudget: resolvedCostBudget,
         tools: resolvedTools,
         excludeTools: host.config.excludeSubagentTools,
         confirm,
