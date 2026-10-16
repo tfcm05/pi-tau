@@ -28,12 +28,17 @@ export function workflowScriptRelativePath(planId: string): string {
   return `.pi/plans/${safe}.workflow.js`;
 }
 
+/** 写盘与 capsule 共用：保证尾换行，避免 rematerialize 漂移 scriptSha256。 */
+export function ensureTrailingNewline(script: string): string {
+  return script.endsWith("\n") ? script : `${script}\n`;
+}
+
 /** 把生成的脚本落到磁盘，供批准前审阅；不引入第二套运行时。 */
 export function writeWorkflowScript(cwd: string, planId: string, script: string): string {
   const rel = workflowScriptRelativePath(planId);
   const abs = resolve(cwd, rel);
   mkdirSync(dirname(abs), { recursive: true });
-  writeFileSync(abs, script.endsWith("\n") ? script : `${script}\n`, "utf8");
+  writeFileSync(abs, ensureTrailingNewline(script), "utf8");
   return rel;
 }
 
@@ -107,8 +112,9 @@ export function materializePlan(doc: PlanArtefact, options: MaterializeOptions =
   const planRef = planRefFromArtefact(doc);
   const savedName = savedNameForPlan(doc.planId);
   // 可审源：若磁盘已有 `.workflow.js`（sync 写出或人改过）则用之；否则按产物生成并落盘。
+  // 写前归一化尾换行，与 issueCapsule 共用同一字符串，避免 disk/hash 漂移。
   const existingScript = readWorkflowScript(projectRoot, doc.planId);
-  const script = existingScript ?? buildScriptFromArtefact(doc);
+  const script = ensureTrailingNewline(existingScript ?? buildScriptFromArtefact(doc));
   const workflowScriptPath = writeWorkflowScript(projectRoot, doc.planId, script);
   const sharedContext = [
     doc.task,

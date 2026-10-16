@@ -5,8 +5,8 @@
  * 与质量助手 `gate(thunk, validator)`（LLM/校验循环）不同——本模块是零 LLM
  * 的本地校验，命名刻意用 `hostGate` 避开冲突。
  *
- * journal 回放命中时不重跑（历史已通过）。归一化后的命令（及显式 timeoutMs）
- * 参与 call 身份哈希。
+ * journal 回放命中时不重跑（历史已通过）。无显式 timeout 时身份为命令字符串（对齐 #22）；
+ * 显式 timeoutMs 以对象入哈希。
  */
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -84,11 +84,16 @@ export function normalizeHostGate(value: unknown): NormalizedHostGate | undefine
   return out;
 }
 
-/** 写入 journal 身份哈希的稳定形态（字符串与等价对象同哈希）。 */
-export function hostGateIdentity(gate: NormalizedHostGate): { command: string; timeoutMs?: number } {
+/**
+ * 写入 journal 身份哈希的稳定形态。
+ * 无显式 timeoutMs 时返回裸字符串（对齐 #22 resume）；显式 timeout 用对象。
+ */
+export function hostGateIdentity(
+  gate: NormalizedHostGate,
+): string | { command: string; timeoutMs: number } {
   return gate.timeoutMs !== undefined
     ? { command: gate.command, timeoutMs: gate.timeoutMs }
-    : { command: gate.command };
+    : gate.command;
 }
 
 export interface HostGateSuccess {

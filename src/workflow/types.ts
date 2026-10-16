@@ -447,7 +447,7 @@ export interface AgentOptions<TSchemaDef extends TSchema | undefined = TSchema |
    * 可传字符串，或 `{ command, timeoutMs? }`（timeoutMs 单位毫秒，省略则 120000）。
    * 非零退出 / 超时 / 管道超限 / 启动失败 → `HOST_GATE_FAILED`（不可恢复，不重试 agent）。
    * 省略则跳过；空串/仅空白在准备阶段拒绝。journal 回放命中不重跑。
-   * 归一化后的命令（及显式 timeoutMs）进入 journal 身份哈希。
+   * 无显式 timeout 时身份为命令字符串（对齐 #22）；显式 timeoutMs 以对象入哈希。
    * cwd：显式 `cwd` > worktree > 运行 baseCwd。
    */
   hostGate?: string | { command: string; timeoutMs?: number };

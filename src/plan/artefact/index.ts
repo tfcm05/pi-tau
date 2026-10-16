@@ -26,6 +26,7 @@ export {
 } from "./store.js";
 export {
   buildScriptFromArtefact,
+  ensureTrailingNewline,
   materializePlan,
   type MaterializeOptions,
   planRefFromArtefact,

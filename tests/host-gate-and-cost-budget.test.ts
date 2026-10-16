@@ -12,6 +12,7 @@ import { hashAgentCall } from "../src/workflow/value.js";
 import {
   formatHostGateFailure,
   HOST_GATE_MAX_OUTPUT_BYTES,
+  hostGateIdentity,
   normalizeHostGate,
   runHostGateCommand,
 } from "../src/workflow/host-gate.js";
@@ -173,7 +174,16 @@ test("hostGate cwd：使用显式 agent cwd", async () => {
   assert.equal(result.result, "ok");
 });
 
-test("hostGate 进入 call 身份哈希（字符串与 {command} 同形；timeoutMs 改哈希）", () => {
+test("hostGate 身份：无 timeout 为裸字符串（对齐 #22）；timeoutMs 改哈希", () => {
+  assert.equal(hostGateIdentity(normalizeHostGate("npm test")!), "npm test");
+  assert.equal(hostGateIdentity(normalizeHostGate({ command: "npm test" })!), "npm test");
+  assert.deepEqual(hostGateIdentity(normalizeHostGate({ command: "npm test", timeoutMs: 5_000 })!), {
+    command: "npm test",
+    timeoutMs: 5_000,
+  });
+  // #22 journal 身份字节：hostGate 值为字符串，不是 { command }
+  assert.equal(JSON.stringify({ hostGate: hostGateIdentity(normalizeHostGate("npm test")!) }), '{"hostGate":"npm test"}');
+
   const a = hashAgentCall("p", undefined, undefined, {}, null, undefined);
   const b = hashAgentCall("p", undefined, undefined, { hostGate: "npm test" }, null, undefined);
   const c = hashAgentCall("p", undefined, undefined, { hostGate: { command: "npm test" } }, null, undefined);
