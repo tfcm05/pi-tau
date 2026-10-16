@@ -15,8 +15,17 @@ const execFileAsync = promisify(execFile);
 /** 默认超时：本地 lint/test 常见上限；过长会卡住槽位。 */
 export const DEFAULT_HOST_GATE_TIMEOUT_MS = 120_000;
 
-/** stdout/stderr 单边天花板，避免失败详情撑爆错误对象。 */
+/**
+ * 写入 WorkflowError.details / 返回值时 stdout/stderr 单边天花板。
+ * 仅用于 clip，不要拿去当 execFile `maxBuffer`。
+ */
 export const HOST_GATE_MAX_OUTPUT_BYTES = 8 * 1024;
+
+/**
+ * execFile 管道缓冲上限。须远大于 {@link HOST_GATE_MAX_OUTPUT_BYTES}，
+ * 否则啰嗦但成功的 lint/test 会被 Node 当成 ERR_CHILD_PROCESS_STDIO_MAXBUFFER。
+ */
+export const HOST_GATE_MAX_BUFFER_BYTES = 4 * 1024 * 1024;
 
 /**
  * 校验并归一化调用点 `hostGate`。
@@ -50,6 +59,8 @@ export interface HostGateFailure {
   stdout: string;
   stderr: string;
   timedOut?: boolean;
+  /** stdout/stderr 超过 {@link HOST_GATE_MAX_BUFFER_BYTES}。 */
+  maxBufferExceeded?: boolean;
   /** spawn/exec 底层错误文案（无进程时）。 */
   spawnError?: string;
 }
@@ -59,6 +70,13 @@ export type HostGateOutcome = HostGateSuccess | HostGateFailure;
 function clip(text: string, max = HOST_GATE_MAX_OUTPUT_BYTES): string {
   if (text.length <= max) return text;
   return `${text.slice(0, max)}…`;
+}
+
+function isMaxBufferError(err: { code?: string | number; message?: string }): boolean {
+  return (
+    err.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" ||
+    /maxBuffer length exceeded/i.test(err.message ?? "")
+  );
 }
 
 /**
@@ -75,7 +93,7 @@ export async function runHostGateCommand(options: {
     const { stdout, stderr } = await execFileAsync("/bin/sh", ["-c", options.command], {
       cwd: options.cwd,
       timeout,
-      maxBuffer: HOST_GATE_MAX_OUTPUT_BYTES,
+      maxBuffer: HOST_GATE_MAX_BUFFER_BYTES,
       env: process.env,
     });
     return {
@@ -96,10 +114,20 @@ export async function runHostGateCommand(options: {
     const stdout = clip(String(err.stdout ?? ""));
     const stderr = clip(String(err.stderr ?? ""));
     // Node execFile：超时 → killed + signal；非零退出 → code 为数字退出码；
-    // 启动失败 → code 为字符串（如 ENOENT）。
+    // 管道超限 → ERR_CHILD_PROCESS_STDIO_MAXBUFFER；启动失败 → code 为字符串（如 ENOENT）。
     const timedOut = Boolean(err.killed && err.signal);
     if (timedOut) {
       return { ok: false, status: null, stdout, stderr, timedOut: true };
+    }
+    if (isMaxBufferError(err)) {
+      return {
+        ok: false,
+        status: null,
+        stdout,
+        stderr,
+        maxBufferExceeded: true,
+        spawnError: err.message ?? String(error),
+      };
     }
     if (typeof err.code === "number") {
       return { ok: false, status: err.code, stdout, stderr };
@@ -118,6 +146,9 @@ export async function runHostGateCommand(options: {
 export function formatHostGateFailure(command: string, failure: HostGateFailure): string {
   if (failure.timedOut) {
     return `hostGate timed out: ${command}`;
+  }
+  if (failure.maxBufferExceeded) {
+    return `hostGate output exceeded buffer limit: ${command}`;
   }
   if (failure.spawnError) {
     return `hostGate failed to start (${failure.spawnError}): ${command}`;

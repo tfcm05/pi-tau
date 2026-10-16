@@ -9,7 +9,12 @@ import { join } from "node:path";
 import { WorkflowError, WorkflowErrorCode } from "../src/infra/runtime/errors.js";
 import { runWorkflow } from "../src/workflow/index.js";
 import { hashAgentCall } from "../src/workflow/value.js";
-import { normalizeHostGate, runHostGateCommand } from "../src/workflow/host-gate.js";
+import {
+  formatHostGateFailure,
+  HOST_GATE_MAX_OUTPUT_BYTES,
+  normalizeHostGate,
+  runHostGateCommand,
+} from "../src/workflow/host-gate.js";
 import type { AgentRunOptionsLike } from "./helpers/agent-opts.js";
 
 function stubAgent(result: unknown = "ok") {
@@ -40,6 +45,44 @@ test("runHostGateCommand：非零退出", async () => {
   const out = await runHostGateCommand({ command: "exit 7", cwd });
   assert.equal(out.ok, false);
   if (!out.ok) assert.equal(out.status, 7);
+});
+
+test("runHostGateCommand：stdout > 8KiB 且 exit 0 → ok（maxBuffer 不误杀）", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "dw-hostgate-"));
+  // 9 KiB > 旧 clip/maxBuffer 共用的 8 KiB；须成功而非 ERR_CHILD_PROCESS_STDIO_MAXBUFFER
+  const out = await runHostGateCommand({
+    command: "node -e \"process.stdout.write('x'.repeat(9 * 1024))\"",
+    cwd,
+  });
+  assert.equal(out.ok, true, "verbose but successful hostGate must not fail on maxBuffer");
+  if (out.ok) {
+    // 返回值仍按 8KiB clip；成功路径不要求保留全文
+    assert.ok(out.stdout.length <= HOST_GATE_MAX_OUTPUT_BYTES + 1);
+    assert.match(out.stdout, /^x+/);
+  }
+});
+
+test("runHostGateCommand：超时 → timedOut", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "dw-hostgate-"));
+  const out = await runHostGateCommand({ command: "sleep 10", cwd, timeoutMs: 80 });
+  assert.equal(out.ok, false);
+  if (!out.ok) {
+    assert.equal(out.timedOut, true);
+    assert.match(formatHostGateFailure("sleep 10", out), /timed out/);
+  }
+});
+
+test("formatHostGateFailure：maxBufferExceeded 不写成 failed to start", () => {
+  const msg = formatHostGateFailure("npm test", {
+    ok: false,
+    status: null,
+    stdout: "",
+    stderr: "",
+    maxBufferExceeded: true,
+    spawnError: "stdout maxBuffer length exceeded",
+  });
+  assert.match(msg, /exceeded buffer limit/);
+  assert.doesNotMatch(msg, /failed to start/);
 });
 
 test("hostGate 成功：agent 结果返回", async () => {

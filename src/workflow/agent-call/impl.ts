@@ -563,6 +563,7 @@ export function createAgentImpl(ctx: AgentCallerContext): (
                       cwd: gateCwd,
                       status: gateOutcome.status,
                       timedOut: gateOutcome.timedOut ?? false,
+                      maxBufferExceeded: gateOutcome.maxBufferExceeded ?? false,
                       stdout: gateOutcome.stdout,
                       stderr: gateOutcome.stderr,
                       spawnError: gateOutcome.spawnError,
