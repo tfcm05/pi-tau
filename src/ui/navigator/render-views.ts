@@ -10,7 +10,7 @@
 
 import type { MarkdownTheme } from "@earendil-works/pi-tui";
 import type { ThemeLike } from "../display/index.js";
-import { fmtCost, fmtTokenSegment } from "../display/index.js";
+import { fmtCostBudget, fmtTokenSegment } from "../display/index.js";
 import { sameIdentity } from "./identity.js";
 import { asText, shortModel, type NavigatorModel } from "./model.js";
 import { pad, scrollWindow } from "./render-frame.js";
@@ -138,13 +138,15 @@ export function renderRunsView(ctx: ViewContext): NavigatorSnapshot {
       const row = item.row;
       const icon = STATUS_ICON[row.status] ?? "?";
       const tok = fmtTokenSegment(row, pad);
-      const meta = [`${row.done}/${row.total}`, tok, row.cost > 0 ? fmtCost(row.cost) : ""]
-        .filter(Boolean)
-        .join(" · ");
+      const costBit = fmtCostBudget(row.cost, row.costBudget);
+      const meta = [`${row.done}/${row.total}`, tok, costBit].filter(Boolean).join(" · ");
       const deniedTag = row.policyDenied
         ? theme.fg("error", ` ⛔ denied${row.deniedCardId ? `[${row.deniedCardId}]` : ""}`)
         : "";
-      lines.push(sel(i, `${icon} ${row.name}  ${dim(`${row.runId} · ${row.status} · ${meta}`)}${deniedTag}`));
+      const planBit = row.planRefLabel ?? "";
+      lines.push(
+        sel(i, `${icon} ${row.name}  ${dim(`${row.runId} · ${row.status} · ${meta}`)}${planBit}${deniedTag}`),
+      );
     } else {
       const workflow = item.workflow;
       const loc = workflow.location === "user" ? "~" : ".";

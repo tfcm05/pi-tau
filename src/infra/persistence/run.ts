@@ -8,6 +8,7 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
+import { lstatSync, rmSync, unlinkSync as unlinkSyncNative } from "node:fs";
 import { join } from "node:path";
 import type { AgentUsage, RunTokenUsage } from "../runtime/agent-usage.js";
 import type { AgentHistoryEntry } from "../runtime/agent-history.js";
@@ -404,6 +405,30 @@ export function assertValidRunId(runId: unknown, operation: string): asserts run
   }
 }
 
+/**
+ * 删 `runs/<runId>/`（密封 policies 等）。runId 须已由调用方 assertValidRunId。
+ * fail-closed：symlink 只去链接不跟目标；非目录跳过；错误吞掉（尽力）。
+ */
+function removeRunArtifactDir(runsDir: string, runId: string): void {
+  const artifactDir = join(runsDir, runId);
+  let lst;
+  try {
+    lst = lstatSync(artifactDir);
+  } catch {
+    return;
+  }
+  try {
+    if (lst.isSymbolicLink()) {
+      unlinkSyncNative(artifactDir);
+      return;
+    }
+    if (!lst.isDirectory()) return;
+    rmSync(artifactDir, { recursive: true, force: true });
+  } catch {
+    // 尽力：只读子文件 / 竞态缺失均忽略
+  }
+}
+
 export function createRunPersistence(
   cwd: string,
   fsOverride?: Partial<FsLayer>,
@@ -624,11 +649,17 @@ export function createRunPersistence(
     assertValidRunId(runId, "delete");
     const path = primaryRunPath(runId);
     let deleted = false;
-    // 尽力清理主文件旁的伴生文件（含 journal 侧文件、事件日志、导出产物）——
-    // 侧文件不能比主文件活得久。先在释放任何锁之前删掉每一个可读的恢复候选：
-    // 若在两者之间被外来 resume 拿到锁，它绝不能找到存活的主记录、备份或
-    // 侧文件来把运行复活。
-    for (const sidecar of [`${path}.bak`, `${path}.tmp`, records.logPath(path)]) {
+    // 尽力清理主文件旁的伴生文件（含 journal 侧文件、事件日志、导出产物、
+    // 文件日志、策略拒绝 sidecar、密封 policies 目录）——侧文件不能比主文件活得久。
+    // 先在释放任何锁之前删掉每一个可读的恢复候选：若在两者之间被外来 resume
+    // 拿到锁，它绝不能找到存活的主记录、备份或侧文件来把运行复活。
+    for (const sidecar of [
+      `${path}.bak`,
+      `${path}.tmp`,
+      records.logPath(path),
+      join(runsDir, `${runId}.log`),
+      join(runsDir, `${runId}.policy.jsonl`),
+    ]) {
       unlinkIfExistsSafe(fs, sidecar);
       fileStateCache.delete(sidecar);
     }
@@ -645,6 +676,9 @@ export function createRunPersistence(
     } catch {
       // 目录不可读时尽力清理即可。
     }
+    // 密封策略目录 `runs/<runId>/`：runId 已过 RUN_ID_PATTERN，词法上是 runsDir 直系子项。
+    // lstat 拒跟随：symlink → 只 unlink 链接本身；真目录 → recursive rm；其它类型跳过。
+    removeRunArtifactDir(runsDir, runId);
     records.forget(path);
     if (unlinkIfExistsSafe(fs, path)) deleted = true;
     fileStateCache.delete(path);

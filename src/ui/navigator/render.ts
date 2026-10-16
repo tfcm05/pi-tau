@@ -110,8 +110,17 @@ export function renderNavigatorFrame(
 
   if (state.mode === "confirm") {
     const verb =
-      state.confirmationAction === "pause" ? "暂停" : state.confirmationAction === "stop" ? "停止" : "删除";
-    const key = state.confirmationAction === "pause" ? "p" : "x";
+      state.confirmationAction === "pause"
+        ? "暂停"
+        : state.confirmationAction === "stop"
+          ? "停止"
+          : "删除";
+    const key =
+      state.confirmationAction === "pause"
+        ? "p"
+        : state.confirmationAction === "deleteRun"
+          ? "d"
+          : "x";
     lines.push(theme.fg("warning", `  再按 ${key} 确认${verb}，或按 Esc 取消。`));
   } else if (state.mode === "rename") {
     lines.push(theme.fg("accent", `  重命名：${state.draft}`));
@@ -147,13 +156,22 @@ function footerHint(
       parts.push("↑/↓ 移动", "PgUp/PgDn 翻页", "g/G 末尾", "esc 返回", "r 重命名", "x 删除");
       break;
     case "timeline":
-      parts.push("↑/↓ 滚动", "f Fork-from-journal", "r 从这里重跑", "w 清理 worktree", "esc 返回");
+      parts.push("↑/↓ 滚动", "f Fork-from-journal", "r 从这里重跑", "w 清理 worktree", "d 删除", "esc 返回");
       break;
     case "runs": {
       const item = state.currentItem(snapshot ?? model.visible(state.filter));
       parts.push("↑/↓ 选择", "/ 过滤", "enter 打开", "esc 返回");
       if (item?.kind === "run") {
-        parts.push("p 暂停", "x 停止", "r 重启", "s 保存", "T 时间轴", "f Fork", "w 清理 worktree");
+        parts.push(
+          "p 暂停",
+          "x 停止",
+          "d 删除",
+          "r 重启",
+          "s 保存",
+          "T 时间轴",
+          "f Fork",
+          "w 清理 worktree",
+        );
       } else if (item?.kind === "saved") {
         parts.push("r 重命名", "x 删除");
       }
