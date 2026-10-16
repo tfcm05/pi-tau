@@ -70,7 +70,7 @@ function text(result: Awaited<ReturnType<typeof execute>>): string {
   return result.content[0].text;
 }
 
-test("workflow_control exposes list, status, pause, resume, stop, and signal in a strict schema", () => {
+test("workflow_control exposes list, status, pause, resume, stop, signal, and resetCheckpoint in a strict schema", () => {
   const { manager } = fakeManager([]);
   const tool = createWorkflowControlTool({ manager });
 
@@ -90,6 +90,7 @@ test("workflow_control exposes list, status, pause, resume, stop, and signal in 
   assert.equal(Check(tool.parameters, { action: "resume", runId: "abc" }), true);
   assert.equal(Check(tool.parameters, { action: "stop", runId: "abc" }), true);
   assert.equal(Check(tool.parameters, { action: "signal", runId: "abc", signalName: "go" }), true);
+  assert.equal(Check(tool.parameters, { action: "resetCheckpoint", runId: "abc", checkpointId: "c1" }), true);
   assert.equal(Check(tool.parameters, { action: "status" }), true, "runId is optional at the schema level");
   assert.equal(Check(tool.parameters, { action: "restart", runId: "abc" }), false);
   assert.equal(Check(tool.parameters, { action: "remove", runId: "abc" }), false);

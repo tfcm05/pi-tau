@@ -21,8 +21,13 @@ export function runArtifactDir(runsDir: string, runId: string): string {
   return join(runsDir, runId);
 }
 
+/** 与密封文件名同构：非 [A-Za-z0-9._-] 折成 -，去首尾 -；空则 "task"。 */
+export function safePolicyFileStem(taskKey: string): string {
+  return taskKey.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "task";
+}
+
 export function sealedPolicyPath(runsDir: string, runId: string, taskKey: string): string {
-  const safe = taskKey.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "task";
+  const safe = safePolicyFileStem(taskKey);
   return join(runsDir, runId, "policies", `${safe}.json`);
 }
 
@@ -46,8 +51,22 @@ export function writeSealedPolicy(options: {
     policy: options.policy,
     sealedAt: new Date().toISOString(),
   };
-  // 重写前若已是只读，先放开；写完再钉死
+  // MF1：同 stem 不同 taskKey → fail-closed，禁止覆盖密封卡
   if (existsSync(path)) {
+    try {
+      const existing = readSealedPolicy(path);
+      if (existing.taskKey !== options.policy.taskKey) {
+        throw new Error(
+          `sealed policy stem collision: path ${path} holds taskKey ${JSON.stringify(existing.taskKey)}, refusing ${JSON.stringify(options.policy.taskKey)}`,
+        );
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.includes("stem collision")) throw err;
+      // 损坏/不可读：仍拒绝覆盖，避免静默毁掉不明卡
+      throw new Error(
+        `sealed policy exists at ${path} but cannot verify taskKey; refusing overwrite (${err instanceof Error ? err.message : err})`,
+      );
+    }
     try {
       chmodSync(path, 0o644);
     } catch {

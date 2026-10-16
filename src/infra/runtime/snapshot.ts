@@ -32,6 +32,13 @@ export interface WorkflowAgentSnapshot {
   sessionId?: string;
   /** 子会话文件；内存子会话不存在该字段。 */
   sessionFile?: string;
+  /**
+   * hostGate.command 的 grapheme 截断（约 60）；仅展示。无 hostGate 时省略（勿写空串）。
+   * 可能含命令行密钥，与 `.log` 同级；不进 callHash。
+   */
+  hostGateSummary?: string;
+  /** 调用点 maxCost；仅展示；无则省略。不进 callHash。 */
+  maxCost?: number;
 }
 
 export interface WorkflowSnapshot {

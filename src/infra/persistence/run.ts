@@ -81,6 +81,10 @@ export interface PersistedAgentState {
   sessionId?: string;
   /** 子会话文件；内存子会话不存在该字段。 */
   sessionFile?: string;
+  /** hostGate.command 截断摘要（展示用）；旧记录可缺。 */
+  hostGateSummary?: string;
+  /** 调用点 maxCost（展示用）；旧记录可缺。 */
+  maxCost?: number;
 }
 
 /** 序列化的 journal 条目；顶层调用的条目无 runId（归运行顶层，见 journalEntryKey）。 */

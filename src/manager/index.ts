@@ -24,6 +24,7 @@ export { WorkflowManager } from "./manager.js";
 export type {
   CleanupRunWorktreesResult,
   ListRunWorktreesResult,
+  MergeRunWorktreesResult,
   WorktreeCleanupRow,
   WorktreeCleanupSource,
 } from "./worktree-cleanup.js";

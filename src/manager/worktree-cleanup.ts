@@ -10,6 +10,8 @@ import { basename, join } from "node:path";
 import type { PersistedRunState, RunStatus } from "../infra/persistence/run.js";
 import {
   assertUnderWorktreeSeal,
+  isPiWfBranch,
+  mergeSealedWorktreeBranch,
   removeSealedWorktree,
   resolveGitToplevel,
   resolveWorktreeSeal,
@@ -29,6 +31,9 @@ export interface WorktreeCleanupRow {
   deletable: boolean;
   reason?: string;
   selected: boolean;
+  /** 可并 = 可删旁证 + 合法 pi/wf 分支（M1） */
+  mergeable: boolean;
+  mergeBlockReason?: string;
 }
 
 export interface WorktreeKeptEntry {
@@ -65,6 +70,29 @@ function sourceRank(s: WorktreeCleanupSource): number {
   if (s === "fs+git") return 2;
   return 1;
 }
+
+
+function withMergeFlags(row: Omit<WorktreeCleanupRow, "mergeable" | "mergeBlockReason"> & Partial<Pick<WorktreeCleanupRow, "mergeable" | "mergeBlockReason">>): WorktreeCleanupRow {
+  const base: WorktreeCleanupRow = {
+    ...row,
+    mergeable: false,
+    mergeBlockReason: undefined,
+  };
+  if (!base.deletable) {
+    base.mergeable = false;
+    base.mergeBlockReason = base.reason ?? "not-deletable";
+    return base;
+  }
+  if (!isPiWfBranch(base.branch)) {
+    base.mergeable = false;
+    base.mergeBlockReason = base.branch ? "invalid-branch" : "no-pi-wf-branch";
+    return base;
+  }
+  base.mergeable = true;
+  base.mergeBlockReason = undefined;
+  return base;
+}
+
 
 export interface ListRunWorktreesContext {
   runId: string;
@@ -144,10 +172,13 @@ export async function listRunWorktrees(ctx: ListRunWorktreesContext): Promise<Li
   const runActive = isRunActiveReadonly(ctx.run.status);
   const occupied = await collectOccupiedPaths(ctx.allRuns, ctx.runId, seal.sealReal);
 
-  const upsert = (row: WorktreeCleanupRow, realKey: string) => {
+  const upsert = (
+    row: Omit<WorktreeCleanupRow, "mergeable" | "mergeBlockReason">,
+    realKey: string,
+  ) => {
     const prev = byReal.get(realKey);
     if (!prev) {
-      byReal.set(realKey, row);
+      byReal.set(realKey, withMergeFlags(row));
       return;
     }
     // 合并：取更高 source/confidence；deletable OR（但须过门闩）
@@ -190,18 +221,21 @@ export async function listRunWorktrees(ctx: ListRunWorktreesContext): Promise<Li
       reason = source === "fs+git" ? "fs+git-no-run-log" : "heuristic-only";
     }
 
-    byReal.set(realKey, {
-      path: prev.path,
-      branch,
-      runId: ctx.runId,
-      callId: row.callId ?? prev.callId,
-      callIndex: row.callIndex ?? prev.callIndex,
-      source,
-      confidence: betterConf,
-      deletable,
-      reason,
-      selected: false,
-    });
+    byReal.set(
+      realKey,
+      withMergeFlags({
+        path: prev.path,
+        branch,
+        runId: ctx.runId,
+        callId: row.callId ?? prev.callId,
+        callIndex: row.callIndex ?? prev.callIndex,
+        source,
+        confidence: betterConf,
+        deletable,
+        reason,
+        selected: false,
+      }),
+    );
   };
 
   // 1) log 源
@@ -322,18 +356,24 @@ export async function listRunWorktrees(ctx: ListRunWorktreesContext): Promise<Li
           existing.deletable = false;
           if (!runActive && !occupied.has(real)) existing.reason = "fs+git-no-run-log";
         }
+        const annotated = withMergeFlags(existing);
+        existing.mergeable = annotated.mergeable;
+        existing.mergeBlockReason = annotated.mergeBlockReason;
       } else {
         // git-only：无法证明属本 run → 不可删（即使 branch 是 pi/wf）
-        byReal.set(real, {
-          path: curPath,
-          branch: curBranch?.startsWith("pi/wf/") ? curBranch : undefined,
-          runId: ctx.runId,
-          source: "git-list",
-          confidence: "low",
-          deletable: false,
-          reason: "git-unrelated-to-run",
-          selected: false,
-        });
+        byReal.set(
+          real,
+          withMergeFlags({
+            path: curPath,
+            branch: curBranch?.startsWith("pi/wf/") ? curBranch : undefined,
+            runId: ctx.runId,
+            source: "git-list",
+            confidence: "low",
+            deletable: false,
+            reason: "git-unrelated-to-run",
+            selected: false,
+          }),
+        );
       }
       curPath = undefined;
       curBranch = undefined;
@@ -353,7 +393,7 @@ export async function listRunWorktrees(ctx: ListRunWorktreesContext): Promise<Li
     // optional
   }
 
-  const rows = [...byReal.values()].map((r) => ({ ...r, selected: false }));
+  const rows = [...byReal.values()].map((r) => withMergeFlags({ ...r, selected: false }));
   rows.sort((a, b) => a.path.localeCompare(b.path));
   return {
     ok: true,
@@ -443,4 +483,185 @@ export async function cleanupRunWorktrees(
   }
 
   return { ok: true, deleted, failed };
+}
+
+export interface MergeRunWorktreesOpts {
+  confirm?: (message: string) => Promise<boolean>;
+  /** 成功后清理本批 ok 的 path；跳过第二张确认卡但仍走 cleanup 门闩 */
+  cleanupAfter?: boolean;
+}
+
+export type MergeRunWorktreesResult =
+  | {
+      ok: true;
+      merged: { path: string; branch: string }[];
+      failed?: { path: string; code: string; detail: string };
+      cleaned?: CleanupRunWorktreesResult;
+    }
+  | {
+      ok: false;
+      reason: string;
+      merged: { path: string; branch: string }[];
+      failed?: { path: string; code: string; detail: string };
+    };
+
+/**
+ * 按 list 行序合并 selected∩mergeable。confirm 后再 list 一次；每跳前重验 dirty/HEAD。
+ */
+export async function mergeRunWorktrees(
+  ctx: ListRunWorktreesContext,
+  paths: string[],
+  opts?: MergeRunWorktreesOpts,
+): Promise<MergeRunWorktreesResult> {
+  if (!paths.length) {
+    return { ok: false, reason: "empty-paths", merged: [] };
+  }
+
+  const first = await listRunWorktrees(ctx);
+  if (!first.ok) {
+    return { ok: false, reason: first.reason, merged: [] };
+  }
+  if (isRunActiveReadonly(ctx.run.status)) {
+    return { ok: false, reason: "run-active", merged: [] };
+  }
+
+  const pathSet = new Set(paths);
+  const ordered: WorktreeCleanupRow[] = [];
+  for (const row of first.rows) {
+    if (!pathSet.has(row.path)) {
+      // also allow realpath match
+      const real = await normalizePath(row.path);
+      let hit = false;
+      if (real) {
+        for (const p of paths) {
+          const pr = await normalizePath(p);
+          if (pr && pr === real) {
+            hit = true;
+            break;
+          }
+        }
+      }
+      if (!hit) continue;
+    }
+    if (!row.mergeable || !isPiWfBranch(row.branch)) {
+      return { ok: false, reason: "not-mergeable", merged: [] };
+    }
+    ordered.push(row);
+  }
+  if (ordered.length === 0) {
+    return { ok: false, reason: "empty-mergeable", merged: [] };
+  }
+  for (const p of paths) {
+    const real = await normalizePath(p);
+    let okPath = false;
+    for (const row of ordered) {
+      if (row.path === p) {
+        okPath = true;
+        break;
+      }
+      const rr = await normalizePath(row.path);
+      if (real && rr && real === rr) {
+        okPath = true;
+        break;
+      }
+    }
+    if (!okPath) {
+      return { ok: false, reason: "not-mergeable", merged: [] };
+    }
+  }
+
+  if (opts?.confirm) {
+    const head = await readHeadName(first.repoRoot);
+    const lines = [
+      `将按列表顺序把以下分支 merge --no-ff 进当前检出分支 ${head ?? "?"}：`,
+      "中途失败则停止；已成功的合并不自动回滚。",
+      ...ordered.map((r) => `  ${r.branch} ← ${r.path}`),
+      "冲突将自动 git merge --abort；若 abort 失败会明示主仓可能仍脏。",
+    ];
+    if (opts.cleanupAfter) {
+      lines.push("成功后将清理以下 worktree（仍走密封删除门闩）：");
+      for (const r of ordered) lines.push(`  ${r.path}`);
+    } else {
+      lines.push("成功后不自动清理（可用面板 d 删除）。");
+    }
+    const ok = await opts.confirm(lines.join("\n"));
+    if (!ok) {
+      return { ok: false, reason: "cancelled", merged: [] };
+    }
+  }
+
+  // confirm 后再 list 一次
+  const listed = await listRunWorktrees(ctx);
+  if (!listed.ok) {
+    return { ok: false, reason: listed.reason, merged: [] };
+  }
+
+  const mergeTargets: { path: string; branch: string; real: string }[] = [];
+  for (const row of listed.rows) {
+    // keep first-list order
+    const want = ordered.find((o) => o.path === row.path);
+    if (!want) continue;
+    if (!row.mergeable || !isPiWfBranch(row.branch)) {
+      return { ok: false, reason: "not-mergeable-after-confirm", merged: [] };
+    }
+    const real = await normalizePath(row.path);
+    if (!real) {
+      return { ok: false, reason: "unknown-path", merged: [] };
+    }
+    mergeTargets.push({ path: row.path, branch: row.branch!, real });
+  }
+  // preserve ordered sequence
+  mergeTargets.sort((a, b) => {
+    const ia = ordered.findIndex((o) => o.path === a.path);
+    const ib = ordered.findIndex((o) => o.path === b.path);
+    return ia - ib;
+  });
+  if (mergeTargets.length !== ordered.length) {
+    return { ok: false, reason: "not-mergeable-after-confirm", merged: [] };
+  }
+
+  const merged: { path: string; branch: string }[] = [];
+  for (const t of mergeTargets) {
+    const result = await mergeSealedWorktreeBranch({
+      repoRoot: listed.repoRoot,
+      branch: t.branch,
+      worktreePath: t.path,
+    });
+    if (!result.ok) {
+      return {
+        ok: false,
+        reason: result.code,
+        merged,
+        failed: { path: t.path, code: result.code, detail: result.detail },
+      };
+    }
+    merged.push({ path: t.path, branch: t.branch });
+  }
+
+  let cleaned: CleanupRunWorktreesResult | undefined;
+  if (opts?.cleanupAfter && merged.length) {
+    cleaned = await cleanupRunWorktrees(
+      ctx,
+      merged.map((m) => m.path),
+      { confirm: async () => true },
+    );
+  }
+
+  return { ok: true, merged, cleaned };
+}
+
+async function readHeadName(repoRoot: string): Promise<string | undefined> {
+  try {
+    const { execFile } = await import("node:child_process");
+    const { promisify } = await import("node:util");
+    const exec = promisify(execFile);
+    const { stdout } = await exec("git", ["-C", repoRoot, "rev-parse", "--abbrev-ref", "HEAD"], {
+      timeout: 30_000,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    const h = stdout.trim();
+    return h && h !== "HEAD" ? h : undefined;
+  } catch {
+    return undefined;
+  }
 }

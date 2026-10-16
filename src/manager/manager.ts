@@ -61,8 +61,10 @@ import { recoverJournal } from "./journal-recovery.js";
 import {
   cleanupRunWorktrees as cleanupRunWorktreesImpl,
   listRunWorktrees as listRunWorktreesImpl,
+  mergeRunWorktrees as mergeRunWorktreesImpl,
   type CleanupRunWorktreesResult,
   type ListRunWorktreesResult,
+  type MergeRunWorktreesResult,
 } from "./worktree-cleanup.js";
 import { assertScriptRevOrConfirm, scriptPinFromArgs } from "../policy/index.js";
 import {
@@ -644,6 +646,116 @@ export class WorkflowManager extends EventEmitter {
     }
   }
 
+
+  /**
+   * M8：清除未结算 HITL 闸（waiting / resuming）。与 attachCheckpointResponse 同构租约/settling。
+   * 清闸 = persist 省略 checkpoint；保留 checkpointCallSites；status 保持 paused；不自动 resume。
+   * @returns false = 用户取消 confirm；抛错 = 门闩失败
+   */
+  async resetCheckpoint(
+    runId: string,
+    checkpointId: string,
+    opts?: { confirm?: (title: string, body: string) => boolean | Promise<boolean> },
+  ): Promise<boolean> {
+    if (opts?.confirm) {
+      const ok = Boolean(
+        await opts.confirm(
+          "清除人工确认闸",
+          `确认清除 checkpoint ${JSON.stringify(checkpointId)}？将丢弃未消费答案（若有）；run 保持 paused，不自动 resume。`,
+        ),
+      );
+      if (!ok) return false;
+    }
+
+    const assertResettable = (checkpoint: NonNullable<ManagedRun["checkpoint"]>) => {
+      if (checkpoint.checkpointId !== checkpointId) {
+        throw new Error(
+          `stale checkpoint reset: expected ${JSON.stringify(checkpoint.checkpointId)}, received ${JSON.stringify(checkpointId)}`,
+        );
+      }
+      if (checkpoint.status === "consumed") {
+        throw new Error(`checkpoint ${JSON.stringify(checkpointId)} is already consumed`);
+      }
+      if (checkpoint.status !== "waiting" && checkpoint.status !== "resuming") {
+        throw new Error(
+          `checkpoint ${JSON.stringify(checkpointId)} status ${checkpoint.status} cannot be reset`,
+        );
+      }
+    };
+
+    const active = this.registry.get(runId);
+    const settlingExecution = active ? this.registry.getExecution(active) : undefined;
+    let executionPending = false;
+    if (settlingExecution) {
+      let settled = false;
+      void settlingExecution.then(
+        () => (settled = true),
+        () => (settled = true),
+      );
+      await Promise.resolve();
+      executionPending = !settled;
+    }
+
+    if (settlingExecution && executionPending) {
+      if (active?.lease && this.isCurrent(active)) {
+        if (!active.checkpoint) throw new Error("run has no durable checkpoint");
+        assertResettable(active.checkpoint);
+        const previousCheckpoint = active.checkpoint;
+        const previousStatus = active.status;
+        active.checkpoint = undefined;
+        if (active.status !== "aborted" && active.status !== "completed") {
+          active.status = "paused";
+        }
+        try {
+          this.persistRun(active, true);
+        } catch (error) {
+          active.checkpoint = previousCheckpoint;
+          active.status = previousStatus;
+          throw error;
+        }
+        return true;
+      }
+      if (!(await waitForPausedExecutionSettlement(settlingExecution))) {
+        throw new Error(`workflow run ${JSON.stringify(runId)} is still settling`);
+      }
+    }
+
+    const lease = this.persistence.acquireRunLease(runId);
+    if (!lease) throw new Error(`workflow run ${JSON.stringify(runId)} is busy`);
+    try {
+      const persisted = this.persistence.load(runId);
+      if (!persisted) throw new Error(`run ${JSON.stringify(runId)} not found`);
+      if (persisted.status === "running") {
+        throw new Error("cannot reset checkpoint while run is running");
+      }
+      if (persisted.status === "completed" || persisted.status === "aborted") {
+        throw new Error(`cannot reset checkpoint on terminal status ${persisted.status}`);
+      }
+      if (!persisted.checkpoint) {
+        throw new Error(`run ${JSON.stringify(runId)} has no durable checkpoint`);
+      }
+      assertResettable(persisted.checkpoint);
+      const callSites = persisted.checkpointCallSites;
+      const next: PersistedRunState = {
+        ...persisted,
+        status: "paused",
+        logs: [...(persisted.logs ?? []), `checkpoint reset id=${checkpointId}`],
+        checkpointCallSites: callSites,
+      };
+      delete next.checkpoint;
+      this.persistence.save(next);
+      if (active && this.isCurrent(active)) {
+        active.checkpoint = undefined;
+        if (active.status !== "aborted" && active.status !== "completed") {
+          active.status = "paused";
+        }
+      }
+      return true;
+    } finally {
+      this.persistence.releaseRunLease(lease);
+    }
+  }
+
   async resume(runId: string, opts?: WorkflowResumeOptions): Promise<boolean> {
     const active = this.registry.get(runId);
     if (active?.status === "running" || active?.status === "aborted") return false;
@@ -1101,6 +1213,36 @@ export class WorkflowManager extends EventEmitter {
       return { ok: false, reason: "run-not-found", deleted: [], failed: [] };
     }
     return cleanupRunWorktreesImpl(
+      {
+        runId,
+        run,
+        allRuns: this.listAllRuns(),
+        managerCwd: this.config.cwd,
+      },
+      paths,
+      opts,
+    );
+  }
+
+  /**
+   * 合并勾选且 mergeable 的 pi/wf 分支进主仓当前 HEAD（--no-ff）。
+   * 无 confirm → 调用方应 fail-closed；未知/不可并 path → 整批拒绝。
+   */
+  async mergeRunWorktrees(
+    runId: string,
+    paths: string[],
+    opts?: { confirm?: (message: string) => Promise<boolean>; cleanupAfter?: boolean },
+  ): Promise<MergeRunWorktreesResult> {
+    const run =
+      this.listAllRuns().find((r) => r.runId === runId) ??
+      (() => {
+        const live = this.registry.get(runId);
+        return live ? buildPersistedRunState(live, live.startedAt) : undefined;
+      })();
+    if (!run) {
+      return { ok: false, reason: "run-not-found", merged: [] };
+    }
+    return mergeRunWorktreesImpl(
       {
         runId,
         run,

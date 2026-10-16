@@ -6,7 +6,7 @@ import type { SavedWorkflow } from "../../infra/persistence/saved.js";
 export type ViewKind = "runs" | "phases" | "agents" | "detail" | "savedDetail" | "timeline";
 
 export type ItemKind = "run" | "saved";
-export type NavigatorInputMode = "browse" | "filter" | "rename" | "confirm" | "worktreeCleanup";
+export type NavigatorInputMode = "browse" | "filter" | "rename" | "confirm" | "worktreeCleanup" | "filePager";
 
 export type ItemIdentity =
   | { kind: "run"; runId: string }
@@ -77,4 +77,8 @@ export interface AgentRow {
   model?: string;
   /** 失败时短错码（列表/右栏展示）。 */
   errorCode?: string;
+  /** hostGate 命令截断；无则不标。 */
+  hostGateSummary?: string;
+  /** 单步 maxCost；无则不标。 */
+  maxCost?: number;
 }

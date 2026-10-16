@@ -23,6 +23,7 @@ import {
 } from "./render-text.js";
 import type { NavigatorState } from "./state.js";
 import type { NavigatorSnapshot } from "./types.js";
+import { formatGateCostDetailLines } from "./visibility-annotate.js";
 
 /** 运行状态图标。 */
 const STATUS_ICON: Record<string, string> = {
@@ -210,6 +211,11 @@ export function renderDetailView(ctx: ViewContext): void {
       if (a.errorCode) {
         body.push(`${dim("错误码：")}${asText(a.errorCode)}${a.recoverable ? "（可恢复）" : ""}`);
       }
+      for (const line of formatGateCostDetailLines(a)) {
+        const idx = line.indexOf("：");
+        if (idx >= 0) body.push(dim(line.slice(0, idx + 1)) + line.slice(idx + 1));
+        else body.push(line);
+      }
       body.push("", theme.fg("accent", theme.bold("提示：")));
       body.push(...renderMarkdownLines(asText(a.prompt ?? ""), width, markdownTheme, renderCache));
       body.push("", theme.fg("accent", theme.bold("结果：")));
@@ -234,6 +240,11 @@ export function renderDetailView(ctx: ViewContext): void {
       if (a.error) body.push(dim("错误：") + asText(a.error));
       if (a.errorCode) {
         body.push(`${dim("错误码：")}${asText(a.errorCode)}${a.recoverable ? "（可恢复）" : ""}`);
+      }
+      for (const line of formatGateCostDetailLines(a)) {
+        const idx = line.indexOf("：");
+        if (idx >= 0) body.push(dim(line.slice(0, idx + 1)) + line.slice(idx + 1));
+        else body.push(line);
       }
       body.push("", theme.fg("accent", theme.bold("提示：")));
       const promptLines = renderMarkdownLines(asText(a.prompt ?? ""), width, markdownTheme, renderCache);
@@ -292,25 +303,26 @@ export function renderTimelineView(ctx: ViewContext): void {
     lines.push(theme.fg("warning", "  ⚠ 存在未校验 / 缺 HMAC 的 policy.denied 行"));
   }
   const body: string[] = [];
-  for (const entry of studio.timeline) {
+  studio.timeline.forEach((entry, i) => {
+    const mark = i === state.cursor ? "▸" : " ";
     if (entry.kind === "policy.denied") {
       // Verified sidecar only — true provenance red bar.
-      body.push(theme.fg("error", `⛔ ${entry.label}`));
-      if (entry.cardId) body.push(theme.fg("error", `   cardId=${entry.cardId} taskKey=${entry.taskKey ?? "?"}`));
-      continue;
+      body.push(theme.fg("error", `${mark}⛔ ${entry.label}`));
+      if (entry.cardId) body.push(theme.fg("error", `    cardId=${entry.cardId} taskKey=${entry.taskKey ?? "?"}`));
+      return;
     }
     if (entry.kind === "policy.denied.claim") {
       const hmac = entry.hmacStatus ? dim(` · hmac=${entry.hmacStatus}`) : "";
-      body.push(theme.fg("warning", `⚠ claim ${entry.label}${hmac}`));
-      if (entry.cardId) body.push(theme.fg("warning", `   cardId=${entry.cardId} taskKey=${entry.taskKey ?? "?"}`));
-      continue;
+      body.push(theme.fg("warning", `${mark}⚠ claim ${entry.label}${hmac}`));
+      if (entry.cardId) body.push(theme.fg("warning", `    cardId=${entry.cardId} taskKey=${entry.taskKey ?? "?"}`));
+      return;
     }
     const cost = entry.cost != null && entry.cost > 0 ? dim(` · $${entry.cost.toFixed(4)}`) : "";
     const tok = entry.tokens != null ? dim(` · ${entry.tokens} tok`) : "";
     const prefix =
       entry.kind === "replayed" ? "↺ " : entry.kind === "fresh" ? "◆ " : entry.kind === "phase" ? "▸ " : "· ";
-    body.push(`${prefix}${entry.label}${tok}${cost}`);
-  }
+    body.push(`${mark}${prefix}${entry.label}${tok}${cost}`);
+  });
   if (!body.length) body.push(dim("  （空时间轴）"));
   pushScrollable(ctx, body);
 }
