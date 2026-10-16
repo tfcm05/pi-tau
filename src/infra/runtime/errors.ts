@@ -37,6 +37,11 @@ export enum WorkflowErrorCode {
    */
   MODEL_NOT_FOUND = "MODEL_NOT_FOUND",
   /**
+   * agent() 的 `agentType` 未命中本次运行快照的注册表。绝不静默落到默认
+   * 工具/模型——未知名字在准备阶段 fail-closed，与 MODEL_NOT_FOUND 同向。
+   */
+  AGENT_TYPE_NOT_FOUND = "AGENT_TYPE_NOT_FOUND",
+  /**
    * 宿主 preSpawnModel 策略在 createAgentSession 前拒绝了该 agent。
    * 有别于 MODEL_NOT_FOUND：模型可能可用，是策略拒绝启动。
    */

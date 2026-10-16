@@ -58,7 +58,10 @@ const AGENT_OPTIONS: OptionShape = {
       "cannot combine with worktree isolation",
     ]),
     option("thread", "string", true, null, ["non-empty name; same-name calls must be sequential"]),
-    option("agentType", "string", true, null, ["must come from provided context"], "agent-types"),
+    option("agentType", "string", true, null, [
+      "must name a type in the run's agent registry snapshot",
+      "unknown names throw AGENT_TYPE_NOT_FOUND before dispatch (no silent default tools/model fallback)",
+    ], "agent-types"),
     option("skills", "string[]", true, null, [
       "call-site allowlist overrides agentType skills; [] means zero skills; omitted keeps agentType (or all loaded skills)",
       "when set (including []), participates in journal resume identity alongside prompt/model/phase/agentType",
@@ -202,6 +205,7 @@ const capabilities: readonly CapabilityDescriptor[] = [
       "an explicit cwd must be a non-empty absolute existing directory; its real path determines coding tools and session cwd; default settings and AGENTS/skill resources follow it while embedding-host dependency overrides remain authoritative; it participates in resume identity and cannot combine with worktree isolation",
       "selector priority is explicit model > agentType model > tier > phase model > metadata model > implicit medium > session default",
       "an explicit model, agentType model, tier, or phase model that resolves to an unavailable model throws MODEL_NOT_FOUND naming the source (e.g. the tier and what it resolved to) instead of falling back",
+      "an agentType that is absent from the run's registry snapshot throws AGENT_TYPE_NOT_FOUND before dispatch; it does not fall back to default tools/model",
       "only the implicit default medium tier (no explicit model, tier, agentType, or phase model requested) degrades to the session default when unavailable, logging a one-time run-visible warning instead of throwing",
       "requested worktree isolation fails closed before agent execution if git cannot create the worktree; it never falls back to the shared checkout",
       "isolation: false opts out of an agentType worktree default",
@@ -210,7 +214,7 @@ const capabilities: readonly CapabilityDescriptor[] = [
       "call-site skills (including []) participate in journal resume identity; agentType skills participate via the resolved definition key",
       "contextMode defaults to focused; legacy (and other non-default values) participate in journal resume identity",
     ],
-    evidence: ["tests/workflow-manager.test.ts", "tests/shared-store.test.ts", "tests/structured-output.test.ts", "tests/context-mode-and-skills.test.ts"],
+    evidence: ["tests/workflow-manager.test.ts", "tests/shared-store.test.ts", "tests/structured-output.test.ts", "tests/context-mode-and-skills.test.ts", "tests/agenttype-fail-closed.test.ts"],
   }),
   runtimeGlobal("parallel", {
     signature: "parallel(thunks) => Promise<Array<unknown | null>>",

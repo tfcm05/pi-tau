@@ -184,7 +184,11 @@ export function createAgentImpl(ctx: AgentCallerContext): (
       );
     }
     if (agentOptions.agentType && !agentDef) {
-      log(`unknown agentType "${agentOptions.agentType}"; using default tools/model`);
+      throw new WorkflowError(
+        `unknown agentType ${JSON.stringify(agentOptions.agentType)}`,
+        WorkflowErrorCode.AGENT_TYPE_NOT_FOUND,
+        { recoverable: false },
+      );
     }
 
     // 模型优先级：显式 agentOptions.model > agentType.model > tier > 阶段模型。
