@@ -119,6 +119,11 @@ export interface ManagedRun {
    */
   tokenBudget: number | null;
   /**
+   * 此运行已解析的软性成本预算（每次运行显式值；无管理器默认）。
+   * `null` = 不限。开始时固定并贯穿 resume()。
+   */
+  costBudget: number | null;
+  /**
    * 此运行的命名工具集标签（见 WorkflowManagerOptions.toolsets）。
    * ToolDefinitions 是函数、无法持久化，因此磁盘上存活的是标签——
    * resume() 会重新解析它，让恢复的 `/deep-research` 运行保留其 web 工具，
@@ -211,6 +216,8 @@ export interface ExecOptions {
   onProgress?: (snapshot: WorkflowSnapshot) => void;
   /** 此运行的硬性 token 预算，花费达到时 agent() 抛错。 */
   tokenBudget?: number | null;
+  /** 此运行的软性成本预算（tokenUsage.cost）；耗尽抛 COST_BUDGET_EXHAUSTED。 */
+  costBudget?: number | null;
   /**
    * 此运行子 agent 的工具集，替换默认编码工具——例如内置 /deep-research
    * 会追加 web 工具。省略则用默认。不可持久化（函数）：与 `toolset` 配对，

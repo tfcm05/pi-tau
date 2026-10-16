@@ -15,7 +15,8 @@ Review **author-visible behavior**, not formatting preferences. When behavior de
 - Is cardinality bounded before fan-out?
 - Is every agent label short and unique?
 - Are stable work-unit IDs retained beside ordered results?
-- Are failed/null identities recorded before any filtering?
+- Are failed/null identities recorded before any filtering (no silent `filter(Boolean)` before downstream prompts)?
+- If `hostGate` is used: is it a host command string (not confused with quality `gate()`), and is failure treated as hard stop?
 
 ## Data and routing
 

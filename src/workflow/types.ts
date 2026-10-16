@@ -174,6 +174,12 @@ export interface WorkflowRunOptions extends WorkflowAgentOptions {
   /** 可恢复 agent 失败后的重试次数。默认 0。 */
   agentRetries?: number;
   tokenBudget?: number | null;
+  /**
+   * 软性成本预算（对照 `tokenUsage.cost`，单位与提供商上报一致）。
+   * 与 `tokenBudget` 同语义：预调用闸，进行中并发可能超支；`null`/省略 = 不限。
+   * 耗尽抛 `COST_BUDGET_EXHAUSTED`（不可恢复）。
+   */
+  costBudget?: number | null;
   signal?: AbortSignal;
   /** 此运行允许的最大 agent 数量。默认：1000 */
   maxAgents?: number;
@@ -435,6 +441,14 @@ export interface AgentOptions<TSchemaDef extends TSchema | undefined = TSchema |
   timeoutMs?: number | null;
   /** 此特定 agent 在可恢复失败后的重试次数。 */
   retries?: number;
+  /**
+   * 宿主命令门：子代理成功返回后、写入 journal 前，在宿主执行该 shell 命令
+   * （`/bin/sh -c`）。与质量助手 `gate()`（thunk+validator）不同。
+   * 非零退出 / 超时 / 启动失败 → `HOST_GATE_FAILED`（不可恢复，不重试 agent）。
+   * 省略则跳过；空串/仅空白在准备阶段拒。journal 回放命中不重跑。
+   * 改变此字符串会进入 journal 身份哈希。cwd：显式 `cwd` > worktree > 运行 baseCwd。
+   */
+  hostGate?: string;
 }
 
 /** 人工 checkpoint() 的选项——一个确定性、可记录、可重放的门。 */

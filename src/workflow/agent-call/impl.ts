@@ -18,6 +18,7 @@ import { createAgentStoreTools, SharedStore } from "../../infra/runtime/shared-s
 import { createWorktree, removeWorktree, type Worktree } from "../../agents/worktree.js";
 import { type AgentOptions, type SharedRuntime, type WorkflowAgentRunner, type WorkflowRunOptions } from "../types.js";
 import { buildAgentInstructions, defaultAgentLabel, estimateTokens, hashAgentCall, isEmptyTextAgentResult, normalizeAgentContextMode, normalizeAgentRetries, normalizeAgentSkills, resolveAgentCwd, resolveRetryBackoffMs, withTimeout } from "../value.js";
+import { formatHostGateFailure, normalizeHostGate, runHostGateCommand } from "../host-gate.js";
 import { resolveAgentContextMode, resolveAgentSkills, type ContextMode } from "../../agents/agent/tools.js";
 import { type AgentRegistry } from "../../agents/registry.js";
 import { type WorkflowLogger } from "../../infra/runtime/logger.js";
@@ -84,6 +85,8 @@ interface PreparedCall {
   skillNames: string[] | undefined;
   /** 调用点覆盖后的上下文模式（缺省已解析为 focused）。 */
   contextMode: ContextMode;
+  /** 归一化后的宿主命令门；undefined = 跳过。 */
+  hostGateCommand: string | undefined;
   /** 调用发起时所在扇出的取消批次（限流器体里检查）。 */
   batch: FanoutBatch | undefined;
   assignedPhase: string | undefined;
@@ -133,6 +136,16 @@ export function createAgentImpl(ctx: AgentCallerContext): (
     }
     const callSkills = normalizeAgentSkills(agentOptions.skills);
     const callContextMode = normalizeAgentContextMode(agentOptions.contextMode);
+    let hostGateCommand: string | undefined;
+    try {
+      hostGateCommand = normalizeHostGate(agentOptions.hostGate);
+    } catch (error) {
+      throw new WorkflowError(
+        error instanceof Error ? error.message : "invalid hostGate",
+        WorkflowErrorCode.SCRIPT_VALIDATION_ERROR,
+        { recoverable: false },
+      );
+    }
     const effectiveSkills = resolveAgentSkills(callSkills, agentDef?.skills);
     const effectiveContextMode = resolveAgentContextMode(callContextMode, agentDef?.contextMode);
     const resolvedIsolation =
@@ -159,6 +172,15 @@ export function createAgentImpl(ctx: AgentCallerContext): (
     if (budget.total !== null && budget.remaining() <= 0) {
       throw new WorkflowError("workflow token budget exhausted", WorkflowErrorCode.TOKEN_BUDGET_EXHAUSTED, {
         recoverable: false,
+      });
+    }
+
+    // 软性成本预算：与 tokenBudget 同为预调用闸；对照已提交的 tokenUsage.cost。
+    const costBudget = options.costBudget;
+    if (costBudget != null && shared.tokenUsage.cost >= costBudget) {
+      throw new WorkflowError("workflow cost budget exhausted", WorkflowErrorCode.COST_BUDGET_EXHAUSTED, {
+        recoverable: false,
+        details: { costBudget, spentCost: shared.tokenUsage.cost },
       });
     }
 
@@ -220,7 +242,12 @@ export function createAgentImpl(ctx: AgentCallerContext): (
       prompt,
       modelSpec,
       assignedPhase,
-      { ...agentOptions, skills: callSkills, contextMode: effectiveContextMode },
+      {
+        ...agentOptions,
+        skills: callSkills,
+        contextMode: effectiveContextMode,
+        ...(hostGateCommand !== undefined ? { hostGate: hostGateCommand } : {}),
+      },
       agentDefinitionKey(agentDef),
       requestedCwd,
       resolvedIsolation,
@@ -242,6 +269,7 @@ export function createAgentImpl(ctx: AgentCallerContext): (
     return {
       prompt, agentDef, resolvedIsolation, requestedCwd, modelSpec,
       skillNames: effectiveSkills, contextMode: effectiveContextMode,
+      hostGateCommand,
       batch, assignedPhase,
       callIndex, callHash, deltaKey, label, displayModel,
     };
@@ -513,6 +541,36 @@ export function createAgentImpl(ctx: AgentCallerContext): (
                 recoverable: true,
                 agentLabel: label,
               });
+            }
+
+            // 宿主命令门：成功结果落 journal 前在宿主校验。失败不可恢复、不重试 agent。
+            // journal 回放路径不经过此处。cwd：显式 cwd > worktree > baseCwd。
+            if (prep.hostGateCommand) {
+              const gateCwd = runCwd ?? baseCwd;
+              const gateOutcome = await runHostGateCommand({
+                command: prep.hostGateCommand,
+                cwd: gateCwd,
+              });
+              if (!gateOutcome.ok) {
+                throw new WorkflowError(
+                  formatHostGateFailure(prep.hostGateCommand, gateOutcome),
+                  WorkflowErrorCode.HOST_GATE_FAILED,
+                  {
+                    recoverable: false,
+                    agentLabel: label,
+                    details: {
+                      command: prep.hostGateCommand,
+                      cwd: gateCwd,
+                      status: gateOutcome.status,
+                      timedOut: gateOutcome.timedOut ?? false,
+                      stdout: gateOutcome.stdout,
+                      stderr: gateOutcome.stderr,
+                      spawnError: gateOutcome.spawnError,
+                    },
+                  },
+                );
+              }
+              log(`hostGate ok for "${label}": ${prep.hostGateCommand}`);
             }
 
             // 惰性回调：estimateTokens 会 JSON.stringify 整个 result+prompt，而这
