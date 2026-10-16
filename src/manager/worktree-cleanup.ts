@@ -471,7 +471,7 @@ export async function cleanupRunWorktrees(
     const msg = [
       `将删除 ${resolvedTargets.length} 棵 worktree（不可恢复）：`,
       ...resolvedTargets.map((t) => `  ${t.real}${t.branch ? ` (${t.branch})` : ""}`),
-      "只删能从日志或持久化清单对上本 run 的树；若带 `pi/wf/*` 分支会尝试删掉该分支。",
+      "只删能从日志或持久化清单（`worktrees[]`）对上本 run 的树；若带 `pi/wf/*` 分支会尝试删掉该分支。",
     ].join("\n");
     const ok = await opts.confirm(msg);
     if (!ok) {

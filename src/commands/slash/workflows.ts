@@ -157,7 +157,7 @@ export function registerWorkflowCommands(
 
   pi.registerCommand("workflows", {
     description:
-      "管理工作流运行：无参数打开导航器；status/stop/pause/resume/rerun-failed <id>｜reset-checkpoint <id> <checkpointId>｜rm <id>｜save <name> [runId]｜docker-sandboxes｜capsules",
+      "管理工作流运行：无参数打开导航器；status/stop/pause/resume/rerun-failed <id>｜reset-checkpoint <id> <checkpointId>｜rm <id>｜save <name> [runId]｜docker-sandboxes｜capsules（均只读）",
     async handler(args: string, ctx: ExtensionCommandContext) {
       const manager = getManager();
       const parts = args.trim().split(/\s+/).filter(Boolean);
@@ -490,11 +490,11 @@ export function registerWorkflowCommands(
           const runs = manager.listRuns().slice(0, 300);
           const report = findOrphanCapsuleIds({ capsulesDir: capsulesDir(), recentRuns: runs });
           const lines: string[] = [
-            "Capsule 文件一览（只读；orphan=近 300 run 的 args.capsuleId 未引用，≠可删；本命令无删除键）",
+            "Capsule 文件一览（只读；orphan = 近 300 条 run 的 args.capsuleId 未引用，不是可删；本命令无删除）",
             `目录：${capsulesDir()}`,
-            `合计 ${report.rows.length} · 未引用 ${report.orphans.length} · 损坏/无法解析 ${report.corrupt} · 近 N 已引用 ${report.referenced.size}`,
+            `合计 ${report.rows.length} · 未引用 ${report.orphans.length} · 损坏/无法解析 ${report.corrupt} · 近 300 已引用 ${report.referenced.size}`,
             "",
-            "id	orphan?	parseOk	bytes	mtime",
+            "id	未引用	解析	bytes	mtime",
           ];
           for (const row of report.rows) {
             const orphan = report.orphans.includes(row.id) ? "yes" : "no";

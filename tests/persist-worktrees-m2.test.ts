@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
@@ -9,6 +9,7 @@ import { listRunWorktrees, type ListRunWorktreesContext } from "../src/manager/w
 import type { PersistedRunState, PersistedWorktreeEntry } from "../src/infra/persistence/run.js";
 import { buildPersistedRunState } from "../src/manager/persist.js";
 import type { ManagedRun } from "../src/manager/types.js";
+import { WorkflowManager } from "../src/manager/index.js";
 
 function gitInit(dir: string): void {
   execFileSync("git", ["init", "-q"], { cwd: dir });
@@ -246,4 +247,65 @@ test("buildPersistedRunState projects worktrees when non-empty", () => {
   const state = buildPersistedRunState(managed);
   assert.equal(state.worktrees?.length, 1);
   assert.equal(state.worktrees![0]!.path, "/tmp/x");
+});
+
+test("P4/LS-N1: cleanup success prunes path from persisted worktrees[]", async () => {
+  const repo = mkdtempSync(join(tmpdir(), "dw-pwt-prune-"));
+  try {
+    gitInit(repo);
+    const seal = join(repo, ".pi", "worktrees");
+    const leaf = `agent-${randomUUID()}`;
+    const wtPath = join(seal, leaf);
+    mkdirSync(wtPath, { recursive: true });
+    const branch = `pi/wf/${leaf}`;
+    execFileSync("git", ["branch", branch], { cwd: repo });
+    execFileSync("git", ["worktree", "add", "-q", wtPath, branch], { cwd: repo });
+    const wtReal = realpathSync(wtPath);
+
+    const runId = "run-prune";
+    const entry: PersistedWorktreeEntry = {
+      callId: `${runId}:0`,
+      callIndex: 0,
+      path: wtPath,
+      branch,
+      kept: true,
+      at: new Date().toISOString(),
+    };
+    const run = baseRun({
+      runId,
+      status: "completed",
+      worktrees: [entry],
+      logs: [`worktree kept: ${wtPath} (${branch})`],
+    });
+
+    const manager = new WorkflowManager({ cwd: repo, sessionId: "sess-prune" });
+    manager.getPersistence().save(run);
+
+    const before = manager.getPersistence().load(runId);
+    assert.ok(before?.worktrees?.some((w) => w.path === wtPath || realpathSync(w.path) === wtReal));
+
+    const result = await manager.cleanupRunWorktrees(runId, [wtPath], {
+      confirm: async () => true,
+    });
+    assert.equal(result.ok, true, `cleanup should succeed: ${JSON.stringify(result)}`);
+    assert.ok(result.ok && result.deleted.some((d) => d === wtReal || d === wtPath));
+    assert.equal(existsSync(wtPath), false, "worktree dir should be gone");
+
+    const after = manager.getPersistence().load(runId);
+    assert.ok(after, "run record must remain");
+    const remaining = after!.worktrees ?? [];
+    assert.equal(
+      remaining.some((w) => {
+        try {
+          return realpathSync(w.path) === wtReal || w.path === wtPath;
+        } catch {
+          return w.path === wtPath;
+        }
+      }),
+      false,
+      "pruned worktrees[] must not contain deleted path",
+    );
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
 });
