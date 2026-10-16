@@ -12,7 +12,7 @@
         │
         ▼
  storage.save(plan--<planId>)
- WorkflowManager.startInBackground(script, args, budgets)
+ WorkflowManager.startInBackground(script, args, { tokenBudget, costBudget, maxAgents })
         │
         ▼
  /workflows 列表里能看到 planId@rev

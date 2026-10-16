@@ -228,6 +228,7 @@ const capabilities: readonly CapabilityDescriptor[] = [
       "call-site skills (including []) participate in journal resume identity; agentType skills participate via the resolved definition key",
       "contextMode defaults to focused; legacy (and other non-default values) participate in journal resume identity",
       "hostGate is a host shell check after success (not gate()); string or {command,timeoutMs?,cwd?,env?}; failure is HOST_GATE_FAILED; when set (command + explicit timeoutMs/cwd/env), participates in journal resume identity; replay skips re-run",
+      "maxCost is a soft per-call cost gate checked after usage commit (before journal); overrun throws COST_BUDGET_EXHAUSTED; when set, participates in journal resume identity",
       "recoverable agent failures return null after retries — authors must treat null as missing coverage (stable IDs + failure ledger) and must not silently filter it away before downstream prompts",
     ],
     evidence: ["tests/workflow-manager.test.ts", "tests/shared-store.test.ts", "tests/structured-output.test.ts", "tests/context-mode-and-skills.test.ts", "tests/agenttype-fail-closed.test.ts", "tests/host-gate-and-cost-budget.test.ts"],
@@ -418,7 +419,7 @@ const capabilities: readonly CapabilityDescriptor[] = [
     "soft maxTokens pre-call gate (tokenUsage.total); in-flight work may overrun",
   ]),
   toolInput("costBudget", "costBudget?: number = unlimited", [
-    "soft maxCost pre-call gate (tokenUsage.cost); same overrun semantics as tokenBudget; exhausted throws COST_BUDGET_EXHAUSTED",
+    "soft run-level cost pre-call gate (tokenUsage.cost); same overrun semantics as tokenBudget; exhausted throws COST_BUDGET_EXHAUSTED",
   ]),
   toolInput("resumeFromRunId", "resumeFromRunId?: string", [
     "resumes a previously unfinished run with the edited script",

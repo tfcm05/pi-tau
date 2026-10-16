@@ -50,6 +50,7 @@ Each fact below is projected from the installed extension's capability contract.
 - Constraints: call-site skills (including []) participate in journal resume identity; agentType skills participate via the resolved definition key
 - Constraints: contextMode defaults to focused; legacy (and other non-default values) participate in journal resume identity
 - Constraints: hostGate is a host shell check after success (not gate()); string or {command,timeoutMs?,cwd?,env?}; failure is HOST_GATE_FAILED; when set (command + explicit timeoutMs/cwd/env), participates in journal resume identity; replay skips re-run
+- Constraints: maxCost is a soft per-call cost gate checked after usage commit (before journal); overrun throws COST_BUDGET_EXHAUSTED; when set, participates in journal resume identity
 - Constraints: recoverable agent failures return null after retries — authors must treat null as missing coverage (stable IDs + failure ledger) and must not silently filter it away before downstream prompts
 
 <a id="parallel"></a>
@@ -336,7 +337,7 @@ Each fact below is projected from the installed extension's capability contract.
 - Classification: `workflow-tool-input`
 - Support: `supported`
 - Signature: `costBudget?: number = unlimited`
-- Constraints: soft maxCost pre-call gate (tokenUsage.cost); same overrun semantics as tokenBudget; exhausted throws COST_BUDGET_EXHAUSTED
+- Constraints: soft run-level cost pre-call gate (tokenUsage.cost); same overrun semantics as tokenBudget; exhausted throws COST_BUDGET_EXHAUSTED
 
 <a id="tool-input-resumefromrunid"></a>
 ## resumeFromRunId

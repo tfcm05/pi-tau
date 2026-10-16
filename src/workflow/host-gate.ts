@@ -40,7 +40,7 @@ export type HostGateInput =
       timeoutMs?: number;
       /** 绝对目录；须落在密封根（运行 baseCwd）内。省略则用 agent 有效 cwd。 */
       cwd?: string;
-      /** 覆盖宿主 env 的键值；敏感键名拒。省略则继承 process.env。 */
+      /** 覆盖宿主 env 的键值；拒绝敏感键名。省略则继承 process.env。 */
       env?: Record<string, string>;
     };
 
@@ -120,7 +120,7 @@ export function resolveHostGateCwd(cwd: string, sealRoot: string): string {
 }
 
 /**
- * 校验并归一化 `env` 覆盖表：仅字符串键值；敏感键名拒；按键名排序以稳哈希。
+ * 校验并归一化 `env` 覆盖表：仅字符串键值；拒绝敏感键名；按键名排序以稳哈希。
  */
 export function normalizeHostGateEnv(value: unknown): Record<string, string> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
