@@ -7,7 +7,7 @@ import type { AgentUsage } from "../infra/runtime/agent-usage.js";
 import type { WorkflowError } from "../infra/runtime/errors.js";
 import type {
   PendingDeliveryMarker,
-  PersistedAgentState,
+  PersistedAgentState, PersistedWorktreeEntry,
   RunLease,
   RunStatus,
 } from "../infra/persistence/run.js";
@@ -87,6 +87,10 @@ export interface ManagedRun {
    * durable checkpoint 历史锚点（选点重跑用）；与 forceLive 下界落盘无关。
    */
   checkpointCallSites: Record<string, { runId: string; callIndex: number }> | undefined;
+  /**
+   * 本 run 保留的 worktree 旁证（L-M2）；随 persist 往返。kept:false 不写入。
+   */
+  worktrees: PersistedWorktreeEntry[];
   /**
    * 用量限制自动恢复的退避计数，内存里由此承担，并在**每次**管理器写入时落盘
    * ——裸的 `persistence.save` 旁路会被下一次 writeRunToDisk 抹掉。

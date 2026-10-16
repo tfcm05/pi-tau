@@ -656,16 +656,24 @@ export function createAgentImpl(ctx: AgentCallerContext): (
             } else {
               store.commitDelta(deltaKey);
             }
-            options.onAgentEnd?.({
-              id: deltaKey,
-              label,
-              phase: assignedPhase,
-              result,
-              tokens: usageCommit.tokens,
-              tokenUsage: usageCommit.tokenUsage,
-              worktree: worktree?.isolated ? worktree.cwd : undefined,
-              model: displayModel,
-            });
+            {
+              const keepTree = Boolean(worktree?.isolated) && agentOptions.keepWorktree !== false;
+              options.onAgentEnd?.({
+                id: deltaKey,
+                label,
+                phase: assignedPhase,
+                result,
+                tokens: usageCommit.tokens,
+                tokenUsage: usageCommit.tokenUsage,
+                ...(keepTree
+                  ? {
+                      worktree: worktree!.cwd,
+                      ...(worktree!.branch ? { worktreeBranch: worktree!.branch } : {}),
+                    }
+                  : {}),
+                model: displayModel,
+              });
+            }
             return result;
           } catch (error) {
             // 中止的包装器仍在回卷共享 SessionManager 时，命名线程不能
@@ -702,19 +710,27 @@ export function createAgentImpl(ctx: AgentCallerContext): (
               continue;
             }
 
-            options.onAgentEnd?.({
-              id: deltaKey,
-              label,
-              phase: assignedPhase,
-              result: null,
-              tokens: usageCommit.tokens,
-              tokenUsage: usageCommit.tokenUsage,
-              worktree: worktree?.isolated ? worktree.cwd : undefined,
-              model: displayModel,
-              error: workflowError.message,
-              errorCode: workflowError.code,
-              recoverable: workflowError.recoverable,
-            });
+            {
+              const keepTree = Boolean(worktree?.isolated) && agentOptions.keepWorktree !== false;
+              options.onAgentEnd?.({
+                id: deltaKey,
+                label,
+                phase: assignedPhase,
+                result: null,
+                tokens: usageCommit.tokens,
+                tokenUsage: usageCommit.tokenUsage,
+                ...(keepTree
+                  ? {
+                      worktree: worktree!.cwd,
+                      ...(worktree!.branch ? { worktreeBranch: worktree!.branch } : {}),
+                    }
+                  : {}),
+                model: displayModel,
+                error: workflowError.message,
+                errorCode: workflowError.code,
+                recoverable: workflowError.recoverable,
+              });
+            }
 
             if (workflowError.recoverable) {
               log(

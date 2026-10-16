@@ -167,6 +167,7 @@ export function buildLiveRun(input: {
     agentTimestampsByCallId: new Map(),
     replayedAgentCalls: new Set(),
     checkpointCallSites: undefined,
+    worktrees: [],
   };
 }
 
@@ -405,6 +406,7 @@ export function buildResumedRun(input: {
     // 把盘上的阶段子预算表带进受管记录——否则 resume 后的第一次 persistRun
     // 会把它写成 undefined（窗口期内崩溃/加载就丢表）。
     phaseBudgets: persisted.phaseBudgets,
+    worktrees: (persisted.worktrees ?? []).filter((w) => w && w.kept !== false && typeof w.path === "string" && typeof w.callId === "string"),
     checkpointCallSites: persisted.checkpointCallSites,
   };
 }
