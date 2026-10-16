@@ -39,7 +39,12 @@ export {
   findPolicy,
   capsuleArgsPointer,
   assertValidCapsuleId,
+  listCapsuleFiles,
+  findOrphanCapsuleIds,
   type IssueCapsuleInput,
+  type CapsuleFileRow,
+  type FindOrphanCapsuleIdsOpts,
+  type FindOrphanCapsuleIdsResult,
 } from "./capsule.js";
 export {
   runWithPolicySeal,

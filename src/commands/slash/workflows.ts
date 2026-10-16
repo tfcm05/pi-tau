@@ -25,6 +25,8 @@ import {
   rerunFromFailedGate,
 } from "../../ui/navigator/fail-target.js";
 import { listDockerSandboxContainers } from "../../policy/docker-diagnose.js";
+import { findOrphanCapsuleIds } from "../../policy/capsule.js";
+import { capsulesDir } from "../../policy/paths.js";
 
 const STATUS_ICON: Record<string, string> = {
   pending: "·",
@@ -479,6 +481,31 @@ export function registerWorkflowCommands(
             ? "无带 label=dw-tool-sandbox 的容器（只读诊断；正常清理仍按容器名）"
             : "dw-tool-sandbox 容器（只读；勿按 label 批量 rm）：";
           await print([header, result.output].join("\n"));
+          return;
+        }
+
+
+        case "capsules": {
+          // L-M3：只读 orphan 发现；L3-N1 文案勿暗示可删
+          const runs = manager.listRuns().slice(0, 300);
+          const report = findOrphanCapsuleIds({ capsulesDir: capsulesDir(), recentRuns: runs });
+          const lines: string[] = [
+            "Capsule 文件一览（只读；orphan=近 300 run 的 args.capsuleId 未引用，≠可删；本命令无删除键）",
+            `目录：${capsulesDir()}`,
+            `合计 ${report.rows.length} · 未引用 ${report.orphans.length} · 损坏/无法解析 ${report.corrupt} · 近 N 已引用 ${report.referenced.size}`,
+            "",
+            "id	orphan?	parseOk	bytes	mtime",
+          ];
+          for (const row of report.rows) {
+            const orphan = report.orphans.includes(row.id) ? "yes" : "no";
+            const when =
+              row.mtimeMs != null ? new Date(row.mtimeMs).toISOString() : "-";
+            lines.push(
+              `${row.id}	${orphan}	${row.parseOk ? "ok" : "bad"}	${row.bytes ?? "-"}	${when}`,
+            );
+          }
+          if (!report.rows.length) lines.push("(无 UUID.json 胶囊文件)");
+          await print(lines.join("\n"));
           return;
         }
 
