@@ -139,7 +139,7 @@ test("S5：runDir 外链 → openSealedPolicy 拒", async () => {
   }
 });
 
-test("MF2：rename-tomb 后候选换成 symlink 不会删兄弟树", async () => {
+test("MF2：rename-tomb 成功删除普通目录候选；兄弟树仍在（稳态，非 mid-flight 注入）", async () => {
   const repo = mkdtempSync(join(tmpdir(), "pi-mf2-"));
   const git = (...args: string[]) =>
     execFileSync("git", ["-C", repo, ...args], { stdio: "pipe" });
@@ -157,7 +157,8 @@ test("MF2：rename-tomb 后候选换成 symlink 不会删兄弟树", async () =>
   mkdirSync(attacker, { recursive: true });
   writeFileSync(join(victim, "keep.txt"), "SAFE\n");
   writeFileSync(join(attacker, "x.txt"), "attack\n");
-  // 直接删 attacker：应成功；victim 保留
+  // 普通目录成功走 rename→tomb→rm；证明兄弟不被误删。
+  // 真 mid-flight「lstat 后换成 symlink」注入见稳态测（候选已是→兄弟的 symlink）。
   const seal = await resolveWorktreeSeal(realpathSync(repo));
   assert.equal(seal.ok, true);
   const r = await removeSealedWorktree({

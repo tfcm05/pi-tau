@@ -9,6 +9,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { Check } from "typebox/value";
 import { WorkflowManager } from "../src/manager/index.js";
+import { _setPausedExecutionSettleTimeoutForTests } from "../src/manager/manager.js";
 import { createWorkflowControlTool } from "../src/commands/tools/control.js";
 import { keyToAction } from "../src/ui/navigator/keys.js";
 import { registerWorkflowCommands } from "../src/commands/slash/workflows.js";
@@ -335,3 +336,148 @@ test("slash reset-checkpoint --yes 跳过交互仍清闸", async () => {
   assert.equal(sawConfirm, true);
   assert.ok(notifies.some((n) => /已清除人工闸/.test(n)));
 });
+
+
+const SETTLING_HITL = `
+  export const meta = { name: "hitl-settle", description: "t" };
+  const calls = parallel([
+    () => agent("slow"),
+    () => agent("gate").then(async () => {
+      const ans = await checkpoint({ kind: "input", checkpointId: "settle-1", payload: {} });
+      return ans;
+    }),
+  ]);
+  const answers = await calls;
+  return { answers };
+`;
+
+async function startSettlingHitl(cwd: string) {
+  let slowStarted = false;
+  const manager = new WorkflowManager({
+    cwd,
+    agent: {
+      async run(prompt: string) {
+        if (prompt === "slow") {
+          slowStarted = true;
+          await new Promise((r) => setTimeout(r, 2000));
+          return "slow";
+        }
+        await new Promise((r) => setTimeout(r, 5));
+        return "gate";
+      },
+    },
+    concurrency: 2,
+  });
+  manager.on("error", () => {});
+  const { runId, promise } = manager.startInBackground(SETTLING_HITL);
+  promise.catch(() => {});
+  await waitStatus(manager, runId, "paused");
+  assert.equal(slowStarted, true, "precondition: slow sibling still in flight");
+  return { manager, runId, promise };
+}
+
+test(
+  "T21：settling 路径 persist 失败 → 活状态回滚；盘上仍有原闸",
+  withTempCwd(async (cwd) => {
+    _setPausedExecutionSettleTimeoutForTests(1_000);
+    try {
+      const { manager, runId, promise } = await startSettlingHitl(cwd);
+      const before = structuredClone(manager.getPersistence().load(runId)!);
+      const cpId = before.checkpoint!.checkpointId;
+      assert.equal(before.checkpoint?.status, "waiting");
+
+      const persistence = manager.getPersistence();
+      const origSave = persistence.save.bind(persistence);
+      let injected = false;
+      persistence.save = ((state: (typeof before)) => {
+        // settling 清闸后的首写：无 checkpoint → 注入失败
+        if (!injected && state.checkpoint === undefined) {
+          injected = true;
+          throw new Error("injected persist failure");
+        }
+        return origSave(state);
+      }) as typeof persistence.save;
+
+      await assert.rejects(() => manager.resetCheckpoint(runId, cpId), /injected persist failure/);
+      assert.equal(injected, true, "must have hit injected save");
+
+      const live = manager.getRun(runId);
+      assert.equal(live?.checkpoint?.checkpointId, cpId, "live checkpoint rolled back");
+      assert.equal(live?.checkpoint?.status, "waiting");
+      assert.equal(live?.status, "paused");
+
+      const disk = manager.getPersistence().load(runId)!;
+      assert.equal(disk.checkpoint?.checkpointId, cpId, "disk still has original gate");
+      assert.equal(disk.checkpoint?.status, "waiting");
+
+      persistence.save = origSave;
+      try {
+        manager.stop(runId);
+      } catch {
+        /* ignore */
+      }
+      await promise.catch(() => {});
+    } finally {
+      _setPausedExecutionSettleTimeoutForTests(undefined);
+    }
+  }),
+);
+
+test(
+  "T25a：settling + lease+isCurrent → 立刻清闸（同构 attach 活写）",
+  withTempCwd(async (cwd) => {
+    _setPausedExecutionSettleTimeoutForTests(1_000);
+    try {
+      const { manager, runId, promise } = await startSettlingHitl(cwd);
+      const cpId = manager.getPersistence().load(runId)!.checkpoint!.checkpointId;
+      const started = Date.now();
+      const ok = await manager.resetCheckpoint(runId, cpId);
+      assert.equal(ok, true);
+      assert.ok(Date.now() - started < 1_000, "must take live-write path, not wait settle timeout");
+      assert.equal(manager.getPersistence().load(runId)!.checkpoint, undefined);
+      assert.equal(manager.getRun(runId)?.checkpoint, undefined);
+      assert.equal(manager.getRun(runId)?.status, "paused");
+      try {
+        manager.stop(runId);
+      } catch {
+        /* ignore */
+      }
+      await promise.catch(() => {});
+    } finally {
+      _setPausedExecutionSettleTimeoutForTests(undefined);
+    }
+  }),
+);
+
+test(
+  "T25b：settling 无 lease → still settling（超时不空转）",
+  withTempCwd(async (cwd) => {
+    _setPausedExecutionSettleTimeoutForTests(80);
+    try {
+      const { manager, runId, promise } = await startSettlingHitl(cwd);
+      const cpId = manager.getPersistence().load(runId)!.checkpoint!.checkpointId;
+      const active = manager.getRun(runId)!;
+      assert.ok(active.lease, "precondition: run has lease");
+      const saved = active.lease;
+      active.lease = undefined;
+
+      const t0 = Date.now();
+      await assert.rejects(() => manager.resetCheckpoint(runId, cpId), /still settling/);
+      const elapsed = Date.now() - t0;
+      assert.ok(elapsed < 500, `should time out quickly, got ${elapsed}ms`);
+
+      const disk = manager.getPersistence().load(runId)!;
+      assert.equal(disk.checkpoint?.checkpointId, cpId, "disk unchanged on still settling");
+
+      active.lease = saved;
+      try {
+        manager.stop(runId);
+      } catch {
+        /* ignore */
+      }
+      await promise.catch(() => {});
+    } finally {
+      _setPausedExecutionSettleTimeoutForTests(undefined);
+    }
+  }),
+);
