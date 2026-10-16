@@ -417,11 +417,12 @@ const capabilities: readonly CapabilityDescriptor[] = [
     origin: CapabilityOrigin.PROJECT,
     lifecycle: PRESENT_AT,
     signature:
-      "export const meta = { name: string, description: string, phases?: Array<{ title: string; detail?: string; model?: string }>, model?: string }",
+      "export const meta = { name: string, description: string, phases?: Array<string | { title: string; detail?: string; model?: string }>, model?: string }",
     optionShape: null,
     constraints: [
       "must be the first statement",
       "name and description must be non-empty strings",
+      "phases entries may be a non-empty string shorthand or { title } (empty/whitespace title rejected)",
       "metadata must use literal values; expressions such as string concatenation and template interpolation are rejected",
       "the meta declaration is the only legal export because the rest of the body runs inside an async function",
     ],

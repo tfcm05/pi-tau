@@ -26,7 +26,7 @@ const workflowToolSchema = Type.Object({
     Type.String({
       description: [
         "The workflow script (plain JavaScript, without Markdown fences). Required when `name` is not provided.",
-        "The first line declares: export const meta = { name: 'short_snake_case', description: 'non-empty description' }. Add phases: [{ title: 'phase title' }] only when the workflow has named phases, and list only the phases actually used. For multi-phase workflows, call phase('exact title') before the work of each phase, or set `phase` in the agent options.",
+        "The first line declares: export const meta = { name: 'short_snake_case', description: 'non-empty description' }. Add phases: ['Scan', { title: 'Analyze' }] only when the workflow has named phases (string shorthand or { title }), and list only the phases actually used. For multi-phase workflows, call phase('exact title') before the work of each phase, or set `phase` in the agent options.",
         "Use `await workflow(savedNameOrScript, childArgs)` to run a saved workflow or an inline script body. An unknown name throws and built-in names are not resolved here. Nesting is one level deep and shares the parent run's concurrency, agent, and token limits.",
         "Optional quality helpers: verify(), judgePanel(), loopUntilDry(), completenessCheck().",
         "Optional control helpers: retry(), gate(); budget provides total, spent(), remaining(); phase('name', { budget: N }) sets a per-phase token limit.",
