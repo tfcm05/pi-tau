@@ -18,7 +18,13 @@ import { createAgentStoreTools, SharedStore } from "../../infra/runtime/shared-s
 import { createWorktree, removeWorktree, type Worktree } from "../../agents/worktree.js";
 import { type AgentOptions, type SharedRuntime, type WorkflowAgentRunner, type WorkflowRunOptions } from "../types.js";
 import { buildAgentInstructions, defaultAgentLabel, estimateTokens, hashAgentCall, isEmptyTextAgentResult, normalizeAgentContextMode, normalizeAgentRetries, normalizeAgentSkills, resolveAgentCwd, resolveRetryBackoffMs, withTimeout } from "../value.js";
-import { formatHostGateFailure, normalizeHostGate, runHostGateCommand } from "../host-gate.js";
+import {
+  formatHostGateFailure,
+  hostGateIdentity,
+  normalizeHostGate,
+  runHostGateCommand,
+  type NormalizedHostGate,
+} from "../host-gate.js";
 import { resolveAgentContextMode, resolveAgentSkills, type ContextMode } from "../../agents/agent/tools.js";
 import { type AgentRegistry } from "../../agents/registry.js";
 import { type WorkflowLogger } from "../../infra/runtime/logger.js";
@@ -86,7 +92,7 @@ interface PreparedCall {
   /** 调用点覆盖后的上下文模式（缺省已解析为 focused）。 */
   contextMode: ContextMode;
   /** 归一化后的宿主命令门；undefined = 跳过。 */
-  hostGateCommand: string | undefined;
+  hostGate: NormalizedHostGate | undefined;
   /** 调用发起时所在扇出的取消批次（限流器体里检查）。 */
   batch: FanoutBatch | undefined;
   assignedPhase: string | undefined;
@@ -136,9 +142,9 @@ export function createAgentImpl(ctx: AgentCallerContext): (
     }
     const callSkills = normalizeAgentSkills(agentOptions.skills);
     const callContextMode = normalizeAgentContextMode(agentOptions.contextMode);
-    let hostGateCommand: string | undefined;
+    let hostGate: NormalizedHostGate | undefined;
     try {
-      hostGateCommand = normalizeHostGate(agentOptions.hostGate);
+      hostGate = normalizeHostGate(agentOptions.hostGate);
     } catch (error) {
       throw new WorkflowError(
         error instanceof Error ? error.message : "invalid hostGate",
@@ -246,7 +252,7 @@ export function createAgentImpl(ctx: AgentCallerContext): (
         ...agentOptions,
         skills: callSkills,
         contextMode: effectiveContextMode,
-        ...(hostGateCommand !== undefined ? { hostGate: hostGateCommand } : {}),
+        ...(hostGate !== undefined ? { hostGate: hostGateIdentity(hostGate) } : {}),
       },
       agentDefinitionKey(agentDef),
       requestedCwd,
@@ -269,7 +275,7 @@ export function createAgentImpl(ctx: AgentCallerContext): (
     return {
       prompt, agentDef, resolvedIsolation, requestedCwd, modelSpec,
       skillNames: effectiveSkills, contextMode: effectiveContextMode,
-      hostGateCommand,
+      hostGate,
       batch, assignedPhase,
       callIndex, callHash, deltaKey, label, displayModel,
     };
@@ -545,21 +551,23 @@ export function createAgentImpl(ctx: AgentCallerContext): (
 
             // 宿主命令门：成功结果落 journal 前在宿主校验。失败不可恢复、不重试 agent。
             // journal 回放路径不经过此处。cwd：显式 cwd > worktree > baseCwd。
-            if (prep.hostGateCommand) {
+            if (prep.hostGate) {
               const gateCwd = runCwd ?? baseCwd;
               const gateOutcome = await runHostGateCommand({
-                command: prep.hostGateCommand,
+                command: prep.hostGate.command,
                 cwd: gateCwd,
+                timeoutMs: prep.hostGate.timeoutMs,
               });
               if (!gateOutcome.ok) {
                 throw new WorkflowError(
-                  formatHostGateFailure(prep.hostGateCommand, gateOutcome),
+                  formatHostGateFailure(prep.hostGate.command, gateOutcome),
                   WorkflowErrorCode.HOST_GATE_FAILED,
                   {
                     recoverable: false,
                     agentLabel: label,
                     details: {
-                      command: prep.hostGateCommand,
+                      command: prep.hostGate.command,
+                      timeoutMs: prep.hostGate.timeoutMs,
                       cwd: gateCwd,
                       status: gateOutcome.status,
                       timedOut: gateOutcome.timedOut ?? false,
@@ -571,7 +579,7 @@ export function createAgentImpl(ctx: AgentCallerContext): (
                   },
                 );
               }
-              log(`hostGate ok for "${label}": ${prep.hostGateCommand}`);
+              log(`hostGate ok for "${label}": ${prep.hostGate.command}`);
             }
 
             // 惰性回调：estimateTokens 会 JSON.stringify 整个 result+prompt，而这

@@ -31,6 +31,10 @@ export function isPlanningArtefactPath(raw: string, cwd: string): boolean {
   if (ext === ".md") {
     return [resolve(cwd, ".pi/agents"), resolve(homedir(), ".pi/agent/agents"), resolve(cwd, ".pi/plans")].some((dir) => isInsideDir(dir, p));
   }
+  // 可审分发脚本：仅 `.pi/plans/<id>.workflow.js`
+  if (ext === ".js" && p.endsWith(".workflow.js")) {
+    return isInsideDir(resolve(cwd, ".pi/plans"), p);
+  }
   if (ext === ".json") {
     return [workflowProjectPaths(cwd).savedDir, workflowUserSavedDir()].some((dir) => isInsideDir(dir, p));
   }

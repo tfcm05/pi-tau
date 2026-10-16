@@ -1,5 +1,6 @@
 /**
- * 规划产物的数据模型：`.pi/plans/*.md` 是人可改的源，
+ * 规划产物的数据模型：`.pi/plans/*.md` 是人可改的源；
+ * 同目录 `.workflow.js` 是可审的分发脚本（sync/materialize 写出）。
  * 批准后经 materialize 落成 saved 工作流，再交给 WorkflowManager。
  * plan 不做第二套运行时——只做编写与批准的前端。
  */
@@ -55,6 +56,8 @@ export interface PlanDispatchPackage {
   planRef: PlanRef;
   savedName: string;
   script: string;
+  /** 相对 cwd 的可审源路径，通常 `.pi/plans/<planId>.workflow.js`。 */
+  workflowScriptPath: string;
   args: Record<string, unknown>;
   description: string;
   /** P0 签发的分发胶囊；缺则 headless / 可证明路径应拒绝。 */

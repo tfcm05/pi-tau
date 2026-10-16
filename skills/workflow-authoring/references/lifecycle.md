@@ -2,7 +2,7 @@
 
 ## Bounds and budget
 
-- `budget` exposes `total`, `spent()`, `remaining()` — a frozen view of the shared soft token accounting; spend books only after an agent finishes, so in-flight work can overshoot.
+- `budget` exposes `total`, `spent()`, `remaining()`, `costTotal`, `spentCost()`, `remainingCost()` — a frozen view of the shared soft token and cost accounting (`total`/`spent`/`remaining` ↔ `tokenUsage.total`; `costTotal`/`spentCost`/`remainingCost` ↔ `tokenUsage.cost`, same units as the provider); spend books only after an agent finishes, so in-flight work can overshoot.
 - `phase('Name', { budget: N })` sets a phase's soft pre-call token gate: once reached it blocks later `agent()` calls without interrupting already-concurrent ones.
 - Keep fan-out size, loop rounds, retries, agent count, concurrency, timeout, and token spend within what the task needs.
 - Tool-level `tokenBudget` is a soft spending cap (must be proposed by the user; do not set it yourself). `maxAgents` default 1000 is a safety cap, not a target.

@@ -13,7 +13,7 @@
  *   镜像由 `DW_ORCHESTRATOR_DOCKER_IMAGE` 指定，默认 `node:20-bookworm-slim`（须本地已有）。
  *
  * SharedArrayBuffer 不能跨 `child_process` / 容器边界共享——这是架构硬上限；
- * 脚本侧 `budget.spent()` 同步语义由「子进程内 SAB + 宿主 sync-result」保持。
+ * 脚本侧 `budget.spent()` / `spentCost()` 同步语义由「子进程内 SAB + 宿主 sync-result」保持。
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";

@@ -28,7 +28,7 @@ Each fact below is projected from the installed extension's capability contract.
 - `contextMode`: "focused" | "legacy" (optional, default "focused", focused does not load host AGENTS.md / APPEND_SYSTEM.md into the subagent; legacy keeps the previous loader behavior; call-site overrides agentType; non-default values participate in journal resume identity)
 - `timeoutMs`: number | null (optional, default run timeout; null disables)
 - `retries`: number (optional, default run retry count, finite values are floored and clamped to 0..3)
-- `hostGate`: string (optional, host shell command run after a successful agent result and before journal commit (/bin/sh -c); not the quality helper gate(), non-zero exit, timeout, or spawn failure throws HOST_GATE_FAILED (nonrecoverable; does not retry the agent), empty or whitespace-only values fail validation before dispatch; omit to skip, journal replay hits do not re-run the command; when set, participates in journal resume identity, cwd is the agent effective cwd (explicit cwd, else worktree, else run baseCwd))
+- `hostGate`: string | { command: string; timeoutMs?: number } (optional, host shell command run after a successful agent result and before journal commit (/bin/sh -c); not the quality helper gate(), string form or { command, timeoutMs? }; timeoutMs is milliseconds (omit → 120000); unknown fields fail validation, non-zero exit, timeout, buffer overrun, or spawn failure throws HOST_GATE_FAILED (nonrecoverable; does not retry the agent), empty or whitespace-only command fails validation before dispatch; omit to skip, journal replay hits do not re-run the command; when set, command and explicit timeoutMs participate in journal resume identity, cwd is the agent effective cwd (explicit cwd, else worktree, else run baseCwd))
 - Constraints: recoverable failures return null after retries; nonrecoverable failures throw
 - Constraints: schema noncompliance after bounded structured-output repair is nonrecoverable and bypasses agent retries
 - Constraints: per-agent retries override invocation retries; retries are floored and clamped to 0..3
@@ -48,7 +48,7 @@ Each fact below is projected from the installed extension's capability contract.
 - Constraints: each live execution creates a uniquely owned worktree; retries or resume never reuse or overwrite a retained worktree
 - Constraints: call-site skills (including []) participate in journal resume identity; agentType skills participate via the resolved definition key
 - Constraints: contextMode defaults to focused; legacy (and other non-default values) participate in journal resume identity
-- Constraints: hostGate is a host shell check after success (not gate()); failure is HOST_GATE_FAILED; when set, participates in journal resume identity; replay skips re-run
+- Constraints: hostGate is a host shell check after success (not gate()); string or {command,timeoutMs?}; failure is HOST_GATE_FAILED; when set (command + explicit timeoutMs), participates in journal resume identity; replay skips re-run
 - Constraints: recoverable agent failures return null after retries — authors must treat null as missing coverage (stable IDs + failure ledger) and must not silently filter it away before downstream prompts
 
 <a id="parallel"></a>
@@ -250,8 +250,9 @@ Each fact below is projected from the installed extension's capability contract.
 
 - Classification: `runtime-global`
 - Support: `supported`
-- Signature: `budget: { total, spent(), remaining() }`
-- Constraints: frozen view over shared soft token accounting
+- Signature: `budget: { total, spent(), remaining(), costTotal, spentCost(), remainingCost() }`
+- Constraints: frozen view over shared soft token and cost accounting
+- Constraints: total/spent/remaining track tokenUsage.total; costTotal/spentCost/remainingCost track tokenUsage.cost (same units as the provider)
 - Constraints: spend accrues after agents finish, so in-flight work can overshoot
 - Constraints: nested workflows share the same accounting
 
