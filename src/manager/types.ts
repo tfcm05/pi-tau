@@ -113,7 +113,7 @@ export interface ManagedRun {
   /** 已被接受为本运行持久暂停原因的 provider 限制暂停。 */
   usageLimitPause?: WorkflowError;
   /**
-   * 此运行已解析的硬性 token 预算（每次运行的值，否则为管理器默认值），
+   * 此运行已解析的软性 token 预算（每次运行的值，否则为管理器默认值），
    * 运行开始时固定并贯穿 resume()——恢复的运行必须保留开始时的预算，
    * 而非对照当前默认值重新解析（显式 `null` 退出选择否则会重新获得预算）。
    */
@@ -214,7 +214,7 @@ export interface ExecOptions {
   externalSignal?: AbortSignal;
   /** 每个进度事件时以实时快照调用。 */
   onProgress?: (snapshot: WorkflowSnapshot) => void;
-  /** 此运行的硬性 token 预算，花费达到时 agent() 抛错。 */
+  /** 此运行的软性 token 预算（tokenUsage.total）；耗尽抛 TOKEN_BUDGET_EXHAUSTED；进行中并发可能超支。 */
   tokenBudget?: number | null;
   /** 此运行的软性成本预算（tokenUsage.cost）；耗尽抛 COST_BUDGET_EXHAUSTED。 */
   costBudget?: number | null;
@@ -313,7 +313,7 @@ export interface WorkflowManagerOptions {
   defaultAgentTimeoutMs?: number | null;
   /** 可恢复 agent 失败后的默认重试次数。 */
   defaultAgentRetries?: number;
-  /** 运行未传 tokenBudget 时的默认硬性 token 预算。null/省略表示无预算。 */
+  /** 运行未传 tokenBudget 时的默认软性 token 预算。null/省略表示无预算。 */
   defaultTokenBudget?: number | null;
   /**
    * 可由 ExecOptions.toolset 解析的命名工具集——例如

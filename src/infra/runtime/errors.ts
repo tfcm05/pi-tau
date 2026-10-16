@@ -21,8 +21,8 @@ export enum WorkflowErrorCode {
   /** token 预算耗尽。 */
   TOKEN_BUDGET_EXHAUSTED = "TOKEN_BUDGET_EXHAUSTED",
   /**
-   * 美元/计价成本软预算耗尽（与 TOKEN_BUDGET_EXHAUSTED 同为软预调用闸：
-   * 进行中的并发调用可能超支）。对照 shared.tokenUsage.cost。
+   * 成本软预算耗尽（与 TOKEN_BUDGET_EXHAUSTED 同为软预调用闸：
+   * 进行中的并发调用可能超支）。对照 shared.tokenUsage.cost（单位与提供商上报一致）。
    */
   COST_BUDGET_EXHAUSTED = "COST_BUDGET_EXHAUSTED",
   /**
