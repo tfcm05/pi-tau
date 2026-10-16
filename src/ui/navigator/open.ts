@@ -244,6 +244,83 @@ export function openWorkflowNavigator(
             return;
           }
 
+          if (state.mode === "worktreeCleanup") {
+            if (key === "escape" || key === "esc" || key === "left" || key === "q") {
+              state.exitWorktreeCleanup();
+              rerender();
+              return;
+            }
+            if (key === "up" || key === "k") {
+              state.moveWorktree(-1);
+              rerender();
+              return;
+            }
+            if (key === "down" || key === "j") {
+              state.moveWorktree(1);
+              rerender();
+              return;
+            }
+            if (key === "space") {
+              if (!state.toggleWorktreeSelection()) {
+                ui.notify("该行不可勾选删除（heuristic-only / 占用 / 运行中）", "warning");
+              }
+              rerender();
+              return;
+            }
+            if (key === "enter" || key === "return" || key === "d") {
+              const paths = state.selectedWorktreePaths();
+              const runId = state.worktreeRunId;
+              if (!runId) {
+                state.exitWorktreeCleanup();
+                rerender();
+                return;
+              }
+              if (!paths.length) {
+                ui.notify("未勾选可删项（默认全保留；Space 勾选 deletable 行）", "info");
+                rerender();
+                return;
+              }
+              const mgr = opts.getManager?.() ?? manager;
+              const confirmFn =
+                typeof ui.confirm === "function"
+                  ? async (message: string) => Boolean(await ui.confirm!("清理 worktree", message))
+                  : undefined;
+              try {
+                const result = await mgr.cleanupRunWorktrees(runId, paths, { confirm: confirmFn });
+                if (!result.ok) {
+                  ui.notify(
+                    result.reason === "cancelled"
+                      ? "已取消清理"
+                      : `清理未执行：${result.reason}`,
+                    result.reason === "cancelled" ? "info" : "warning",
+                  );
+                } else {
+                  const skipped = result.failed.length
+                    ? `；跳过 ${result.failed.length}：${result.failed.map((f) => f.reason).join(",")}`
+                    : "";
+                  ui.notify(`已删除 ${result.deleted.length} 棵 worktree${skipped}`, "info");
+                  // 刷新列表
+                  const listed = await mgr.listRunWorktrees(runId);
+                  if (listed.ok) {
+                    state.beginWorktreeCleanup(
+                      runId,
+                      listed.rows,
+                      listed.lexicalSeal || listed.sealReal,
+                      listed.rows.length ? "" : "（无残留）",
+                    );
+                  } else {
+                    state.exitWorktreeCleanup();
+                  }
+                }
+              } catch (error) {
+                ui.notify(`清理失败：${error instanceof Error ? error.message : error}`, "error");
+              }
+              rerender();
+              return;
+            }
+            return;
+          }
+
           const item = state.kind === "runs" ? state.currentItem(snapshot()) : undefined;
           const action = keyToAction(key, state.kind, item?.kind);
           switch (action.type) {
@@ -421,7 +498,7 @@ export function openWorkflowNavigator(
                 FORCE_LIVE_NESTED_WARNING,
                 FORCE_LIVE_CHECKPOINT_REREQ_WARNING,
                 FORCE_LIVE_PARALLEL_WARNING,
-                "若该步有 hostGate，将再次执行；worktree 将新建。",
+                "若该步有 hostGate，将再次执行；worktree 将新建（旧树残留可在导航器按 w 清理）。",
               ].join("\n");
               if (typeof ui.confirm === "function") {
                 const ok = Boolean(await ui.confirm("从指定点重跑", confirmBody));
@@ -445,6 +522,39 @@ export function openWorkflowNavigator(
                 );
               } catch (error) {
                 ui.notify(`重跑失败：${error instanceof Error ? error.message : error}`, "error");
+              }
+              break;
+            }
+            case "worktreeCleanup": {
+              const id = state.activeRunId(model, snapshot()) ?? state.runId;
+              if (!id) {
+                ui.notify("未选择运行", "warning");
+                break;
+              }
+              const mgr = opts.getManager?.() ?? manager;
+              try {
+                const listed = await mgr.listRunWorktrees(id);
+                if (!listed.ok) {
+                  ui.notify(`无法列出 worktree：${listed.reason}`, "warning");
+                  break;
+                }
+                const seal = listed.lexicalSeal || listed.sealReal || "";
+                state.beginWorktreeCleanup(
+                  id,
+                  listed.rows,
+                  seal,
+                  listed.rows.length
+                    ? ""
+                    : "无相关 worktree（或密封根不存在）",
+                );
+                ui.notify(
+                  listed.rows.length
+                    ? `worktree 清理 · ${id}（默认全保留；Space 勾选 · Enter/d 确认删）`
+                    : `worktree 清理 · ${id} 无条目`,
+                  "info",
+                );
+              } catch (error) {
+                ui.notify(`列出 worktree 失败：${error instanceof Error ? error.message : error}`, "error");
               }
               break;
             }

@@ -6,7 +6,7 @@ import type { SavedWorkflow } from "../../infra/persistence/saved.js";
 export type ViewKind = "runs" | "phases" | "agents" | "detail" | "savedDetail" | "timeline";
 
 export type ItemKind = "run" | "saved";
-export type NavigatorInputMode = "browse" | "filter" | "rename" | "confirm";
+export type NavigatorInputMode = "browse" | "filter" | "rename" | "confirm" | "worktreeCleanup";
 
 export type ItemIdentity =
   | { kind: "run"; runId: string }

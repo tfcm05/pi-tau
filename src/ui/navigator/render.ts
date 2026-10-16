@@ -43,6 +43,44 @@ export function renderNavigatorFrame(
   state.setPageSize(Math.max(1, viewportRows - 5));
   const ctx: ViewContext = { state, model, width, theme, viewportRows, markdownTheme, renderCache, lines };
 
+  if (state.mode === "worktreeCleanup") {
+    state.clamp(state.worktreeRows.length);
+    lines.push(theme.bold(`Worktree 清理 · ${state.worktreeRunId ?? "?"}`));
+    if (state.worktreeSealHint) {
+      lines.push(theme.fg("dim", `密封根 ${state.worktreeSealHint}`));
+    }
+    if (state.worktreeMessage) {
+      lines.push(theme.fg("muted", state.worktreeMessage));
+    }
+    lines.push(theme.fg("dim", "默认全保留；仅 log/persist 可证归属的树可勾选删除"));
+    lines.push("");
+    const bodyCap = Math.max(1, viewportRows - 8);
+    const start = Math.max(0, Math.min(state.cursor, Math.max(0, state.worktreeRows.length - bodyCap)));
+    const slice = state.worktreeRows.slice(start, start + bodyCap);
+    if (!slice.length) {
+      lines.push(theme.fg("muted", "  （无条目）"));
+    }
+    for (let i = 0; i < slice.length; i++) {
+      const row = slice[i]!;
+      const idx = start + i;
+      const cursor = idx === state.cursor ? "❯" : " ";
+      const check = row.deletable ? (row.selected ? "[x]" : "[ ]") : "[-]";
+      const mark = row.deletable ? "" : theme.fg("muted", " 不可删");
+      const branch = row.branch ? ` ${row.branch}` : "";
+      const reason = row.reason ? ` · ${row.reason}` : "";
+      const line = `${cursor} ${check} ${row.confidence} ${row.source} ${row.path}${branch}${reason}${mark}`;
+      lines.push(idx === state.cursor ? theme.fg("accent", line) : line);
+    }
+    lines.push("");
+    lines.push(
+      theme.fg(
+        "dim",
+        "↑/↓ 选择 · Space 勾选 · Enter/d 确认删除 · Esc 退出（不删）",
+      ),
+    );
+    return lines.slice(0, Math.max(0, viewportRows));
+  }
+
   // 列表视图的可见快照由页脚复用：同一次渲染里不能再重读 runs/saved。
   const visibleSnapshot: NavigatorSnapshot | undefined =
     state.kind === "runs" ? renderRunsView(ctx) : undefined;
@@ -109,13 +147,13 @@ function footerHint(
       parts.push("↑/↓ 移动", "PgUp/PgDn 翻页", "g/G 末尾", "esc 返回", "r 重命名", "x 删除");
       break;
     case "timeline":
-      parts.push("↑/↓ 滚动", "f Fork-from-journal", "r 从这里重跑", "esc 返回");
+      parts.push("↑/↓ 滚动", "f Fork-from-journal", "r 从这里重跑", "w 清理 worktree", "esc 返回");
       break;
     case "runs": {
       const item = state.currentItem(snapshot ?? model.visible(state.filter));
       parts.push("↑/↓ 选择", "/ 过滤", "enter 打开", "esc 返回");
       if (item?.kind === "run") {
-        parts.push("p 暂停", "x 停止", "r 重启", "s 保存", "T 时间轴", "f Fork");
+        parts.push("p 暂停", "x 停止", "r 重启", "s 保存", "T 时间轴", "f Fork", "w 清理 worktree");
       } else if (item?.kind === "saved") {
         parts.push("r 重命名", "x 删除");
       }
