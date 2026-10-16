@@ -24,6 +24,7 @@ import {
   resolveFailedForceLiveTarget,
   rerunFromFailedGate,
 } from "../../ui/navigator/fail-target.js";
+import { listDockerSandboxContainers } from "../../policy/docker-diagnose.js";
 
 const STATUS_ICON: Record<string, string> = {
   pending: "·",
@@ -35,7 +36,7 @@ const STATUS_ICON: Record<string, string> = {
 };
 
 const USAGE =
-  "用法：/workflows [list] | status <id> | watch <id> | stop <id> | pause <id> | resume <id> | rerun <id> <callId|checkpoint:<id>> | rerun-failed <id> | reset-checkpoint <id> <checkpointId> | signal <id> <name> [json] | rm <id> | save <name> [runId]";
+  "用法：/workflows [list] | status <id> | watch <id> | stop <id> | pause <id> | resume <id> | rerun <id> <callId|checkpoint:<id>> | rerun-failed <id> | reset-checkpoint <id> <checkpointId> | signal <id> <name> [json] | rm <id> | save <name> [runId] | docker-sandboxes | capsules";
 
 
 function summarizeRun(run: PersistedRunState): string {
@@ -154,7 +155,7 @@ export function registerWorkflowCommands(
 
   pi.registerCommand("workflows", {
     description:
-      "管理工作流运行：无参数打开导航器；status/stop/pause/resume/rerun-failed <id>｜reset-checkpoint <id> <checkpointId>｜rm <id>｜save <name> [runId]",
+      "管理工作流运行：无参数打开导航器；status/stop/pause/resume/rerun-failed <id>｜reset-checkpoint <id> <checkpointId>｜rm <id>｜save <name> [runId]｜docker-sandboxes｜capsules",
     async handler(args: string, ctx: ExtensionCommandContext) {
       const manager = getManager();
       const parts = args.trim().split(/\s+/).filter(Boolean);
@@ -460,6 +461,27 @@ export function registerWorkflowCommands(
           }
           return;
         }
+
+        case "docker-sandboxes": {
+          // L-M4：只读列 dw-tool-sandbox；零删除键
+          const result = await listDockerSandboxContainers();
+          if (!result.ok) {
+            const hint =
+              result.reason === "docker-unavailable"
+                ? "docker 不可用（未安装或无权访问 daemon）"
+                : result.reason === "timeout"
+                  ? "docker ps 超时"
+                  : "docker ps 失败";
+            ctx.ui.notify(`${hint}：${result.detail}`, "warning");
+            return;
+          }
+          const header = result.empty
+            ? "无带 label=dw-tool-sandbox 的容器（只读诊断；正常清理仍按容器名）"
+            : "dw-tool-sandbox 容器（只读；勿按 label 批量 rm）：";
+          await print([header, result.output].join("\n"));
+          return;
+        }
+
         default:
           ctx.ui.notify(`未知子命令 "${sub}"。${USAGE}`, "warning");
       }

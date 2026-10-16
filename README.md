@@ -322,7 +322,13 @@ function parseOrFlag(text, requiredKeys) {
   - 只读叠加只覆盖每个写根**顶层**已存在的 `.git` / `.husky` / `.githooks`（含 worktree 的 `.git` 文件）；顶层若是 symlink 或叠加路径含 `,` `"` 等字符 → fail-closed。嵌套 `sub/.git`、`node_modules/.husky`、容器内新建的 `.git` 不在保护范围内。
   - 没有可写路径白名单（需策略字段）；整棵 writeRoot 仍是 rw。
   - 容器的清理：先等 `docker create` 执行完（避免 CLI 被杀后 daemon 才建出容器，留下 `Created` 状态的孤儿；前提是 create 在 120 秒内完成，见下一条）；超时、中止或输出超限时按名 `docker kill`，返回前再 inspect → `rm -f` 重试，最多 10 秒；超时仍没删掉就放弃重试、不抛错，但会 `console.warn` 一次，此时可能残留容器。
-  - 容器创建阶段不可中断：超时 / 中止要等 `docker create` 结束才生效，所以 `timeout` 不等于 exec 的最大耗时；create 自身上限 120 秒，超过会杀掉 CLI，daemon 之后仍可能建出 `Created` 孤儿。宿主进程被强杀时，正在运行的容器会残留（容器内没有自带的运行时长上限）。容器上的 `--label dw-tool-sandbox=<id>` 只用于观测，没有按标签的清扫。
+  - 容器创建阶段不可中断：超时 / 中止要等 `docker create` 结束才生效，所以 `timeout` 不等于 exec 的最大耗时；create 自身上限 120 秒，超过会杀掉 CLI，daemon 之后仍可能建出 `Created` 孤儿。宿主进程被强杀时，正在运行的容器会残留（容器内没有自带的运行时长上限）。容器上的 `--label dw-tool-sandbox=<id>` 只用于观测，没有按标签的清扫。 怀疑残留时可复制诊断（**只读**，勿按 label 批量 `rm`）：
+
+```bash
+docker ps -a --filter label=dw-tool-sandbox --format 'table {{.ID}}\t{{.Names}}\t{{.Status}}\t{{.Labels}}'
+```
+
+或 `/workflows docker-sandboxes`（docker 不可用则明确报错）。正常清理仍按容器名 `dockerEnsureGone`。
 - `container` 的根路径校验是**有限名单**（精确 / 前缀 / `$HOME` 下的凭据目录 / symlink 根），名单外的敏感目录不会被拦。
 - `container` 的网络一律是 `none`；TaskPolicy 里写了 `public-http` / `allowlist` 也放不开（没有代理实现），实际比策略更严。
 - `container` 的验证环境：docker 26.1.5（rootful、vfs）；网络只验证了容器内没有外部网卡；rootless / podman / Docker Desktop / 远端 daemon 未验证。
