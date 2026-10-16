@@ -66,16 +66,25 @@ export function renderNavigatorFrame(
       const cursor = idx === state.cursor ? "❯" : " ";
       const check = row.deletable ? (row.selected ? "[x]" : "[ ]") : "[-]";
       const mark = row.deletable ? "" : theme.fg("muted", " 不可删");
+      const mergeMark =
+        row.mergeable ? theme.fg("accent", " 可并") : row.deletable ? theme.fg("muted", " 不可并") : "";
       const branch = row.branch ? ` ${row.branch}` : "";
       const reason = row.reason ? ` · ${row.reason}` : "";
-      const line = `${cursor} ${check} ${row.confidence} ${row.source} ${row.path}${branch}${reason}${mark}`;
+      const mergeReason =
+        !row.mergeable && row.mergeBlockReason && row.deletable
+          ? ` · ${row.mergeBlockReason}`
+          : "";
+      const line = `${cursor} ${check} ${row.confidence} ${row.source} ${row.path}${branch}${reason}${mark}${mergeMark}${mergeReason}`;
       lines.push(idx === state.cursor ? theme.fg("accent", line) : line);
     }
     lines.push("");
+    const canMerge = state.worktreeRows.some((r) => r.selected && r.mergeable);
     lines.push(
       theme.fg(
         "dim",
-        "↑/↓ 选择 · Space 勾选 · Enter/d 确认删除 · Esc 退出（不删）",
+        canMerge
+          ? "↑/↓ 选择 · Space 勾选 · Enter/d 删除 · m 合并进当前分支 · Esc 退出"
+          : "↑/↓ 选择 · Space 勾选 · Enter/d 确认删除 · Esc 退出（不删）",
       ),
     );
     return lines.slice(0, Math.max(0, viewportRows));

@@ -251,3 +251,175 @@ export async function resolveGitToplevel(cwd: string): Promise<string | undefine
     return undefined;
   }
 }
+
+/** 可合并的 worktree 分支名：整串 ^pi/wf/[A-Za-z0-9._-]+$ */
+export const PI_WF_BRANCH_PATTERN = /^pi\/wf\/[A-Za-z0-9._-]+$/;
+
+export function isPiWfBranch(branch: string | undefined): boolean {
+  return typeof branch === "string" && PI_WF_BRANCH_PATTERN.test(branch);
+}
+
+const MERGE_OUTPUT_CAP = 8 * 1024;
+
+function truncateGitText(text: string, cap = MERGE_OUTPUT_CAP): string {
+  if (text.length <= cap) return text;
+  return `${text.slice(0, cap)}…`;
+}
+
+function isExecTimeout(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as { killed?: boolean; signal?: string; code?: string };
+  return e.killed === true || e.signal === "SIGTERM" || e.code === "ETIMEDOUT";
+}
+
+export type MergeSealedWorktreeResult =
+  | { ok: true; headBefore: string; merged: string }
+  | { ok: false; code: string; detail: string };
+
+/**
+ * 在 repoRoot 上将合法 pi/wf 分支 merge --no-ff 进当前 HEAD。
+ * argv 调 git；失败 abort 后再验 porcelain（H1）。
+ */
+export async function mergeSealedWorktreeBranch(opts: {
+  repoRoot: string;
+  branch: string;
+  worktreePath?: string;
+  timeoutMs?: number;
+}): Promise<MergeSealedWorktreeResult> {
+  const repoRoot = opts.repoRoot;
+  if (!repoRoot || !isAbsolute(repoRoot)) {
+    return { ok: false, code: "repo-root-invalid", detail: "repoRoot must be absolute" };
+  }
+  if (!isPiWfBranch(opts.branch)) {
+    return { ok: false, code: "invalid-branch", detail: "branch must match ^pi/wf/[A-Za-z0-9._-]+$" };
+  }
+  const branch = opts.branch;
+
+  let repoReal: string;
+  try {
+    repoReal = await realpath(repoRoot);
+  } catch {
+    return { ok: false, code: "repo-root-unresolvable", detail: "cannot realpath repoRoot" };
+  }
+
+  const seal = await resolveWorktreeSeal(repoReal);
+  if (opts.worktreePath) {
+    if (!seal.ok) {
+      return { ok: false, code: seal.reason, detail: "worktree seal failed" };
+    }
+    const candidateLexical = opts.worktreePath;
+    if (!isAbsolute(candidateLexical)) {
+      return { ok: false, code: "path-not-absolute", detail: "worktreePath must be absolute" };
+    }
+    let lst: Awaited<ReturnType<typeof lstat>>;
+    try {
+      lst = await lstat(candidateLexical);
+    } catch {
+      return { ok: false, code: "path-missing", detail: "worktreePath missing" };
+    }
+    if (lst.isSymbolicLink()) {
+      return { ok: false, code: "candidate-is-symlink", detail: "worktreePath is symlink" };
+    }
+    let candidateReal: string;
+    try {
+      candidateReal = await realpath(candidateLexical);
+    } catch {
+      return { ok: false, code: "path-unresolvable", detail: "cannot realpath worktreePath" };
+    }
+    if (!assertUnderWorktreeSeal(seal.sealReal, candidateReal)) {
+      return { ok: false, code: "outside-seal", detail: "worktreePath outside seal" };
+    }
+  }
+
+  const gitOpts =
+    opts.timeoutMs !== undefined
+      ? { ...GIT_EXEC_OPTIONS, timeout: opts.timeoutMs }
+      : GIT_EXEC_OPTIONS;
+
+  // HEAD
+  let headBefore: string;
+  try {
+    const { stdout } = await exec("git", ["-C", repoReal, "rev-parse", "--abbrev-ref", "HEAD"], gitOpts);
+    headBefore = stdout.trim();
+  } catch (err) {
+    return {
+      ok: false,
+      code: isExecTimeout(err) ? "timeout" : "head-unreadable",
+      detail: truncateGitText(err instanceof Error ? err.message : String(err)),
+    };
+  }
+  if (!headBefore || headBefore === "HEAD") {
+    return { ok: false, code: "detached-head", detail: "HEAD is detached" };
+  }
+  if (headBefore.startsWith("pi/wf/")) {
+    return { ok: false, code: "head-is-pi-wf", detail: `HEAD is ${headBefore}` };
+  }
+
+  // dirty?
+  try {
+    const { stdout } = await exec("git", ["-C", repoReal, "status", "--porcelain", "-uno"], gitOpts);
+    if (stdout.trim()) {
+      return { ok: false, code: "dirty-worktree", detail: truncateGitText(stdout.trim()) };
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      code: isExecTimeout(err) ? "timeout" : "status-failed",
+      detail: truncateGitText(err instanceof Error ? err.message : String(err)),
+    };
+  }
+
+  // verify branch exists
+  try {
+    await exec("git", ["-C", repoReal, "rev-parse", "--verify", `refs/heads/${branch}`], gitOpts);
+  } catch (err) {
+    if (isExecTimeout(err)) {
+      return { ok: false, code: "timeout", detail: "rev-parse branch timed out" };
+    }
+    return { ok: false, code: "branch-missing", detail: `refs/heads/${branch} not found` };
+  }
+
+  // merge --no-ff
+  try {
+    await exec("git", ["-C", repoReal, "merge", "--no-ff", "--no-edit", branch], gitOpts);
+    return { ok: true, headBefore, merged: branch };
+  } catch (err) {
+    const detail = truncateGitText(
+      err && typeof err === "object" && "stderr" in err
+        ? String((err as { stderr: unknown }).stderr ?? "")
+        : err instanceof Error
+          ? err.message
+          : String(err),
+    );
+    // try abort
+    try {
+      await exec("git", ["-C", repoReal, "merge", "--abort"], gitOpts);
+    } catch (abortErr) {
+      // fall through to porcelain check
+      void abortErr;
+    }
+    let porcelain = "";
+    try {
+      const { stdout } = await exec("git", ["-C", repoReal, "status", "--porcelain", "-uno"], gitOpts);
+      porcelain = stdout.trim();
+    } catch {
+      return {
+        ok: false,
+        code: "abort-failed",
+        detail: "merge failed; cannot read status after abort — 主仓可能仍处于合并中，请手动 git merge --abort",
+      };
+    }
+    if (!porcelain) {
+      if (isExecTimeout(err)) {
+        return { ok: false, code: "timeout", detail: detail || "merge timed out; aborted clean" };
+      }
+      return { ok: false, code: "conflict", detail: detail || "merge conflict; aborted" };
+    }
+    return {
+      ok: false,
+      code: "abort-failed",
+      detail:
+        "主仓可能仍处于合并中，请手动 git merge --abort。" + (detail ? ` ${detail}` : ""),
+    };
+  }
+}

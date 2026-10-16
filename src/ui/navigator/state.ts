@@ -447,6 +447,9 @@ export class NavigatorState {
   selectedWorktreePaths(): string[] {
     return this.worktreeRows.filter((r) => r.selected && r.deletable).map((r) => r.path);
   }
+  selectedMergeableWorktreePaths(): string[] {
+    return this.worktreeRows.filter((r) => r.selected && r.mergeable).map((r) => r.path);
+  }
 
   moveWorktree(delta: number): void {
     if (this.mode !== "worktreeCleanup") return;

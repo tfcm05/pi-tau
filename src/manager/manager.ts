@@ -61,8 +61,10 @@ import { recoverJournal } from "./journal-recovery.js";
 import {
   cleanupRunWorktrees as cleanupRunWorktreesImpl,
   listRunWorktrees as listRunWorktreesImpl,
+  mergeRunWorktrees as mergeRunWorktreesImpl,
   type CleanupRunWorktreesResult,
   type ListRunWorktreesResult,
+  type MergeRunWorktreesResult,
 } from "./worktree-cleanup.js";
 import { assertScriptRevOrConfirm, scriptPinFromArgs } from "../policy/index.js";
 import {
@@ -1101,6 +1103,36 @@ export class WorkflowManager extends EventEmitter {
       return { ok: false, reason: "run-not-found", deleted: [], failed: [] };
     }
     return cleanupRunWorktreesImpl(
+      {
+        runId,
+        run,
+        allRuns: this.listAllRuns(),
+        managerCwd: this.config.cwd,
+      },
+      paths,
+      opts,
+    );
+  }
+
+  /**
+   * 合并勾选且 mergeable 的 pi/wf 分支进主仓当前 HEAD（--no-ff）。
+   * 无 confirm → 调用方应 fail-closed；未知/不可并 path → 整批拒绝。
+   */
+  async mergeRunWorktrees(
+    runId: string,
+    paths: string[],
+    opts?: { confirm?: (message: string) => Promise<boolean>; cleanupAfter?: boolean },
+  ): Promise<MergeRunWorktreesResult> {
+    const run =
+      this.listAllRuns().find((r) => r.runId === runId) ??
+      (() => {
+        const live = this.registry.get(runId);
+        return live ? buildPersistedRunState(live, live.startedAt) : undefined;
+      })();
+    if (!run) {
+      return { ok: false, reason: "run-not-found", merged: [] };
+    }
+    return mergeRunWorktreesImpl(
       {
         runId,
         run,

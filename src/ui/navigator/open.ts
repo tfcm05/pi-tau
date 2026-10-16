@@ -332,6 +332,64 @@ export function openWorkflowNavigator(
               rerender();
               return;
             }
+            if (key === "m") {
+              // M1：合并勾选且 mergeable 的 pi/wf 分支进当前 HEAD
+              const paths = state.selectedMergeableWorktreePaths();
+              const runId = state.worktreeRunId;
+              if (!runId) {
+                state.exitWorktreeCleanup();
+                rerender();
+                return;
+              }
+              if (!paths.length) {
+                ui.notify("未勾选可并项（需日志旁证 + pi/wf 分支；Space 勾选）", "info");
+                rerender();
+                return;
+              }
+              if (typeof ui.confirm !== "function") {
+                ui.notify("无法确认合并（宿主未提供确认框）；已取消", "warning");
+                rerender();
+                return;
+              }
+              const mgr = opts.getManager?.() ?? manager;
+              const confirmFn = async (message: string) =>
+                Boolean(await ui.confirm!("合并 worktree 分支", message));
+              try {
+                const result = await mgr.mergeRunWorktrees(runId, paths, {
+                  confirm: confirmFn,
+                  cleanupAfter: false,
+                });
+                if (!result.ok) {
+                  const failBit = result.failed
+                    ? `：${result.failed.code} ${result.failed.detail}`
+                    : "";
+                  ui.notify(
+                    result.reason === "cancelled"
+                      ? "已取消合并"
+                      : `合并未完成（${result.reason}${failBit}）；已成功 ${result.merged.length} 个不回滚`,
+                    result.reason === "cancelled" ? "info" : "warning",
+                  );
+                } else {
+                  ui.notify(
+                    `已合并 ${result.merged.length} 个分支进当前检出（--no-ff；未自动清理）`,
+                    "info",
+                  );
+                }
+                const listed = await mgr.listRunWorktrees(runId);
+                if (listed.ok) {
+                  state.beginWorktreeCleanup(
+                    runId,
+                    listed.rows,
+                    listed.lexicalSeal || listed.sealReal,
+                    listed.rows.length ? "" : "（无残留）",
+                  );
+                }
+              } catch (error) {
+                ui.notify(`合并失败：${error instanceof Error ? error.message : error}`, "error");
+              }
+              rerender();
+              return;
+            }
             return;
           }
 
