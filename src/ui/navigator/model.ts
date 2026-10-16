@@ -18,6 +18,11 @@ import type {
   VisibleNavigatorItem,
 } from "./types.js";
 import {
+  formatFailSummaryFallback,
+  formatFailSummaryLine,
+  resolveFailedForceLiveTarget,
+} from "./fail-target.js";
+import {
   buildStudioProjection,
   latestVerifiedDeniedCardId,
   runHasPolicyDenied,
@@ -51,6 +56,7 @@ export function toAgentRow(a: WorkflowAgentSnapshot): AgentRow {
     tokens: a.tokens,
     tokenUsage: a.tokenUsage,
     model: a.model,
+    errorCode: a.errorCode,
   };
 }
 
@@ -149,10 +155,26 @@ export class NavigatorModel {
       const deniedCardId = denied ? latestVerifiedDeniedCardId(this.getCwd(), p.runId) : undefined;
       const budget = live?.costBudget !== undefined ? live.costBudget : p.costBudget;
       const label = planRefLabel(p.args);
+      const status = live?.status ?? p.status;
+      // N2：仅 failed/aborted 填失败摘要（避免 running 无谓 format）
+      let failSummary: string | undefined;
+      if (status === "failed" || status === "aborted") {
+        // M2：live 存在则用 live.snapshot.agents（缺省 []），否则 persisted
+        const agentsForFail = live
+          ? ((Array.isArray(live.snapshot.agents) ? live.snapshot.agents : []) as typeof agents)
+          : undefined;
+        const target = resolveFailedForceLiveTarget(
+          { runId: p.runId, error: p.error, errorCode: p.errorCode, agents: p.agents },
+          agentsForFail,
+        );
+        failSummary = target
+          ? formatFailSummaryLine(target)
+          : formatFailSummaryFallback({ error: p.error, errorCode: p.errorCode });
+      }
       return {
         runId: p.runId,
         name: asText(live?.snapshot.name ?? p.workflowName),
-        status: live?.status ?? p.status,
+        status,
         done: live ? agents.filter((a) => a.status === "done").length : summary.done,
         total: live ? agents.length : summary.total,
         fresh: figures.fresh,
@@ -165,6 +187,7 @@ export class NavigatorModel {
         policyDenied: denied || undefined,
         deniedCardId,
         planRefLabel: label || undefined,
+        failSummary,
       };
     });
   }

@@ -41,11 +41,14 @@ import {
 } from "./render.js";
 import { NavigatorState, type ConfirmKind } from "./state.js";
 import type { ItemIdentity } from "./types.js";
+import { confirmAndForceLiveFrom } from "./force-live-confirm.js";
 import {
-  FORCE_LIVE_CHECKPOINT_REREQ_WARNING,
-  FORCE_LIVE_NESTED_WARNING,
-  FORCE_LIVE_PARALLEL_WARNING,
-} from "../../workflow/force-live.js";
+  ABORTED_RERUN_NOTIFY,
+  formatFailSummaryLine,
+  resolveFailedForceLiveTarget,
+  resolveFailedForceLiveTargetForView,
+  rerunFromFailedGate,
+} from "./fail-target.js";
 
 export interface NavigatorOptions {
   storage?: WorkflowStorage;
@@ -491,7 +494,7 @@ export function openWorkflowNavigator(
               break;
             }
             case "rerunFrom": {
-              // 从时间轴选中行 forceLive（≠ fork / ≠ HITL 重答）
+              // 从时间轴选中行 forceLive（≠ fork / ≠ HITL 重答）；无 confirm → fail-closed
               const id = state.activeRunId(model, snapshot()) ?? state.runId;
               const studio = id ? model.studio(id) : undefined;
               const entry = studio?.timeline[state.cursor];
@@ -504,57 +507,117 @@ export function openWorkflowNavigator(
                 );
                 break;
               }
-              const cost = run?.tokenUsage?.cost;
-              const confirmBody = [
-                `从 ${callId} 起强制重新执行（前缀可重放；非 Pi ctx.fork）。`,
-                `runId=${id}`,
-                cost !== undefined ? `已花费 cost≈${cost}；后缀将重新计费。` : "后缀将重新计费。",
-                FORCE_LIVE_NESTED_WARNING,
-                FORCE_LIVE_CHECKPOINT_REREQ_WARNING,
-                FORCE_LIVE_PARALLEL_WARNING,
-                "若该步有 hostGate，将再次执行；worktree 将新建（旧树残留可在导航器按 w 清理）。",
-              ].join("\n");
-              if (typeof ui.confirm === "function") {
-                const ok = Boolean(await ui.confirm("从指定点重跑", confirmBody));
-                if (!ok) {
-                  ui.notify("已取消重跑", "info");
-                  break;
+              const result = await confirmAndForceLiveFrom(
+                ui,
+                (runId, opts) => manager.resume(runId, opts),
+                {
+                  runId: id,
+                  callId,
+                  title: "从指定点重跑",
+                  cost: run?.tokenUsage?.cost,
+                },
+              );
+              if (result.ok) {
+                const mgr = opts.getManager?.() ?? manager;
+                try {
+                  const listed = await mgr.listRunWorktrees(id);
+                  if (listed.ok) {
+                    state.beginWorktreeCleanup(
+                      id,
+                      listed.rows,
+                      listed.lexicalSeal || listed.sealReal,
+                      listed.rows.length
+                        ? "重跑已启动；旧树默认保留，Space 勾选后 Enter/d 确认删除"
+                        : "重跑已启动；无相关 worktree",
+                    );
+                  }
+                } catch {
+                  // 列表失败不挡重跑结果通知
                 }
               }
-              const uiConfirm =
-                typeof ui.confirm === "function"
-                  ? async (message: string) => Boolean(await ui.confirm!("从指定点重跑", message))
-                  : undefined;
-              try {
-                const ok = await manager.resume(id, {
-                  forceLiveFrom: { callId },
-                  confirm: uiConfirm,
-                });
-                ui.notify(
-                  ok ? `已从 ${callId} 重跑 · ${id}` : `无法重跑 ${id}`,
-                  ok ? "info" : "warning",
-                );
-                // P1.6：重跑成功后深链 worktree 清理面板（只导航，不自动删）。
-                if (ok) {
-                  const mgr = opts.getManager?.() ?? manager;
-                  try {
-                    const listed = await mgr.listRunWorktrees(id);
-                    if (listed.ok) {
-                      state.beginWorktreeCleanup(
-                        id,
-                        listed.rows,
-                        listed.lexicalSeal || listed.sealReal,
-                        listed.rows.length
-                          ? "重跑已启动；旧树默认保留，Space 勾选后 Enter/d 确认删除"
-                          : "重跑已启动；无相关 worktree",
-                      );
-                    }
-                  } catch {
-                    // 列表失败不挡重跑结果通知
+              break;
+            }
+            case "rerunFromFailed": {
+              // 失败一键 R：仅 failed 露有效动作（H1-A）；与 timeline r 同确认流
+              const id = state.activeRunId(model, snapshot()) ?? state.runId;
+              if (!id) {
+                ui.notify("未选择运行", "warning");
+                break;
+              }
+              const run = manager.listRuns().find((candidate) => candidate.runId === id);
+              const live = manager.getRun(id);
+              const status = live?.status ?? run?.status;
+              const gate = rerunFromFailedGate(status);
+              if (gate === "aborted") {
+                ui.notify(ABORTED_RERUN_NOTIFY, "warning");
+                break;
+              }
+              if (gate === "missing") {
+                ui.notify("未找到运行", "warning");
+                break;
+              }
+              if (gate === "not-failed") {
+                ui.notify(`当前状态 ${status} 不能从失败步重跑（仅 failed）`, "warning");
+                break;
+              }
+              if (!run) {
+                ui.notify("未找到运行", "warning");
+                break;
+              }
+              const liveAgents = live
+                ? (Array.isArray(live.snapshot.agents) ? live.snapshot.agents : [])
+                : undefined;
+              const runPick = {
+                runId: run.runId,
+                error: run.error,
+                errorCode: run.errorCode,
+                agents: run.agents,
+              };
+              // preferred：detail / agents 用当前 agent；runs / phases 默认锚
+              let preferred: { callId?: string; agentId?: number } | undefined;
+              if (state.kind === "detail" && state.agentId != null) {
+                preferred = { agentId: state.agentId };
+              } else if (state.kind === "agents" && state.runId && state.phase) {
+                const rows = model.agents(state.runId, state.phase);
+                const row = rows[state.cursor];
+                if (row) preferred = { agentId: row.id };
+              }
+              const target = preferred
+                ? resolveFailedForceLiveTargetForView(runPick, liveAgents, preferred)
+                : resolveFailedForceLiveTarget(runPick, liveAgents);
+              if (!target) {
+                ui.notify("无可重跑锚点（无带 callId 的失败步）；可开 T 时间轴手动选", "warning");
+                break;
+              }
+              const result = await confirmAndForceLiveFrom(
+                ui,
+                (runId, opts) => manager.resume(runId, opts),
+                {
+                  runId: id,
+                  callId: target.callId,
+                  title: "从失败步重跑",
+                  cost: run.tokenUsage?.cost,
+                  failSummary: formatFailSummaryLine(target),
+                  errorAgentCount: target.errorAgentCount,
+                },
+              );
+              if (result.ok) {
+                const mgr = opts.getManager?.() ?? manager;
+                try {
+                  const listed = await mgr.listRunWorktrees(id);
+                  if (listed.ok) {
+                    state.beginWorktreeCleanup(
+                      id,
+                      listed.rows,
+                      listed.lexicalSeal || listed.sealReal,
+                      listed.rows.length
+                        ? "重跑已启动；旧树默认保留，Space 勾选后 Enter/d 确认删除"
+                        : "重跑已启动；无相关 worktree",
+                    );
                   }
+                } catch {
+                  // 列表失败不挡重跑结果通知
                 }
-              } catch (error) {
-                ui.notify(`重跑失败：${error instanceof Error ? error.message : error}`, "error");
               }
               break;
             }

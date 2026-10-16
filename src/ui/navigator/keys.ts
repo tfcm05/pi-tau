@@ -26,6 +26,7 @@ export type NavAction =
   | { type: "timeline" }
   | { type: "forkJournal" }
   | { type: "rerunFrom" }
+  | { type: "rerunFromFailed" }
   | { type: "worktreeCleanup" }
   | { type: "none" };
 
@@ -102,6 +103,14 @@ export function keyToAction(keyId: string | undefined, kind: ViewKind, itemKind?
       // 删 run（二次确认）；saved 仍用 x。worktree 面板的 d 在 open.ts 先拦截。
       if (kind === "savedDetail" || itemKind === "saved") return { type: "none" };
       return { type: "deleteRun" };
+    case "R":
+    case "shift+r":
+      // 从失败步 forceLive（≠ 小写 r 重启 / ≠ timeline 小写 r）
+      // timeline 上不改映射（保留小写 r = rerunFrom）
+      if (kind === "runs" || kind === "phases" || kind === "agents" || kind === "detail") {
+        return { type: "rerunFromFailed" };
+      }
+      return { type: "none" };
     default:
       return { type: "none" };
   }

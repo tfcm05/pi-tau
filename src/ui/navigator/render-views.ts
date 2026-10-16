@@ -147,6 +147,9 @@ export function renderRunsView(ctx: ViewContext): NavigatorSnapshot {
       lines.push(
         sel(i, `${icon} ${row.name}  ${dim(`${row.runId} · ${row.status} · ${meta}`)}${planBit}${deniedTag}`),
       );
+      if (row.failSummary) {
+        lines.push(sel(i, theme.fg("error", `    ${row.failSummary}`)));
+      }
     } else {
       const workflow = item.workflow;
       const loc = workflow.location === "user" ? "~" : ".";
@@ -166,6 +169,24 @@ export function renderDetailView(ctx: ViewContext): void {
   if (runId === undefined || agentId == null) return;
   const a = model.agentDetail(runId, agentId);
   lines.push(theme.bold(a ? asText(a.label) : "agent"));
+  // 失败条：error agent 或 run 级 failed
+  {
+    const runStatus = model.runStatus(runId);
+    if (a && (a.status === "error" || runStatus === "failed" || runStatus === "aborted")) {
+      const bits = ["失败"];
+      if (a.errorCode) bits.push(asText(a.errorCode));
+      if (a.callId) bits.push(asText(a.callId));
+      const err = a.error ? asText(a.error) : "";
+      let banner = bits.join(" · ");
+      if (err) banner += ` — ${err.length > 80 ? `${err.slice(0, 79)}…` : err}`;
+      lines.push(theme.fg("error", banner));
+      if (runStatus === "failed" && a.status === "error" && a.callId) {
+        lines.push(dim("R 从该步重跑（不是小写 r 重启）"));
+      } else if (runStatus === "aborted") {
+        lines.push(dim("已中止不可 R；可用小写 r 新开"));
+      }
+    }
+  }
   if (a) {
     // 在 wrap() 之前强制转换每个动态值：非字符串 prompt 在活跃
     // 运行中也触手可及——模型写的脚本里的 agent(42) 从不经过类型检查——
