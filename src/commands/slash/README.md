@@ -28,8 +28,7 @@
 
 - **同名遮蔽**：saved workflow 与内置同名时 saved 优先——`builtin.ts` 的处理器先查
   `storage.load(name)`，命中即按 saved 脚本走。遮蔽时位置参数须遵守内置自己的契约
-  （`deep-research`/`adversarial-review` 整串进主参数；`multi-perspective`/`codebase-audit`
-  首词进主参数、余词进列表参数），显式 `key=value` 永远压过位置映射。
+  （目前仅 `deep-research`：整串进 `question`），显式 `key=value` 永远压过位置映射。
 - **删除不能注销**：Pi 没有 `unregisterCommand`，删掉的 saved workflow 命令会残留到下次
   启动；处理器靠 `exists`/`loadWorkflow` 实时加载器在调用时解析目标项目的脚本，解析不到
   就提示重载，而不是重放注册时的快照。归属登记（`../registry.ts`）随之 `unclaim`。

@@ -6,10 +6,12 @@
  * 若工厂装配了加载期定时器/监听器，其子代理会话会被永久挂起，因为
  * AgentSession.dispose() 不会发出 session_shutdown 来触发清理。
  *
- * 加载器跳过主会话扩展，但技能、提示词与 AGENTS.md 上下文仍会加载。
- * 子代理保留 workflow 经 `customTools` 交给它的工具，失去的只是宿主扩展
- * 注册的工具（MCP 桥、浏览器工具等）。用共享 resourceLoader 调用
- * `createAgentSession` 是受支持的嵌入模式。
+ * 加载器跳过主会话扩展；技能与提示词模板仍会加载。
+ * `contextMode: "focused"`（默认）经 `noContextFiles` 与
+ * `appendSystemPromptOverride` 挡住 AGENTS.md / APPEND_SYSTEM.md；
+ * `"legacy"` 保持原先加载行为。子代理保留 workflow 经 `customTools`
+ * 交给它的工具，失去的只是宿主扩展注册的工具（MCP 桥、浏览器工具等）。
+ * 用共享 resourceLoader 调用 `createAgentSession` 是受支持的嵌入模式。
  *
  * 生命周期：WorkflowAgent 每次运行新建一个实例，故本缓存的生命周期
  * 最多为一次运行；同目录的子代理共享同一个加载器。
@@ -23,6 +25,7 @@
 
 import { getSessionDependencies } from "./host-sdk.js";
 import type { DefaultResourceLoader, SettingsManager } from "@earendil-works/pi-coding-agent";
+import type { ContextMode } from "./tools.js";
 
 export interface SharedResourceLoaderCacheOptions {
   /** 宿主会话注入的 SettingsManager（如有）；缺省时按 (cwd, agentDir) 新建。 */
@@ -48,9 +51,9 @@ export class SharedResourceLoaderCache {
     return this.options.subagentExtensionPaths.length === 0;
   }
 
-  /** 取 (agentDir, cwd) 对应的共享加载器，未命中则构建。 */
-  get(agentDir: string, cwd: string): Promise<DefaultResourceLoader> {
-    const key = JSON.stringify([agentDir, cwd]);
+  /** 取 (agentDir, cwd, contextMode) 对应的共享加载器，未命中则构建。 */
+  get(agentDir: string, cwd: string, contextMode: ContextMode = "focused"): Promise<DefaultResourceLoader> {
+    const key = JSON.stringify([agentDir, cwd, contextMode]);
     const existing = this.isShared() ? this.loaders.get(key) : undefined;
     if (existing) {
       // LRU-by-touch：驱逐时让常用条目（基准 cwd）比一次性 worktree
@@ -59,12 +62,18 @@ export class SharedResourceLoaderCache {
       this.loaders.set(key, existing);
       return existing;
     }
-    return this.build(agentDir, cwd, key);
+    return this.build(agentDir, cwd, contextMode, key);
   }
 
-  private build(agentDir: string, cwd: string, key: string): Promise<DefaultResourceLoader> {
+  private build(
+    agentDir: string,
+    cwd: string,
+    contextMode: ContextMode,
+    key: string,
+  ): Promise<DefaultResourceLoader> {
     const pending = (async () => {
       const { DefaultResourceLoader, SettingsManager } = getSessionDependencies();
+      const focused = contextMode === "focused";
       const loader = new DefaultResourceLoader({
         cwd,
         agentDir,
@@ -72,6 +81,13 @@ export class SharedResourceLoaderCache {
         noExtensions: true,
         additionalExtensionPaths: this.options.subagentExtensionPaths,
         additionalSkillPaths: this.options.subagentSkillPaths,
+        // focused：不加载 AGENTS.md，并清空 APPEND_SYSTEM.md 通道。
+        ...(focused
+          ? {
+              noContextFiles: true,
+              appendSystemPromptOverride: () => [] as string[],
+            }
+          : {}),
       });
       await loader.reload();
       return loader;

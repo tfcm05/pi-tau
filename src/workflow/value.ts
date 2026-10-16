@@ -14,6 +14,7 @@ import {
   MAX_TIMEOUT_MS,
   RETRY_BACKOFF_BASE_MS,
 } from "../infra/runtime/config.js";
+import type { ContextMode } from "../agents/agent/tools.js";
 import type { AgentOptions, CheckpointOptions } from "./types.js";
 import type { WorkflowCheckpointInput } from "../infra/runtime/checkpoint.js";
 
@@ -166,8 +167,40 @@ export function hashAgentCall(
     ...(cwd === undefined ? {} : { cwd }),
     ...(options.isolation !== undefined ? { isolation: options.isolation } : {}),
     ...(resolvedIsolation === "worktree" ? { keepWorktree: options.keepWorktree !== false } : {}),
+    // 有效 skills（调用点覆盖后）：与 prompt/model/phase/agentType 同级，
+    // 变更使 resume 身份失效。undefined 省略以保持旧哈希；`[]` 必须写入。
+    ...(options.skills !== undefined ? { skills: [...options.skills].sort() } : {}),
+    // focused 为默认，省略以保持旧哈希；仅 legacy（或显式非默认）入哈希。
+    ...(options.contextMode && options.contextMode !== "focused"
+      ? { contextMode: options.contextMode }
+      : {}),
+    // 宿主命令门：变更使 resume 身份失效；省略以保持旧哈希。
+    ...(options.hostGate !== undefined ? { hostGate: options.hostGate } : {}),
   });
   return createHash("sha256").update(identity).digest("hex");
+}
+
+
+/** 校验调用点 `skills`：必须是字符串数组；返回修剪后的列表（可为 `[]`）。 */
+export function normalizeAgentSkills(value: unknown): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.some((v) => typeof v !== "string")) {
+    throw new WorkflowError("agent skills must be a string array", WorkflowErrorCode.SCRIPT_VALIDATION_ERROR, {
+      recoverable: false,
+    });
+  }
+  return value.map((s) => s.trim()).filter((s) => s.length > 0);
+}
+
+/** 校验调用点 `contextMode`。 */
+export function normalizeAgentContextMode(value: unknown): ContextMode | undefined {
+  if (value === undefined) return undefined;
+  if (value === "focused" || value === "legacy") return value;
+  throw new WorkflowError(
+    'agent contextMode must be "focused" or "legacy"',
+    WorkflowErrorCode.SCRIPT_VALIDATION_ERROR,
+    { recoverable: false },
+  );
 }
 
 /** 校验脚本提供的 agent cwd，不占用 agent 名额。 */
@@ -210,8 +243,8 @@ export function buildAgentInstructions(
   resolvedIsolation?: "worktree",
 ): string | undefined {
   const lines: string[] = [];
-  // 已解析的 agentType 绑定真实角色提示词（定义正文）。仅当 agentType 未
-  // 命名任何已知定义时才回退到散文式提示。
+  // 已解析的 agentType 绑定真实角色提示词（定义正文）。定义无正文时回退到
+  // 散文式提示。未知 agentType 在 prepareCall 已抛 AGENT_TYPE_NOT_FOUND。
   if (def?.prompt) lines.push(def.prompt);
   else if (options.agentType) lines.push(`Act as workflow subagent type: ${options.agentType}`);
   if (phase) lines.push(`Workflow phase: ${phase}`);

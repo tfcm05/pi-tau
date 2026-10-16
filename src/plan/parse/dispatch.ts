@@ -4,7 +4,7 @@ import type { PlannedDispatchTask } from "./parse.js";
 
 /**
  * 解析 Script: 行——`name` 后可跟一个 JSON args 对象：
- * `Script: code-review {"target":"src/"}`。JSON 无效则回退为无参数（用默认值）。
+ * `Script: deep-research {"question":"..."}`。JSON 无效则回退为无参数（用默认值）。
  */
 export function parseScriptLine(scriptLine: string): { name: string; args?: Record<string, unknown> } {
   const name = scriptLine.trim().split(/\s+/)[0] || "plan";

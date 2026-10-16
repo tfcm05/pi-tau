@@ -58,9 +58,26 @@ const AGENT_OPTIONS: OptionShape = {
       "cannot combine with worktree isolation",
     ]),
     option("thread", "string", true, null, ["non-empty name; same-name calls must be sequential"]),
-    option("agentType", "string", true, null, ["must come from provided context"], "agent-types"),
+    option("agentType", "string", true, null, [
+      "must name a type in the run's agent registry snapshot",
+      "unknown, empty, or whitespace-only names throw AGENT_TYPE_NOT_FOUND before dispatch (no silent default tools/model fallback); omit or undefined keeps default tools/model",
+    ], "agent-types"),
+    option("skills", "string[]", true, null, [
+      "call-site allowlist overrides agentType skills; [] means zero skills; omitted keeps agentType (or all loaded skills)",
+      "when set (including []), participates in journal resume identity alongside prompt/model/phase/agentType",
+    ]),
+    option("contextMode", '"focused" | "legacy"', true, '"focused"', [
+      "focused does not load host AGENTS.md / APPEND_SYSTEM.md into the subagent; legacy keeps the previous loader behavior; call-site overrides agentType; non-default values participate in journal resume identity",
+    ]),
     option("timeoutMs", "number | null", true, "run timeout; null disables"),
     option("retries", "number", true, "run retry count", ["finite values are floored and clamped to 0..3"]),
+    option("hostGate", "string", true, null, [
+      "host shell command run after a successful agent result and before journal commit (/bin/sh -c); not the quality helper gate()",
+      "non-zero exit, timeout, or spawn failure throws HOST_GATE_FAILED (nonrecoverable; does not retry the agent)",
+      "empty or whitespace-only values fail validation before dispatch; omit to skip",
+      "journal replay hits do not re-run the command; when set, participates in journal resume identity",
+      "cwd is the agent effective cwd (explicit cwd, else worktree, else run baseCwd)",
+    ]),
   ],
 };
 const CHECKPOINT_OPTIONS: OptionShape = {
@@ -195,13 +212,18 @@ const capabilities: readonly CapabilityDescriptor[] = [
       "an explicit cwd must be a non-empty absolute existing directory; its real path determines coding tools and session cwd; default settings and AGENTS/skill resources follow it while embedding-host dependency overrides remain authoritative; it participates in resume identity and cannot combine with worktree isolation",
       "selector priority is explicit model > agentType model > tier > phase model > metadata model > implicit medium > session default",
       "an explicit model, agentType model, tier, or phase model that resolves to an unavailable model throws MODEL_NOT_FOUND naming the source (e.g. the tier and what it resolved to) instead of falling back",
+      "an agentType that is absent from the run's registry snapshot, or is empty/whitespace-only, throws AGENT_TYPE_NOT_FOUND before dispatch (and before capacity/budget gates); it does not fall back to default tools/model; omit or undefined keeps the default",
       "only the implicit default medium tier (no explicit model, tier, agentType, or phase model requested) degrades to the session default when unavailable, logging a one-time run-visible warning instead of throwing",
       "requested worktree isolation fails closed before agent execution if git cannot create the worktree; it never falls back to the shared checkout",
       "isolation: false opts out of an agentType worktree default",
       "keepWorktree defaults true (worktree kept for merge); false deletes after the call",
       "each live execution creates a uniquely owned worktree; retries or resume never reuse or overwrite a retained worktree",
+      "call-site skills (including []) participate in journal resume identity; agentType skills participate via the resolved definition key",
+      "contextMode defaults to focused; legacy (and other non-default values) participate in journal resume identity",
+      "hostGate is a host shell check after success (not gate()); failure is HOST_GATE_FAILED; when set, participates in journal resume identity; replay skips re-run",
+      "recoverable agent failures return null after retries — authors must treat null as missing coverage (stable IDs + failure ledger) and must not silently filter it away before downstream prompts",
     ],
-    evidence: ["tests/workflow-manager.test.ts", "tests/shared-store.test.ts", "tests/structured-output.test.ts"],
+    evidence: ["tests/workflow-manager.test.ts", "tests/shared-store.test.ts", "tests/structured-output.test.ts", "tests/context-mode-and-skills.test.ts", "tests/agenttype-fail-closed.test.ts", "tests/host-gate-and-cost-budget.test.ts"],
   }),
   runtimeGlobal("parallel", {
     signature: "parallel(thunks) => Promise<Array<unknown | null>>",
@@ -385,7 +407,10 @@ const capabilities: readonly CapabilityDescriptor[] = [
   toolInput("agentRetries", "agentRetries?: number = configured value or 0", ["floored and clamped to 0..3"]),
   toolInput("agentTimeoutMs", "agentTimeoutMs?: number = configured default or unbounded"),
   toolInput("tokenBudget", "tokenBudget?: number = configured default or unlimited", [
-    "a soft pre-call gate; in-flight work may overrun",
+    "soft maxTokens pre-call gate (tokenUsage.total); in-flight work may overrun",
+  ]),
+  toolInput("costBudget", "costBudget?: number = unlimited", [
+    "soft maxCost pre-call gate (tokenUsage.cost); same overrun semantics as tokenBudget; exhausted throws COST_BUDGET_EXHAUSTED",
   ]),
   toolInput("resumeFromRunId", "resumeFromRunId?: string", [
     "resumes a previously unfinished run with the edited script",
@@ -408,11 +433,12 @@ const capabilities: readonly CapabilityDescriptor[] = [
     origin: CapabilityOrigin.PROJECT,
     lifecycle: PRESENT_AT,
     signature:
-      "export const meta = { name: string, description: string, phases?: Array<{ title: string; detail?: string; model?: string }>, model?: string }",
+      "export const meta = { name: string, description: string, phases?: Array<string | { title: string; detail?: string; model?: string }>, model?: string }",
     optionShape: null,
     constraints: [
       "must be the first statement",
       "name and description must be non-empty strings",
+      "phases entries may be a non-empty string shorthand or { title } (empty/whitespace title rejected)",
       "metadata must use literal values; expressions such as string concatenation and template interpolation are rejected",
       "the meta declaration is the only legal export because the rest of the body runs inside an async function",
     ],
@@ -506,13 +532,14 @@ const capabilities: readonly CapabilityDescriptor[] = [
     constraints: [
       "live values must not be copied into static contract data",
       "its `tools` frontmatter (allowlist) and `disallowedTools` frontmatter (denylist) filter subagent-visible tools (applyToolPolicy: filter by allowlist first, then strip the denylist)",
-      "its `skills` frontmatter determines the allowlist of subagent-visible skills (FilteredSkillsLoader)",
+      "its `skills` frontmatter determines the allowlist of subagent-visible skills (FilteredSkillsLoader); [] means zero skills; call-site `agent({ skills })` overrides it",
+      "its `contextMode` frontmatter is `focused` (default: no host AGENTS.md / APPEND_SYSTEM.md) or `legacy`; call-site overrides it",
       "`subagentSkillPaths`-injected (configured in `~/.pi/workflows/settings.json`) extra skill directories are visible only to subagents; the main session does not scan them",
       "`subagentExtensionPaths`-injected (configured in `~/.pi/workflows/settings.json`) extra extension packages are likewise visible only to subagents; the main-session loader does not load them",
     ],
     enforcementOwner: "agent-registry",
     runtimeBinding: null,
-    behaviorEvidence: ["tests/shared-store.test.ts", "tests/workflow-capability-contract.test.ts"],
+    behaviorEvidence: ["tests/shared-store.test.ts", "tests/workflow-capability-contract.test.ts", "tests/context-mode-and-skills.test.ts"],
     staticReference: { path: REFERENCE_PATH, anchor: "agent-types" },
     dynamicReference: "agent-types",
   },

@@ -25,7 +25,7 @@ Read only the parts the current task needs:
 
 - Start with the literal `export const meta = { name, description }`; declare phases as an array of `{ title }` objects you use, and enter every named phase.
 - Call `agent()` at least once, give every call a short unique `label`, and explicitly return plain JSON data.
-- Pair ordered results with stable work IDs before filtering. When one agent consumes another agent's selected results, include both the stable ID and the actual data in the downstream prompt. Treat recoverable `null` as missing coverage and report it.
+- Pair ordered results with stable work IDs before filtering. When one agent consumes another agent's selected results, include both the stable ID and the actual data in the downstream prompt. Recoverable failures return `null` after retries — treat `null` as missing coverage, keep a failure ledger, and never silently `filter(Boolean)` (or equivalent) before a downstream prompt.
 - Keep fan-out size, loops, retries, agent count, and concurrency within what the task needs. Treat invocation-level token and time limits as user-chosen constraints, not precautionary defaults.
 - Use `log()` for run-visible messages.
 - Write plain JavaScript only — no import or filesystem modules. Pass nondeterminism through `args`; `Date.now()`, `Math.random()`, and no-argument `new Date()` are unavailable.

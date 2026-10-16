@@ -2,7 +2,7 @@
  * workflow 运行时公开类型（workflow 公开类型）。
  */
 import type { TSchema } from "typebox";
-import type { AgentRunOptions, WorkflowAgentOptions } from "../agents/agent/index.js";
+import type { AgentRunOptions, ContextMode, WorkflowAgentOptions } from "../agents/agent/index.js";
 import type { AgentHistoryEntry } from "../infra/runtime/agent-history.js";
 import type { WorkflowCheckpoint, WorkflowCheckpointInput } from "../infra/runtime/checkpoint.js";
 import type { AgentRegistry } from "../agents/registry.js";
@@ -174,6 +174,12 @@ export interface WorkflowRunOptions extends WorkflowAgentOptions {
   /** 可恢复 agent 失败后的重试次数。默认 0。 */
   agentRetries?: number;
   tokenBudget?: number | null;
+  /**
+   * 软性成本预算（对照 `tokenUsage.cost`，单位与提供商上报一致）。
+   * 与 `tokenBudget` 同语义：预调用闸，进行中并发可能超支；`null`/省略 = 不限。
+   * 耗尽抛 `COST_BUDGET_EXHAUSTED`（不可恢复）。
+   */
+  costBudget?: number | null;
   signal?: AbortSignal;
   /** 此运行允许的最大 agent 数量。默认：1000 */
   maxAgents?: number;
@@ -403,12 +409,22 @@ export interface AgentOptions<TSchemaDef extends TSchema | undefined = TSchema |
   /**
    * 已注册子 agent 定义的名称（`.pi/agents/<name>.md`，项目 > 用户）。
    * 把其工具允许/拒绝列表、模型和正文提示绑定到此 agent。显式 `model`
-   * 覆盖定义的模型，定义的模型覆盖 `tier`/phase。未知名称记录警告并
-   * 回退到默认工具/模型（名称作为散文提示）。
+   * 覆盖定义的模型，定义的模型覆盖 `tier`/phase。未知、空串或仅空白名称抛
+   * `AGENT_TYPE_NOT_FOUND`（不静默落到默认工具/模型）。省略或 `undefined` 则走默认工具/模型。
    */
   /** P0：对应 capsule.policies[].taskKey；缺省用 label。 */
   taskKey?: string;
   agentType?: string;
+  /**
+   * 本调用可见技能名允许列表。覆盖 agentType `skills`；`[]` = 零技能；
+   * 省略则用 agentType（再省略则不过滤）。改变此列表会进入 journal 身份哈希。
+   */
+  skills?: string[];
+  /**
+   * 子代理上下文模式。覆盖 agentType `contextMode`；缺省 `focused`
+   *（不加载主会话 AGENTS.md / APPEND_SYSTEM.md）。`legacy` 保持原先行为；非默认值会进入 journal 身份哈希。
+   */
+  contextMode?: ContextMode;
   /**
    * 提供商级用户标识符，作为 `user_id` 注入本 agent 的每个请求体
    * （例如 DeepSeek 按用户的 KVCache/限流隔离）。覆盖 agentType
@@ -425,6 +441,14 @@ export interface AgentOptions<TSchemaDef extends TSchema | undefined = TSchema |
   timeoutMs?: number | null;
   /** 此特定 agent 在可恢复失败后的重试次数。 */
   retries?: number;
+  /**
+   * 宿主命令门：子代理成功返回后、写入 journal 前，在宿主执行该 shell 命令
+   * （`/bin/sh -c`）。与质量助手 `gate()`（thunk+validator）不同。
+   * 非零退出 / 超时 / 启动失败 → `HOST_GATE_FAILED`（不可恢复，不重试 agent）。
+   * 省略则跳过；空串/仅空白在准备阶段拒绝。journal 回放命中不重跑。
+   * 改变此字符串会进入 journal 身份哈希。cwd：显式 `cwd` > worktree > 运行 baseCwd。
+   */
+  hostGate?: string;
 }
 
 /** 人工 checkpoint() 的选项——一个确定性、可记录、可重放的门。 */

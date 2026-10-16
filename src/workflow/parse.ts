@@ -15,9 +15,9 @@ export const DETERMINISM_BLOCKLIST = /\bDate\s*\.\s*now\b|\bMath\s*\.\s*random\b
 /**
  * 运行时确定性加固，在 vm realm 内、用户脚本之前运行。使破坏恢复的
  * 非确定性内建失效（否则重跑会产出与缓存 journal 不同的值）：
- *   - Math.random()        -> 抛出
- *   - Date.now()           -> 抛出
- *   - Date() / new Date()  -> 抛出（无参），new Date(arg) 仍可用
+ *   - Math.random()        -> 抛出（defineProperty，不可 delete/再赋值）；globalThis.Math 不可还原
+ *   - Date.now()           -> 抛出（同上）；经 .constructor 也拿不到原生 now
+ *   - Date() / new Date()  -> 抛出（无参），new Date(arg) 仍可用；globalThis.Date 不可还原
  *
  * 用 vm realm 自己的 Math/Date/Reflect，避免从宿主注入对象。桩函数在
  * `script-worker.ts` 的 vm context 里创建（闭包捕获 bridge），所以桩的
@@ -30,7 +30,25 @@ export const DETERMINISM_BLOCKLIST = /\bDate\s*\.\s*now\b|\bMath\s*\.\s*random\b
  */
 export const DETERMINISM_PRELUDE = [
   '"use strict";',
-  'Math.random = () => { throw new Error("Math.random() is unavailable in a workflow (it breaks resume); pass randomness via args or vary by index"); };',
+  // Math.random / Date：不可还原桩（writable+configurable=false）。别名
+  // `const f = Math.random; f()` 仍走同一抛错函数。defineProperty 包在
+  // try 里以保持幂等（同 realm 重复注入不炸）。目标是 resume 确定性，
+  // 不是安全沙箱——脚本仍可通过 agent() 用宿主工具。
+  "{",
+  '  const failRandom = () => { throw new Error("Math.random() is unavailable in a workflow (it breaks resume); pass randomness via args or vary by index"); };',
+  "  try {",
+  '    Object.defineProperty(Math, "random", { value: failRandom, writable: false, configurable: false });',
+  "  } catch (_)",
+  "  {",
+  "    /* already sealed in this realm */",
+  "  }",
+  "  try {",
+  '    Object.defineProperty(globalThis, "Math", { value: Math, writable: false, configurable: false });',
+  "  } catch (_)",
+  "  {",
+  "    /* already sealed in this realm */",
+  "  }",
+  "}",
   "{",
   "  const RealDate = Date;",
   '  const fail = (w) => { throw new Error(w + " is unavailable in a workflow (it breaks resume); pass a timestamp via args"); };',
@@ -41,9 +59,29 @@ export const DETERMINISM_PRELUDE = [
   "  };",
   "  SafeDate.UTC = RealDate.UTC;",
   "  SafeDate.parse = RealDate.parse;",
-  '  SafeDate.now = () => fail("Date.now()");',
-  "  SafeDate.prototype = RealDate.prototype;",
-  "  globalThis.Date = SafeDate;",
+  // 独立原型链：共享 RealDate.prototype 会让 (new Date(0)).constructor
+  // 仍指向原生 Date，经 .now() / constructor() 漏出当前时间。
+  "  SafeDate.prototype = Object.create(RealDate.prototype);",
+  '  Object.defineProperty(SafeDate.prototype, "constructor", { value: SafeDate, writable: true, configurable: true });',
+  "  try {",
+  '    Object.defineProperty(SafeDate, "now", { value: () => fail("Date.now()"), writable: false, configurable: false });',
+  "  } catch (_)",
+  "  {",
+  "    /* already sealed */",
+  "  }",
+  "  try {",
+  // 即使拿到闭包外的 RealDate，now 也已钉死。
+  '    Object.defineProperty(RealDate, "now", { value: () => fail("Date.now()"), writable: false, configurable: false });',
+  "  } catch (_)",
+  "  {",
+  "    /* already sealed */",
+  "  }",
+  "  try {",
+  '    Object.defineProperty(globalThis, "Date", { value: SafeDate, writable: false, configurable: false });',
+  "  } catch (_)",
+  "  {",
+  "    /* already sealed in this realm */",
+  "  }",
   "}",
 ].join("\n");
 
@@ -155,6 +193,16 @@ function propertyKey(node: AnyNode, path: string): string {
   throw new Error(`unsupported key type in ${path}: ${node.type}`);
 }
 
+function formatGot(value: unknown): string {
+  try {
+    const encoded = JSON.stringify(value);
+    if (encoded === undefined) return String(value);
+    return encoded.length > 120 ? `${encoded.slice(0, 117)}...` : encoded;
+  } catch {
+    return Object.prototype.toString.call(value);
+  }
+}
+
 function validateMeta(meta: unknown): asserts meta is WorkflowMeta {
   if (!meta || typeof meta !== "object") throw new Error("meta must be an object");
   const value = meta as WorkflowMeta;
@@ -165,14 +213,36 @@ function validateMeta(meta: unknown): asserts meta is WorkflowMeta {
   if (hasControlCharacters(value.description)) throw new Error("meta.description must not contain control or format characters");
   if (value.model !== undefined && typeof value.model !== "string") throw new Error("meta.model must be a string");
   if (value.phases !== undefined) {
-    if (!Array.isArray(value.phases)) throw new Error("meta.phases must be an array");
-    for (const phase of value.phases) {
-      if (!phase || typeof phase !== "object" || typeof (phase as WorkflowMetaPhase).title !== "string") {
-        throw new Error("each meta phase must have a title string");
-      }
-      if (hasControlCharacters((phase as WorkflowMetaPhase).title)) {
-        throw new Error("meta phase title must not contain control or format characters");
-      }
+    if (!Array.isArray(value.phases)) {
+      throw new Error(`meta.phases must be an array of string | {title: string}; got ${formatGot(value.phases)}`);
     }
+    const normalized: WorkflowMetaPhase[] = [];
+    for (let i = 0; i < value.phases.length; i++) {
+      const phase = value.phases[i] as unknown;
+      if (typeof phase === "string") {
+        if (!phase.trim()) {
+          throw new Error(`meta.phases[${i}] title must be a non-empty string`);
+        }
+        if (hasControlCharacters(phase)) {
+          throw new Error(`meta.phases[${i}] title must not contain control or format characters`);
+        }
+        normalized.push({ title: phase });
+        continue;
+      }
+      if (!phase || typeof phase !== "object" || Array.isArray(phase) || typeof (phase as WorkflowMetaPhase).title !== "string") {
+        throw new Error(
+          `meta.phases[${i}] must be string | {title: string}; got ${formatGot(phase)}`,
+        );
+      }
+      const objectPhase = phase as WorkflowMetaPhase;
+      if (!objectPhase.title.trim()) {
+        throw new Error(`meta.phases[${i}] title must be a non-empty string`);
+      }
+      if (hasControlCharacters(objectPhase.title)) {
+        throw new Error(`meta.phases[${i}] title must not contain control or format characters`);
+      }
+      normalized.push(objectPhase);
+    }
+    value.phases = normalized;
   }
 }

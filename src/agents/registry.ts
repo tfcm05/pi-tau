@@ -13,9 +13,9 @@
  * 模型 + 系统提示词的真实绑定，而非一段描述性提示。
  *
  * 已接入：`tools`（允许列表）、`disallowedTools`（拒绝列表）、`model`、`thinking`、
- * `skills`（注入子代理系统提示词的技能名允许列表）、`userId`（以 `user_id` 注入提供商
- * 请求体，用于单用户 KVCache/限流隔离）、正文 `prompt`，以及
- * `isolation`（`"worktree"`）→ workflow.ts 的 createWorktree()。
+ * `skills`（技能名允许列表；`[]` = 零技能）、`contextMode`（`focused`|`legacy`）、
+ * `userId`（以 `user_id` 注入提供商请求体，用于单用户 KVCache/限流隔离）、
+ * 正文 `prompt`，以及 `isolation`（`"worktree"`）→ createWorktree()。
  * 已解析但暂未接入（有文档）：`mcp`、`background`。
  */
 
@@ -24,6 +24,7 @@ import { basename, join } from "node:path";
 import { getAgentDir, parseFrontmatter } from "@earendil-works/pi-coding-agent";
 import { AGENTS_DIR } from "../infra/runtime/config.js";
 import { isThinkingLevel, type ModelThinkingLevel } from "../infra/models/spec.js";
+import type { ContextMode } from "./agent/tools.js";
 
 export interface AgentDefinition {
   /** 稳定的标识符，用作 `agentType` 值。 */
@@ -36,10 +37,15 @@ export interface AgentDefinition {
   disallowedTools?: string[];
   /**
    * 注入子代理系统提示词的技能名允许列表。
-   * 未定义 = 所有全局加载的技能。
-   * 设置后，仅这些技能会暴露给子代理。
+   * 未定义 = 所有已加载技能；`[]` = 零技能。
+   * 调用点 `agent({ skills })` 可覆盖本列表。
    */
   skills?: string[];
+  /**
+   * 子代理上下文模式。`focused`：不加载主会话 AGENTS.md / APPEND_SYSTEM.md；
+   * `legacy`：保持原先加载行为。调用点可覆盖；缺省 focused。
+   */
+  contextMode?: ContextMode;
   /** 该子代理使用的模型规格（`provider/modelId` 或裸 id）。 */
   model?: string;
   /** Pi thinking 档位。目录模型 id 仍在 `model`；这不是 model-id 后缀。 */
@@ -87,6 +93,32 @@ function toThinkingLevel(value: unknown): ModelThinkingLevel | undefined {
   return isThinkingLevel(trimmed) ? trimmed : undefined;
 }
 
+function toContextMode(value: unknown): ContextMode | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim().toLowerCase();
+  return trimmed === "focused" || trimmed === "legacy" ? trimmed : undefined;
+}
+
+/**
+ * 解析 skills 允许列表。与 tools 不同：空数组是合法的「零技能」，
+ * 不得折叠成 undefined（undefined = 不过滤）。
+ */
+function toSkillsAllowlist(value: unknown): string[] | undefined {
+  if (value == null) return undefined;
+  if (Array.isArray(value)) {
+    return value.filter((v): v is string => typeof v === "string" && v.trim().length > 0).map((v) => v.trim());
+  }
+  if (typeof value === "string") {
+    // 空字符串 → 零技能；非空按逗号拆。
+    if (!value.trim()) return [];
+    return value
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  return undefined;
+}
+
 /**
  * 解析一个代理定义的 markdown 文件。仅当既无法
  * 从文件名推导出名字、正文也为空时才返回 null。
@@ -114,7 +146,8 @@ export function parseAgentDefinition(
     description: typeof fm.description === "string" ? fm.description.trim() || undefined : undefined,
     tools: toStringArray(fm.tools),
     disallowedTools: toStringArray(fm.disallowedTools),
-    skills: toStringArray(fm.skills),
+    skills: toSkillsAllowlist(fm.skills),
+    contextMode: toContextMode(fm.contextMode ?? fm.context_mode),
     model: typeof fm.model === "string" ? fm.model.trim() || undefined : undefined,
     userId: typeof fm.user_id === "string" ? fm.user_id.trim() || undefined : undefined,
     thinking: toThinkingLevel(fm.thinking),
@@ -171,7 +204,7 @@ export function loadAgentRegistry(cwd: string, opts?: { projectDir?: string; use
   return registry;
 }
 
-/** 将 agentType 名字解析为其定义，未注册时返回 undefined。 */
+/** 将 agentType 名字解析为其定义；未注册返回 undefined（调用方抛 AGENT_TYPE_NOT_FOUND）。 */
 export function resolveAgentType(name: string | undefined, registry: AgentRegistry): AgentDefinition | undefined {
   if (!name) return undefined;
   return registry.get(name);
@@ -205,6 +238,7 @@ export function agentDefinitionKey(def: AgentDefinition | undefined): string | n
     tools: def.tools ?? null,
     disallowedTools: def.disallowedTools ?? null,
     skills: def.skills ?? null,
+    contextMode: def.contextMode ?? null,
     model: def.model ?? null,
     userId: def.userId ?? null,
     ...(def.thinking !== undefined ? { thinking: def.thinking } : {}),

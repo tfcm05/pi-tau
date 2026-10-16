@@ -15,6 +15,7 @@
 ```text
 prepareCall（同步，无 await）
   throwIfAborted → validateThinkingLevel → resolveAgentType(agentType)
+  → 未知/空串/仅空白 agentType → AGENT_TYPE_NOT_FOUND（不静默落到默认工具/模型；省略仍走默认）
   → isolation/cwd 互斥校验 → 捕获 fanoutScope 取消批次
   → ensureAgentCapacity + 预算/阶段子预算软闸门（80% 警告、100% 抛）
   → 模型优先级：显式 model > agentType.model > tier > 阶段模型
@@ -35,7 +36,9 @@ runLiveCall（限流器体内）
   worktree 隔离（失败即抛，绝不回退共享检出）→ 重试循环（retries 夹紧 0..3，
   指数退避 ≤2000ms，退避期间保留并发槽位）→ 每次尝试独立 AbortController
   （链接外部 signal 与 runFatalController）→ withTimeout → 空输出判
-  AGENT_EMPTY_OUTPUT（可恢复）→ commitWithFallback 提交用量
+  AGENT_EMPTY_OUTPUT（可恢复）
+  → 成功后若设 hostGate：宿主 `/bin/sh -c` 校验（cwd=显式 cwd>worktree>baseCwd）；失败 → HOST_GATE_FAILED（不重试 agent）
+  → commitWithFallback 提交用量
   → 成功：onAgentJournal({index, runId, hash, result, model, storeDelta})
   → 失败尝试：store.discardDelta 回滚写入，可恢复耗尽返回 null，不可恢复抛出
   → finally：keepWorktree !== false 时保留 worktree 供合并
