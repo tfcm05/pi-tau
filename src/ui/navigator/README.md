@@ -43,7 +43,13 @@ ui/display（ThemeLike、token 格式化）
 - 运行详情按 `T` 进入 **Studio 时间轴**（denied + logs + agents）。已校验红条 = sidecar 且 `verify === ok`；伪造/未签名主 logs、坏 HMAC → claim（警告色），不点亮权威红条。
 - HMAC 密钥与 runs 同权，防本机无钥篡改，**不是**跨信任边界证明。
 - 按 `f`：**DW Fork-from-journal** = `resumeFromRunId` + `prefix`（先确认，再走 scriptRev confirm）。明确 **不是** Pi `ctx.fork` / 会话 fork。
-- 按 `w`：**Worktree 清理面板**——列出该 run 相关树；默认全不勾选；仅能从日志（或日后持久化）对上本 run 的树可删；默认全保留（无一预勾选）；Space 勾选、Enter/d 确认、Esc 退出（不删）。
+- 时间轴 `r` 重跑成功后打开 `w` 面板（不自动删）。
+
+## 删除、列表标注与 worktree 清理
+
+- 按 `d`：确认后 **删除当前 run**（走 `manager.deleteRun`，含伴生文件）。
+- 列表：有预算时显示已花/预算/剩余；有 `planRef` 时标 `plan id[@rev]`。
+- 按 `w`：**Worktree 清理面板**——列出该 run 相关树；默认全保留（无一预勾选）；仅能从日志（或日后持久化）对上本 run 的树可删；Space 勾选；Enter/d 须宿主 `ui.confirm` 二次确认（缺确认框则取消、不删）；Esc 退出（不删）。
 
 ## 对外接口
 

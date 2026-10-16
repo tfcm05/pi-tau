@@ -49,3 +49,26 @@ export function fmtCost(cost: number): string {
 // 与 toLocaleString() 语义一致。
 const FULL_NUMBER_FORMAT = new Intl.NumberFormat();
 export const fmtFull = (n: number): string => FULL_NUMBER_FORMAT.format(n);
+
+/**
+ * 从 run.args.planRef 生成短标注（列表/斜杠共用）：` · plan <id>[@rev]`。
+ * 无有效 planId 时返回空串。
+ */
+export function planRefLabel(args: unknown): string {
+  if (!args || typeof args !== "object") return "";
+  const ref = (args as { planRef?: { planId?: unknown; rev?: unknown } }).planRef;
+  if (!ref || typeof ref.planId !== "string" || !ref.planId) return "";
+  const rev = typeof ref.rev === "number" ? `@${ref.rev}` : "";
+  return ` · plan ${ref.planId}${rev}`;
+}
+
+/**
+ * 有 costBudget 时：`$spent/$budget 剩 $remaining`；否则仅 spent（>0）用 fmtCost。
+ */
+export function fmtCostBudget(spent: number, budget: number | null | undefined): string {
+  if (budget == null || !(budget > 0)) {
+    return spent > 0 ? fmtCost(spent) : "";
+  }
+  const remaining = Math.max(0, budget - (spent > 0 ? spent : 0));
+  return `${fmtCost(spent > 0 ? spent : 0)}/${fmtCost(budget)} 剩 ${fmtCost(remaining)}`;
+}

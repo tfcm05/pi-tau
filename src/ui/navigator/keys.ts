@@ -20,6 +20,7 @@ export type NavAction =
   | { type: "restart" }
   | { type: "save" }
   | { type: "deleteSaved" }
+  | { type: "deleteRun" }
   | { type: "filter" }
   | { type: "rename" }
   | { type: "timeline" }
@@ -97,6 +98,10 @@ export function keyToAction(keyId: string | undefined, kind: ViewKind, itemKind?
       return kind === "runs" || kind === "phases" || kind === "agents" || kind === "detail" || kind === "timeline"
         ? { type: "worktreeCleanup" }
         : { type: "none" };
+    case "d":
+      // 删 run（二次确认）；saved 仍用 x。worktree 面板的 d 在 open.ts 先拦截。
+      if (kind === "savedDetail" || itemKind === "saved") return { type: "none" };
+      return { type: "deleteRun" };
     default:
       return { type: "none" };
   }

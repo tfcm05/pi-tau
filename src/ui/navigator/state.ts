@@ -26,7 +26,7 @@ type StackFrame = {
   selected?: ItemIdentity;
 };
 
-export type ConfirmKind = "pause" | "stop" | "deleteSaved";
+export type ConfirmKind = "pause" | "stop" | "deleteSaved" | "deleteRun";
 type ConfirmationContext = {
   kind: ViewKind;
   runId?: string;
