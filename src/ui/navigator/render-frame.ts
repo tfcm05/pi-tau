@@ -6,6 +6,7 @@ import { fmtTokenSegment, tokenFigures } from "../display/index.js";
 import { shortModel, type NavigatorModel } from "./model.js";
 import type { NavigatorState } from "./state.js";
 import type { AgentRow, PhaseRow } from "./types.js";
+import { formatGateCostSuffix } from "./visibility-annotate.js";
 
 export function pad(n: number): string {
   return n.toLocaleString();
@@ -130,7 +131,8 @@ function rightAgentRow(
   const model = shortModel(a.model) ?? "";
   // error 行附短错码（不改布局合同，只扩 label 文本）
   const labelBase =
-    a.status === "error" && a.errorCode ? `${a.label} · ${a.errorCode}` : a.label;
+    (a.status === "error" && a.errorCode ? `${a.label} · ${a.errorCode}` : a.label) +
+    formatGateCostSuffix(a);
 
   // 稳定的 2 格 marker，选中时各列不抖动："› " | "  "。
   // 布局：<marker:2><dot><sp><name> … <model> … <stats(右对齐)>。

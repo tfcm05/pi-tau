@@ -321,6 +321,10 @@ export async function executeManagedRun(
             seeded.phase = event.phase;
             seeded.prompt = clampSnapshotText(sanitizeRenderText(event.prompt));
             if (event.model) seeded.model = event.model;
+            if (event.hostGateSummary) seeded.hostGateSummary = event.hostGateSummary;
+            else delete seeded.hostGateSummary;
+            if (event.maxCost !== undefined) seeded.maxCost = event.maxCost;
+            else delete seeded.maxCost;
             agentSnapshot = seeded;
           } else {
             const prior = event.replayed ? managed.replayedAgentStatesByCallId.get(event.id) : undefined;
@@ -337,6 +341,8 @@ export async function executeManagedRun(
               sessionFile: priorSession?.sessionFile,
               tokens: prior?.tokens,
               tokenUsage: prior?.tokenUsage,
+              ...(event.hostGateSummary ? { hostGateSummary: event.hostGateSummary } : {}),
+              ...(event.maxCost !== undefined ? { maxCost: event.maxCost } : {}),
             };
             managed.snapshot.agents.push(agentSnapshot);
           }

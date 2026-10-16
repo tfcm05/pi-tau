@@ -28,6 +28,10 @@ export type NavAction =
   | { type: "rerunFrom" }
   | { type: "rerunFromFailed" }
   | { type: "worktreeCleanup" }
+  | { type: "openLog" }
+  | { type: "openPolicy" }
+  | { type: "openSealedPolicy" }
+  | { type: "resetCheckpoint" }
   | { type: "none" };
 
 export function keyToAction(keyId: string | undefined, kind: ViewKind, itemKind?: "run" | "saved"): NavAction {
@@ -111,6 +115,26 @@ export function keyToAction(keyId: string | undefined, kind: ViewKind, itemKind?
         return { type: "rerunFromFailed" };
       }
       return { type: "none" };
+    case "l":
+      // 只读打开 .log（有 runId 的浏览视图；mode 门闩在 open.ts）
+      if (kind === "savedDetail") return { type: "none" };
+      return { type: "openLog" };
+    case "o":
+      // 只读打开 .policy.jsonl（不是 HMAC 校验）
+      if (kind === "savedDetail") return { type: "none" };
+      return { type: "openPolicy" };
+    case "y":
+      // 只读打开密封 policies/<taskKey>.json（≠ o 的拒绝审计 jsonl）
+      if (kind === "savedDetail") return { type: "none" };
+      return { type: "openSealedPolicy" };
+    case "H":
+    case "shift+h":
+      // M8：清除未结算 HITL（≠ R forceLive / ≠ r 重启）；门闩在 open.ts
+      if (kind === "savedDetail" || itemKind === "saved") return { type: "none" };
+      if (kind === "runs" || kind === "phases" || kind === "agents" || kind === "detail" || kind === "timeline") {
+        return { type: "resetCheckpoint" };
+      }
+      return { type: "none" };
     default:
       return { type: "none" };
   }
@@ -118,6 +142,7 @@ export function keyToAction(keyId: string | undefined, kind: ViewKind, itemKind?
 
 export function currentCount(state: NavigatorState, model: NavigatorModel): number {
   if (state.mode === "worktreeCleanup") return state.worktreeRows.length;
+  if (state.mode === "filePager") return state.filePager?.lines.length ?? 0;
   if (state.kind === "runs") return model.visible(state.filter).items.length;
   if (state.kind === "phases" && state.runId) return model.phases(state.runId).length;
   if (state.kind === "agents" && state.runId && state.phase) return model.agents(state.runId, state.phase).length;

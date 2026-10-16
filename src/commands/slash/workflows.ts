@@ -17,6 +17,13 @@ import {
   isSignalableStatus,
   normalizeSignalPayload,
 } from "../../workflow/signal.js";
+import { confirmAndForceLiveFrom } from "../../ui/navigator/force-live-confirm.js";
+import {
+  ABORTED_RERUN_NOTIFY,
+  formatFailSummaryLine,
+  resolveFailedForceLiveTarget,
+  rerunFromFailedGate,
+} from "../../ui/navigator/fail-target.js";
 
 const STATUS_ICON: Record<string, string> = {
   pending: "·",
@@ -28,7 +35,7 @@ const STATUS_ICON: Record<string, string> = {
 };
 
 const USAGE =
-  "用法：/workflows [list] | status <id> | watch <id> | stop <id> | pause <id> | resume <id> | rerun <id> <callId|checkpoint:<id>> | signal <id> <name> [json] | rm <id> | save <name> [runId]";
+  "用法：/workflows [list] | status <id> | watch <id> | stop <id> | pause <id> | resume <id> | rerun <id> <callId|checkpoint:<id>> | rerun-failed <id> | reset-checkpoint <id> <checkpointId> | signal <id> <name> [json] | rm <id> | save <name> [runId]";
 
 
 function summarizeRun(run: PersistedRunState): string {
@@ -147,7 +154,7 @@ export function registerWorkflowCommands(
 
   pi.registerCommand("workflows", {
     description:
-      "管理工作流运行：无参数打开导航器；status/stop/pause/resume <id>｜rm <id>｜save <name> [runId]",
+      "管理工作流运行：无参数打开导航器；status/stop/pause/resume/rerun-failed <id>｜reset-checkpoint <id> <checkpointId>｜rm <id>｜save <name> [runId]",
     async handler(args: string, ctx: ExtensionCommandContext) {
       const manager = getManager();
       const parts = args.trim().split(/\s+/).filter(Boolean);
@@ -267,6 +274,97 @@ export function registerWorkflowCommands(
             );
           } catch (error) {
             ctx.ui.notify(`重跑失败：${error instanceof Error ? error.message : error}`, "error");
+          }
+          return;
+        }
+        case "rerun-failed": {
+          if (!id) {
+            return ctx.ui.notify("用法：/workflows rerun-failed <runId>", "warning");
+          }
+          const run = manager.listRuns().find((r) => r.runId === id);
+          const live = manager.getRun(id);
+          const status = live?.status ?? run?.status;
+          const gate = rerunFromFailedGate(status);
+          if (gate === "aborted") {
+            ctx.ui.notify(ABORTED_RERUN_NOTIFY, "warning");
+            return;
+          }
+          if (gate === "missing") {
+            ctx.ui.notify(`不存在运行 ${id}`, "warning");
+            return;
+          }
+          if (gate === "not-failed") {
+            ctx.ui.notify(`当前状态 ${status} 不能从失败步重跑（仅 failed）`, "warning");
+            return;
+          }
+          if (!run) {
+            ctx.ui.notify(`不存在运行 ${id}`, "warning");
+            return;
+          }
+          const liveAgents = live
+            ? Array.isArray(live.snapshot.agents)
+              ? live.snapshot.agents
+              : []
+            : undefined;
+          const target = resolveFailedForceLiveTarget(
+            {
+              runId: run.runId,
+              error: run.error,
+              errorCode: run.errorCode,
+              agents: run.agents,
+            },
+            liveAgents,
+          );
+          if (!target) {
+            ctx.ui.notify(
+              "无可重跑锚点（无带 callId 的失败步）；可用 /workflows rerun <id> <callId>",
+              "warning",
+            );
+            return;
+          }
+          const result = await confirmAndForceLiveFrom(
+            ctx.ui,
+            (runId, opts) => manager.resume(runId, opts),
+            {
+              runId: id,
+              callId: target.callId,
+              title: "从失败步重跑",
+              cost: run.tokenUsage?.cost,
+              failSummary: formatFailSummaryLine(target),
+              errorAgentCount: target.errorAgentCount,
+            },
+          );
+          if (result.ok) {
+            // confirmAndForceLiveFrom 已通知成功；这里只补 worktree 提示
+            ctx.ui.notify("旧 worktree 可在导航器按 w 清理（不自动删）", "info");
+          }
+          return;
+        }
+        case "reset-checkpoint": {
+          if (!id || !parts[2]) {
+            return ctx.ui.notify("用法：/workflows reset-checkpoint <runId> <checkpointId> [--yes]", "warning");
+          }
+          const checkpointId = parts[2]!;
+          const yes = parts.includes("--yes");
+          if (!yes) {
+            if (!(ctx.hasUI && typeof ctx.ui?.confirm === "function")) {
+              ctx.ui.notify("无法确认清除人工闸（需确认框或 --yes）", "warning");
+              return;
+            }
+          }
+          const confirm = yes
+            ? async () => true
+            : async (title: string, message: string) => Boolean(await ctx.ui.confirm!(title, message));
+          try {
+            const ok = await manager.resetCheckpoint(id, checkpointId, { confirm });
+            ctx.ui.notify(
+              ok
+                ? `已清除人工闸 ${checkpointId} · ${id}（保持 paused；请重新 attach 或自行 resume）`
+                : "已取消清除人工闸",
+              "info",
+            );
+          } catch (error) {
+            ctx.ui.notify(`清除人工闸失败：${error instanceof Error ? error.message : error}`, "error");
           }
           return;
         }

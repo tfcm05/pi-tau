@@ -66,18 +66,58 @@ export function renderNavigatorFrame(
       const cursor = idx === state.cursor ? "❯" : " ";
       const check = row.deletable ? (row.selected ? "[x]" : "[ ]") : "[-]";
       const mark = row.deletable ? "" : theme.fg("muted", " 不可删");
+      const mergeMark =
+        row.mergeable ? theme.fg("accent", " 可并") : row.deletable ? theme.fg("muted", " 不可并") : "";
       const branch = row.branch ? ` ${row.branch}` : "";
       const reason = row.reason ? ` · ${row.reason}` : "";
-      const line = `${cursor} ${check} ${row.confidence} ${row.source} ${row.path}${branch}${reason}${mark}`;
+      const mergeReason =
+        !row.mergeable && row.mergeBlockReason && row.deletable
+          ? ` · ${row.mergeBlockReason}`
+          : "";
+      const line = `${cursor} ${check} ${row.confidence} ${row.source} ${row.path}${branch}${reason}${mark}${mergeMark}${mergeReason}`;
       lines.push(idx === state.cursor ? theme.fg("accent", line) : line);
     }
     lines.push("");
+    const canMerge = state.worktreeRows.some((r) => r.selected && r.mergeable);
     lines.push(
       theme.fg(
         "dim",
-        "↑/↓ 选择 · Space 勾选 · Enter/d 确认删除 · Esc 退出（不删）",
+        canMerge
+          ? "↑/↓ 选择 · Space 勾选 · Enter/d 删除 · m 合并进当前分支 · Esc 退出"
+          : "↑/↓ 选择 · Space 勾选 · Enter/d 确认删除 · Esc 退出（不删）",
       ),
     );
+    return lines.slice(0, Math.max(0, viewportRows));
+  }
+
+  if (state.mode === "filePager" && state.filePager) {
+    const fp = state.filePager;
+    lines.push(theme.bold(`只读 · ${fp.title}`));
+    lines.push(
+      theme.fg(
+        "dim",
+        fp.kind === "sealedPolicy"
+          ? "密封 TaskPolicy（不是 HMAC 校验；不是 `.policy.jsonl`）"
+          : fp.kind === "policy"
+            ? "`.policy.jsonl`（不是 HMAC 校验）"
+            : "`.log`",
+      ),
+    );
+    lines.push("");
+    const bodyCap = Math.max(1, viewportRows - 6);
+    const start = Math.max(0, Math.min(fp.scroll, Math.max(0, fp.lines.length - bodyCap)));
+    // keep scroll in sync if clamp needed
+    if (start !== fp.scroll) fp.scroll = start;
+    const slice = fp.lines.slice(start, start + bodyCap);
+    if (!slice.length) {
+      lines.push(theme.fg("muted", "  （空）"));
+    } else {
+      for (const line of slice) {
+        lines.push(line);
+      }
+    }
+    lines.push("");
+    lines.push(theme.fg("dim", "↑/↓ Pg g/G 滚动 · Esc/← 关闭（只读；不删不重跑）"));
     return lines.slice(0, Math.max(0, viewportRows));
   }
 
@@ -149,17 +189,31 @@ function footerHint(
           "esc 返回",
         );
       } else {
-        parts.push("enter 打开分页器", "t 跟踪", "esc 返回");
+        parts.push("enter 打开分页器", "t 跟踪", "l 日志", "o 策略旁证", "y 密封策略", "esc 返回");
       }
       if (state.runId && model.runStatus(state.runId) === "failed") {
         parts.push("R 从失败步重跑");
+      }
+      if (
+        state.runId &&
+        model.runStatus(state.runId) === "paused" &&
+        model.unsettledHitlCheckpoint(state.runId)
+      ) {
+        parts.push("H 清除人工闸");
       }
       break;
     case "savedDetail":
       parts.push("↑/↓ 移动", "PgUp/PgDn 翻页", "g/G 末尾", "esc 返回", "r 重命名", "x 删除");
       break;
     case "timeline":
-      parts.push("↑/↓ 滚动", "f Fork-from-journal", "r 从这里重跑", "w 清理 worktree", "d 删除", "esc 返回");
+      parts.push("↑/↓ 滚动", "f Fork-from-journal", "r 从这里重跑", "w 清理 worktree", "d 删除", "l 日志", "o 策略旁证", "y 密封策略", "esc 返回");
+      if (
+        state.runId &&
+        model.runStatus(state.runId) === "paused" &&
+        model.unsettledHitlCheckpoint(state.runId)
+      ) {
+        parts.push("H 清除人工闸");
+      }
       break;
     case "runs": {
       const item = state.currentItem(snapshot ?? model.visible(state.filter));
@@ -174,10 +228,17 @@ function footerHint(
           "T 时间轴",
           "f Fork",
           "w 清理 worktree",
+          "l 日志",
+          "o 策略旁证",
+          "y 密封策略",
         );
         // 仅 failed 且有摘要/可锚时提示 R（H1-A）
         if (item.row.status === "failed" && item.row.failSummary) {
           parts.push("R 从失败步重跑");
+        }
+        // M8：paused + 未结算 HITL 才露 H（≠ R）
+        if (item.row.status === "paused" && model.unsettledHitlCheckpoint(item.row.runId)) {
+          parts.push("H 清除人工闸");
         }
       } else if (item?.kind === "saved") {
         parts.push("r 重命名", "x 删除");
@@ -191,7 +252,14 @@ function footerHint(
       if (state.runId && model.runStatus(state.runId) === "failed") {
         parts.push("R 从失败步重跑");
       }
-      parts.push("w 清理 worktree", "d 删除");
+      if (
+        state.runId &&
+        model.runStatus(state.runId) === "paused" &&
+        model.unsettledHitlCheckpoint(state.runId)
+      ) {
+        parts.push("H 清除人工闸");
+      }
+      parts.push("w 清理 worktree", "d 删除", "l 日志", "o 策略旁证", "y 密封策略");
       break;
     }
     default:
