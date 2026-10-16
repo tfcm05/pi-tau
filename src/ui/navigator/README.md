@@ -43,6 +43,7 @@ ui/display（ThemeLike、token 格式化）
 - 运行详情按 `T` 进入 **Studio 时间轴**（denied + logs + agents）。已校验红条 = sidecar 且 `verify === ok`；伪造/未签名主 logs、坏 HMAC → claim（警告色），不点亮权威红条。
 - HMAC 密钥与 runs 同权，防本机无钥篡改，**不是**跨信任边界证明。
 - 按 `f`：**DW Fork-from-journal** = `resumeFromRunId` + `prefix`（先确认，再走 scriptRev confirm）。明确 **不是** Pi `ctx.fork` / 会话 fork。
+- 按 `w`：**Worktree 清理面板**——列出该 run 相关树；默认全不勾选；仅能从日志（或日后持久化）对上本 run 的树可删；默认全保留（无一预勾选）；Space 勾选、Enter/d 确认、Esc 退出（不删）。
 
 ## 对外接口
 

@@ -54,7 +54,7 @@ return await agent(
 - **并行编排**——一次脚本最多同时扇出 16 个、全程累计 1000 个子代理。
 - **按 agent 路由模型**——用 `small`、`medium` 或 `big` 档位，或指定确切的 provider/model 与思考层级。
 - **带日志的恢复（Journaled resume）**——中断后重放已完成的 agent，无需重跑、也无需再花它们的 token（前提是 journal 侧文件完整，即 `journalStatus: complete`）。侧文件写入失败会记进运行日志并标 `journalFragile`，恢复时按 `partial` 重跑缺口。编排器还能用**编辑过的脚本**恢复（`resumeFromRunId`）。缺省 `resumeMode` 是 `prefix`：未改动的 `agent()` 调用从缓存重放，第一个改过、新加或没跑完的调用之后全部重跑。`replay-completed` 多一件事：同一次 `parallel()` / `pipeline()` 里已经做完的调用可以跨过没跑完的缺口；改过的调用仍会让它后面全部重跑。
-- **Git worktree 隔离**——用 `isolation: "worktree"` 让并行 agent 在一次性分支上安全编辑。创建失败会带 `reason` 抛错，不会悄悄共用主工作目录。`keepWorktree` 默认 `true`（留给后续合并）；设为 `false` 则在调用结束后删除。
+- **Git worktree 隔离**——用 `isolation: "worktree"` 让并行 agent 在一次性分支上安全编辑。创建失败会带 `reason` 抛错，不会悄悄共用主工作目录。`keepWorktree` 默认 `true`（留给后续合并）；设为 `false` 则在调用结束后删除。残留树可在 `/workflows` 导航器按 **`w`** 打开清理面板：默认全保留；只有运行日志（或日后持久化清单）能对上的树可勾选删除；单靠目录名前缀猜的只展示不可删。删除遵守密封规则（拒 symlink 密封根；只删严格子目录；禁删密封根自身）。
 - **用量可量化**——报告每个子代理会话的真实 token 与费用；只在需要时添加 run/phase/agent 预算。
 - **后台运行可见**——从进度面板或 `/workflows` 导航器查看阶段、agent、模型、fresh/缓存 token、费用和实时 tok/s。
 - **质量模式**——用 `verify()`、`judgePanel()`、`loopUntilDry()` 和 `completenessCheck()` 组合，而不用自己重建评审循环。
@@ -191,7 +191,7 @@ Pi 可以直接用 `workflow_control` 工具管理后台运行，而不必让你
 | `/workflows-progress compact\|detailed\|status\|max <N>` | 实时面板的详细程度（detailed 模式下每阶段最多显示的 agent 数） |
 | `/workflows-models` | 查看模型档位与思考层级的映射 |
 
-导航器按键：`↑/↓` 选择 · `PgUp/PgDn` 翻页 · `Home/End` 跳转 · `/` 过滤（运行按名称/ID/状态，已保存工作流按名称/描述）· `enter/→` 打开 · `esc/←` 返回。过滤即时更新可见列表，`enter` 提交草稿；过滤编辑中 `esc` 取消草稿但保留已提交的查询，浏览中 `esc` 先清过滤、再按一次才返回/关闭。运行上 `p` 暂停、`x` 停止（均再按确认）、`r` 重启、`s` 保存，查看阶段/agent/详情时仍绑定该运行。运行详情还可：`T` 打开 Studio 时间轴；`f` 做 DW Fork-from-journal（`resumeFromRunId` + `prefix`，**不是** Pi `ctx.fork`；先确认，脚本哈希漂移再 confirm）；时间轴上 `r` 对选中的 agent 行做**从指定点重跑**（强制 live；确认卡含费用/嵌套/后续 checkpoint/并行警告）。已保存工作流上 `r` 重命名、`x` 删除（再按确认）；重命名 `enter` 提交、`esc` 取消；名称不能含空白、控制字符或路径分隔符。`q` 退出。
+导航器按键：`↑/↓` 选择 · `PgUp/PgDn` 翻页 · `Home/End` 跳转 · `/` 过滤（运行按名称/ID/状态，已保存工作流按名称/描述）· `enter/→` 打开 · `esc/←` 返回。过滤即时更新可见列表，`enter` 提交草稿；过滤编辑中 `esc` 取消草稿但保留已提交的查询，浏览中 `esc` 先清过滤、再按一次才返回/关闭。运行上 `p` 暂停、`x` 停止（均再按确认）、`r` 重启、`s` 保存，查看阶段/agent/详情时仍绑定该运行。运行详情还可：`T` 打开 Studio 时间轴；`f` 做 DW Fork-from-journal（`resumeFromRunId` + `prefix`，**不是** Pi `ctx.fork`；先确认，脚本哈希漂移再 confirm）；时间轴上 `r` 对选中的 agent 行做**从指定点重跑**（强制 live；确认卡含费用/嵌套/后续 checkpoint/并行警告）。运行上 **`w`** 打开 **worktree 清理面板**（默认全保留，无一预勾选；Space 勾选可删行；Enter/d 二次确认后删除）。已保存工作流上 `r` 重命名、`x` 删除（再按确认）；重命名 `enter` 提交、`esc` 取消；名称不能含空白、控制字符或路径分隔符。`q` 退出。
 
 agent 详情默认使用紧凑摘要：已完成的 agent 显示最终结果，活跃 agent 显示提示词和最近两条历史事件。按 `enter` 打开完整的语法高亮翻页器；翻页器内用 `j/k` 或 `↑/↓` 逐行、`PgUp/PgDn` 翻页、`g/G` 跳到首尾、`t` 切换实时尾随模式。
 
@@ -291,6 +291,8 @@ function parseOrFlag(text, requiredKeys) {
 - **脚本漂移：** resume / 导航器 Fork 时若脚本相对批准哈希变化 → UI `confirm`，无 UI 则失败。
 - **信号：** 脚本里 `waitForSignal(name)`；用 `/workflows signal` 或 `workflow_control` 的 `signal` 投递。DW **进程内**总线，不是 Pi `waitForEvent`，也不是跨机器 durable sleep。
 - **Fork-from-journal：** 导航器 `f` = DW `resumeFromRunId` + `prefix` 重放，明确不是会话/`ctx.fork`。
+- **Worktree 清理：** 导航器 `w` → 按 run 列出 `.pi/worktrees` 相关树；默认全保留（无一预勾选）；可删靠本 run 的 `worktree kept:` 日志（或日后持久化清单）；单靠目录名前缀猜的、以及扫盘+git 但对不上本 run 日志的，只展示不可删；running/pending 整表只读；未知 path 整批拒绝。删除拒 symlink 密封根，只删密封根下的严格子目录，禁止删密封根自身。重跑不会自动删旧树。
+
 - **从指定点重跑：** `/workflows rerun <runId> <callId|checkpoint:<id>>` 或导航器时间轴 `r`。与 `prefix` / `replay-completed` **正交**：该点起强制 live（即使 hash 命中）；下界默认不落盘，`persistForceLiveFrom: true` 会拒绝。未结算 HITL（waiting/resuming）时拒绝。父帧 forceLive 时嵌套子工作流全部重新执行（不重放子 journal）。**不是** fork 树，也不是 Pi `ctx.fork`，也不是「重答」waiting 闸。
 
 **路径闸限制（字面量 / token 级）：** 静态抽取命令里的路径与模式，**不是** bash AST，拦不住任意间接引用。在 `worktree-only` / `readonly-probe` 下，命令串里未解析的 `$var` / `$''` / `$(…)` / 反引号会 deny。

@@ -58,6 +58,12 @@ import {
   resolveResumeMaxAgents,
 } from "./construct.js";
 import { recoverJournal } from "./journal-recovery.js";
+import {
+  cleanupRunWorktrees as cleanupRunWorktreesImpl,
+  listRunWorktrees as listRunWorktreesImpl,
+  type CleanupRunWorktreesResult,
+  type ListRunWorktreesResult,
+} from "./worktree-cleanup.js";
 import { assertScriptRevOrConfirm, scriptPinFromArgs } from "../policy/index.js";
 import {
   buildMaxIndexByRunId,
@@ -1054,6 +1060,56 @@ export class WorkflowManager extends EventEmitter {
     } finally {
       this.persistence.releaseRunLease(lease);
     }
+  }
+
+  /**
+   * 列出该 run 相关的 worktree（清理面板）。fs-slug-only 不可删；可删靠 log/persist。
+   */
+  async listRunWorktrees(runId: string): Promise<ListRunWorktreesResult> {
+    const run =
+      this.listAllRuns().find((r) => r.runId === runId) ??
+      (() => {
+        const live = this.registry.get(runId);
+        return live ? buildPersistedRunState(live, live.startedAt) : undefined;
+      })();
+    if (!run) {
+      return { ok: false, reason: "run-not-found", rows: [] };
+    }
+    return listRunWorktreesImpl({
+      runId,
+      run,
+      allRuns: this.listAllRuns(),
+      managerCwd: this.config.cwd,
+    });
+  }
+
+  /**
+   * 删除用户勾选且 deletable 的 worktree。未知/heuristic path → 整批 fail-closed。
+   */
+  async cleanupRunWorktrees(
+    runId: string,
+    paths: string[],
+    opts?: { confirm?: (message: string) => Promise<boolean> },
+  ): Promise<CleanupRunWorktreesResult> {
+    const run =
+      this.listAllRuns().find((r) => r.runId === runId) ??
+      (() => {
+        const live = this.registry.get(runId);
+        return live ? buildPersistedRunState(live, live.startedAt) : undefined;
+      })();
+    if (!run) {
+      return { ok: false, reason: "run-not-found", deleted: [], failed: [] };
+    }
+    return cleanupRunWorktreesImpl(
+      {
+        runId,
+        run,
+        allRuns: this.listAllRuns(),
+        managerCwd: this.config.cwd,
+      },
+      paths,
+      opts,
+    );
   }
 }
 
