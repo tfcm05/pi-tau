@@ -38,7 +38,7 @@ export enum WorkflowErrorCode {
   MODEL_NOT_FOUND = "MODEL_NOT_FOUND",
   /**
    * agent() 的 `agentType` 未命中本次运行快照的注册表。绝不静默落到默认
-   * 工具/模型——未知名字在准备阶段 fail-closed，与 MODEL_NOT_FOUND 同向。
+   * 工具/模型——未知名字在准备阶段 fail-closed，与 MODEL_NOT_FOUND 同一策略。
    */
   AGENT_TYPE_NOT_FOUND = "AGENT_TYPE_NOT_FOUND",
   /**
