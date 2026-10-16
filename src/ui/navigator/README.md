@@ -50,6 +50,7 @@ ui/display（ThemeLike、token 格式化）
 - 按 `f`：**DW Fork-from-journal** = `resumeFromRunId` + `prefix`（须宿主确认框，无则取消；再走 scriptRev confirm）。明确 **不是** Pi `ctx.fork` / 会话 fork。
 - 时间轴 `r` 重跑成功后打开 `w` 面板（不自动删）；无宿主确认框则取消、不重跑。
 - 失败 run 按 **`R`**（或 slash `/workflows rerun-failed`）：从失败步 force live（与时间轴 `r` 同确认流）；小写 `r` = 重启新 run。已中止（aborted）不能 `R`。
+- **`H`**：仅 `paused` 且 checkpoint 为 waiting/resuming 时清除未结算人工闸（须 `ui.confirm`，无则 fail-closed）；成功后保持 paused，请重新 attach 或自行 resume。≠ `R`/`r`。
 
 ## 删除、列表标注与 worktree 清理
 

@@ -31,6 +31,7 @@ export type NavAction =
   | { type: "openLog" }
   | { type: "openPolicy" }
   | { type: "openSealedPolicy" }
+  | { type: "resetCheckpoint" }
   | { type: "none" };
 
 export function keyToAction(keyId: string | undefined, kind: ViewKind, itemKind?: "run" | "saved"): NavAction {
@@ -126,6 +127,14 @@ export function keyToAction(keyId: string | undefined, kind: ViewKind, itemKind?
       // 只读打开密封 policies/<taskKey>.json（≠ o 的拒绝审计 jsonl）
       if (kind === "savedDetail") return { type: "none" };
       return { type: "openSealedPolicy" };
+    case "H":
+    case "shift+h":
+      // M8：清除未结算 HITL（≠ R forceLive / ≠ r 重启）；门闩在 open.ts
+      if (kind === "savedDetail" || itemKind === "saved") return { type: "none" };
+      if (kind === "runs" || kind === "phases" || kind === "agents" || kind === "detail" || kind === "timeline") {
+        return { type: "resetCheckpoint" };
+      }
+      return { type: "none" };
     default:
       return { type: "none" };
   }

@@ -35,7 +35,7 @@ const STATUS_ICON: Record<string, string> = {
 };
 
 const USAGE =
-  "用法：/workflows [list] | status <id> | watch <id> | stop <id> | pause <id> | resume <id> | rerun <id> <callId|checkpoint:<id>> | rerun-failed <id> | signal <id> <name> [json] | rm <id> | save <name> [runId]";
+  "用法：/workflows [list] | status <id> | watch <id> | stop <id> | pause <id> | resume <id> | rerun <id> <callId|checkpoint:<id>> | rerun-failed <id> | reset-checkpoint <id> <checkpointId> | signal <id> <name> [json] | rm <id> | save <name> [runId]";
 
 
 function summarizeRun(run: PersistedRunState): string {
@@ -337,6 +337,34 @@ export function registerWorkflowCommands(
           if (result.ok) {
             // confirmAndForceLiveFrom 已通知成功；这里只补 worktree 提示
             ctx.ui.notify("旧 worktree 可在导航器按 w 清理（不自动删）", "info");
+          }
+          return;
+        }
+        case "reset-checkpoint": {
+          if (!id || !parts[2]) {
+            return ctx.ui.notify("用法：/workflows reset-checkpoint <runId> <checkpointId> [--yes]", "warning");
+          }
+          const checkpointId = parts[2]!;
+          const yes = parts.includes("--yes");
+          if (!yes) {
+            if (!(ctx.hasUI && typeof ctx.ui?.confirm === "function")) {
+              ctx.ui.notify("无法确认清闸（需确认框或 --yes）", "warning");
+              return;
+            }
+          }
+          const confirm = yes
+            ? async () => true
+            : async (title: string, message: string) => Boolean(await ctx.ui.confirm!(title, message));
+          try {
+            const ok = await manager.resetCheckpoint(id, checkpointId, { confirm });
+            ctx.ui.notify(
+              ok
+                ? `已清除人工闸 ${checkpointId} · ${id}（保持 paused；请重新 attach 或自行 resume）`
+                : "已取消清闸",
+              "info",
+            );
+          } catch (error) {
+            ctx.ui.notify(`清闸失败：${error instanceof Error ? error.message : error}`, "error");
           }
           return;
         }

@@ -279,6 +279,20 @@ export class NavigatorModel {
     return asText(this.snapshot(runId)?.status ?? "unknown");
   }
 
+  /**
+   * M8：未结算 HITL（waiting|resuming）时返回闸元数据；否则 undefined。
+   * 供 footer `H` 与按键门闩共用。
+   */
+  unsettledHitlCheckpoint(
+    runId: string,
+  ): { checkpointId: string; status: "waiting" | "resuming" } | undefined {
+    const live = this.manager.getRun(runId);
+    const cp = live?.checkpoint ?? this.manager.listRuns().find((r) => r.runId === runId)?.checkpoint;
+    if (!cp) return undefined;
+    if (cp.status !== "waiting" && cp.status !== "resuming") return undefined;
+    return { checkpointId: cp.checkpointId, status: cp.status };
+  }
+
   phases(runId: string): PhaseRow[] {
     const snap = this.snapshot(runId)?.snapshot;
     if (!snap) return [];

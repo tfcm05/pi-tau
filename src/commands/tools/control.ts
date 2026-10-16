@@ -25,10 +25,11 @@ const workflowControlSchema = Type.Object(
         Type.Literal("resume"),
         Type.Literal("stop"),
         Type.Literal("signal"),
+        Type.Literal("resetCheckpoint"),
       ],
       {
         description:
-          "list = all runs (no runId); status/pause/resume/stop/signal act on one run and require runId. signal delivers a DW in-process waitForSignal (not Pi waitForEvent).",
+          "list = all runs (no runId); status/pause/resume/stop/signal/resetCheckpoint act on one run and require runId. resetCheckpoint clears unsettled HITL (not forceLive). signal delivers a DW in-process waitForSignal (not Pi waitForEvent).",
       },
     ),
     runId: Type.Optional(
@@ -40,7 +41,7 @@ const workflowControlSchema = Type.Object(
     checkpointId: Type.Optional(
       Type.String({
         minLength: 1,
-        description: "Exact durable checkpoint ID with an attached controller response. For resume only.",
+        description: "HITL checkpoint ID: for resume = attach target with response; for resetCheckpoint = unsettled waiting/resuming id to clear.",
       }),
     ),
     resumeMode: Type.Optional(
@@ -123,7 +124,7 @@ export function createWorkflowControlTool(
     name: "workflow_control",
     label: "Workflow Control",
     description:
-      "List and inspect workflow runs, or pause, resume, stop, and signal them directly without the user issuing a slash command. Prefer it inside /plan; the tool stays registered outside planning mode, and /workflows remains available. signal = DW in-process waitForSignal delivery (not Pi waitForEvent).",
+      "List and inspect workflow runs, or pause, resume, stop, signal, and resetCheckpoint (clear unsettled HITL) them directly without the user issuing a slash command. Prefer it inside /plan; the tool stays registered outside planning mode, and /workflows remains available. signal = DW in-process waitForSignal delivery (not Pi waitForEvent).",
     promptSnippet: "Inspect and manage workflow runs directly by canonical run ID",
     promptGuidelines: [
       "Use workflow_control for workflow run lifecycle management inside /plan; do not ask the user to type /workflows when this tool can perform the action.",
@@ -187,6 +188,14 @@ export function createWorkflowControlTool(
           case "stop":
             if (!manager.stop(run.runId)) return invalidTransition("stop", run);
             return actionSuccess("stop", "stopped", currentSummary(manager, run));
+          case "resetCheckpoint": {
+            if (!params.checkpointId) {
+              return controlError("resetCheckpoint", run.runId, "checkpointId is required", allowedActions(run.status));
+            }
+            const ok = await manager.resetCheckpoint(run.runId, params.checkpointId);
+            if (!ok) return invalidTransition("resetCheckpoint", run);
+            return actionSuccess("resetCheckpoint", "reset", currentSummary(manager, run));
+          }
           case "signal": {
             // H2: lifecycle gate — only running/paused; never poison buses for unknown/terminal.
             if (!isSignalableStatus(run.status)) return invalidTransition("signal", run);
@@ -223,9 +232,9 @@ function normalizeInput(value: unknown): WorkflowControlInput {
     throw new Error("workflow_control requires an object argument");
   }
   const input = value as Record<string, unknown>;
-  const actions = new Set(["list", "status", "pause", "resume", "stop", "signal"]);
+  const actions = new Set(["list", "status", "pause", "resume", "stop", "signal", "resetCheckpoint"]);
   if (typeof input.action !== "string" || !actions.has(input.action)) {
-    throw new Error("workflow_control requires action: list|status|pause|resume|stop|signal");
+    throw new Error("workflow_control requires action: list|status|pause|resume|stop|signal|resetCheckpoint");
   }
 
   const allowedKeys =
@@ -242,7 +251,9 @@ function normalizeInput(value: unknown): WorkflowControlInput {
           ])
         : input.action === "signal"
           ? new Set(["action", "runId", "signalName", "signalPayload"])
-          : new Set(["action", "runId"]);
+          : input.action === "resetCheckpoint"
+            ? new Set(["action", "runId", "checkpointId"])
+            : new Set(["action", "runId"]);
   const extraKey = Object.keys(input).find((key) => !allowedKeys.has(key));
   if (extraKey) throw new Error(`workflow_control action "${input.action}" does not accept ${extraKey}`);
 
@@ -290,6 +301,14 @@ function normalizeInput(value: unknown): WorkflowControlInput {
   ) {
     throw new Error('workflow_control action "signal" requires signalName');
   }
+  if (input.action === "resetCheckpoint") {
+    if (Object.hasOwn(input, "forceLiveFromCallId") || Object.hasOwn(input, "forceLiveFromCheckpointId")) {
+      throw new Error('workflow_control action "resetCheckpoint" cannot combine with forceLiveFrom*');
+    }
+    if (typeof input.checkpointId !== "string" || !input.checkpointId) {
+      throw new Error('workflow_control action "resetCheckpoint" requires checkpointId');
+    }
+  }
   return input as WorkflowControlInput;
 }
 
@@ -330,7 +349,7 @@ function allowedActions(status: RunStatus): string[] {
     case "running":
       return ["status", "pause", "stop", "signal"];
     case "paused":
-      return ["status", "resume", "stop", "signal"];
+      return ["status", "resume", "stop", "signal", "resetCheckpoint"];
     case "failed":
     case "pending":
       return ["status", "resume"];

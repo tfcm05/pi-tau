@@ -194,12 +194,26 @@ function footerHint(
       if (state.runId && model.runStatus(state.runId) === "failed") {
         parts.push("R 从失败步重跑");
       }
+      if (
+        state.runId &&
+        model.runStatus(state.runId) === "paused" &&
+        model.unsettledHitlCheckpoint(state.runId)
+      ) {
+        parts.push("H 清除人工闸");
+      }
       break;
     case "savedDetail":
       parts.push("↑/↓ 移动", "PgUp/PgDn 翻页", "g/G 末尾", "esc 返回", "r 重命名", "x 删除");
       break;
     case "timeline":
       parts.push("↑/↓ 滚动", "f Fork-from-journal", "r 从这里重跑", "w 清理 worktree", "d 删除", "l 日志", "o 策略旁证", "y 密封策略", "esc 返回");
+      if (
+        state.runId &&
+        model.runStatus(state.runId) === "paused" &&
+        model.unsettledHitlCheckpoint(state.runId)
+      ) {
+        parts.push("H 清除人工闸");
+      }
       break;
     case "runs": {
       const item = state.currentItem(snapshot ?? model.visible(state.filter));
@@ -222,6 +236,10 @@ function footerHint(
         if (item.row.status === "failed" && item.row.failSummary) {
           parts.push("R 从失败步重跑");
         }
+        // M8：paused + 未结算 HITL 才露 H（≠ R）
+        if (item.row.status === "paused" && model.unsettledHitlCheckpoint(item.row.runId)) {
+          parts.push("H 清除人工闸");
+        }
       } else if (item?.kind === "saved") {
         parts.push("r 重命名", "x 删除");
       }
@@ -233,6 +251,13 @@ function footerHint(
       parts.push("↑/↓ 选择", "enter 打开", "esc 返回", "q 退出");
       if (state.runId && model.runStatus(state.runId) === "failed") {
         parts.push("R 从失败步重跑");
+      }
+      if (
+        state.runId &&
+        model.runStatus(state.runId) === "paused" &&
+        model.unsettledHitlCheckpoint(state.runId)
+      ) {
+        parts.push("H 清除人工闸");
       }
       parts.push("w 清理 worktree", "d 删除", "l 日志", "o 策略旁证", "y 密封策略");
       break;

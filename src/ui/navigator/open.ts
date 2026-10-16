@@ -643,6 +643,44 @@ export function openWorkflowNavigator(
               }
               break;
             }
+            case "resetCheckpoint": {
+              // M8：清除未结算 HITL（≠ R/r forceLive）；无 ui.confirm → fail-closed
+              const id = state.activeRunId(model, snapshot()) ?? state.runId;
+              if (!id) {
+                ui.notify("未选择运行", "warning");
+                break;
+              }
+              const live = manager.getRun(id);
+              const run = manager.listRuns().find((candidate) => candidate.runId === id);
+              const status = live?.status ?? run?.status;
+              const cp = live?.checkpoint ?? run?.checkpoint;
+              const unsettled =
+                cp && (cp.status === "waiting" || cp.status === "resuming") ? cp : undefined;
+              if (status !== "paused" || !unsettled) {
+                ui.notify("当前无未结算人工闸可清除（仅 paused + waiting/resuming）", "warning");
+                break;
+              }
+              if (typeof ui.confirm !== "function") {
+                ui.notify("无法确认清闸（宿主未提供确认框）；已取消", "warning");
+                break;
+              }
+              const uiConfirm = async (title: string, message: string) =>
+                Boolean(await ui.confirm!(title, message));
+              try {
+                const ok = await manager.resetCheckpoint(id, unsettled.checkpointId, {
+                  confirm: uiConfirm,
+                });
+                ui.notify(
+                  ok
+                    ? "人工闸已清除；请重新作答（attach）或自行 resume / 需要时再 forceLive"
+                    : "已取消清闸",
+                  "info",
+                );
+              } catch (error) {
+                ui.notify(`清闸失败：${error instanceof Error ? error.message : error}`, "error");
+              }
+              break;
+            }
             case "rerunFrom": {
               // 从时间轴选中行 forceLive（≠ fork / ≠ HITL 重答）；无 confirm → fail-closed
               const id = state.activeRunId(model, snapshot()) ?? state.runId;
