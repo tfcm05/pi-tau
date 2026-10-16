@@ -12,7 +12,7 @@
 | `agent-call.ts` | 121 | `agent()` 调用点入口：调用级 `timeoutMs` 同步校验、命名线程串行簿记、`inFlight` 跟踪；主干交给 `agent-call/impl.ts` |
 | `agent-call/impl.ts` | 525 | `agent()` 实现体，三段同层闭包：`prepareCall`（校验/门禁/恢复键）→ `replayFromJournal`（最长未变更前缀回放）→ `runLiveCall`（限流器→worktree→重试→用量→journal）。值层依赖 `agents/`，不能脱离 SDK 单测 |
 | `quality.ts` | 239 | 六个内置质量 helper（verify / judgePanel / loopUntilDry / completenessCheck / retry / gate）；经 `QualityHelperContext`（5 项）反向取运行时能力，不碰 agents/SDK，可用假 agent 单测 |
-| `parse.ts` | 173 | acorn 解析脚本、剥离并校验 `export const meta`（必须首语句、纯字面量）；`DETERMINISM_BLOCKLIST` 快检 + `DETERMINISM_PRELUDE` 运行时加固 |
+| `parse.ts` | — | acorn 解析脚本、剥离并校验 `export const meta`（必须首语句、纯字面量）；`meta.phases` 接受 `string | {title}`；`DETERMINISM_BLOCKLIST` 快检 + `DETERMINISM_PRELUDE`（Math/Date 不可还原桩） |
 | `script-worker.ts` | 沙箱 worker 端：vm context（`Object.create(null)` 全局 + 1000ms 同步超时）内建桩——await 型 RPC、void 型 log、本地组合子、SAB 同步预算查询；回报注入面喂 `diagnoseAlignment` |
 | `error-wire.ts` | 宿主↔worker 错误载荷的线格式单源：`SerializedWorkerError` 形状 + 两端各一对序列化/还原（宿主侧重建成 `WorkflowError`/`WorkflowCheckpointSuspensionError` 实例供分类；worker 侧只还原带附加字段的裸 Error，vm 里的脚本拿不到宿主的类） |
 | `sync-protocol.ts` | 宿主↔worker 同步 RPC 通道（`budget.spent/remaining`）的字段布局与编解码单源；Infinity 走显式哨兵 |
@@ -41,7 +41,7 @@ runWorkflow：组装 runtimeImplementations（agent/parallel/…/checkpoint/budg
   ▼
 沙箱（默认 Worker；`subprocess`/`container` 见下节）：DETERMINISM_PRELUDE + async IIFE 投入 vm context
   │  Object.create(null) 全局 + 1000ms 同步超时；无 fs/env/require/网络
-  │  Date.now / Math.random / new Date() 被 prelude 改为抛错（重放确定性）
+  │  Date.now / Math.random / new Date() 被 prelude 以不可还原桩抛错（重放确定性，非安全沙箱）
   ▼
 脚本可见全局分三类：
   ├─ RPC 桩：agent/phase/checkpoint/waitForSignal/workflow/verify/judgePanel/completenessCheck/log

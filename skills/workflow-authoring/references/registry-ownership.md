@@ -3,7 +3,7 @@
 ## Model routes
 
 - `model`: exact model selector (highest priority)
-- `agentType`: a named user/project definition that can bind tools, model, role instructions, and `user_id` (see below)
+- `agentType`: a named user/project definition that can bind tools, skills, contextMode, model, role instructions, and `user_id` (see below)
 - `tier`: a configured route name (e.g. small/medium/big)
 - Phase `model`, `metadata.model`, implicit medium, and session default degrade in that order
 
@@ -28,9 +28,11 @@ The `agentType`-bound model overrides `tier`; an explicit `model` overrides both
 A `user_id` frontmatter string is injected into the `user_id` of every subagent's per-request body for that type (via the Model's samplingParams), enabling DeepSeek-style user-level KV-cache/rate-limit/content-safety isolation.
 It must match `[a-zA-Z0-9\-_]+` and be at most 512 characters. An explicit `userId` option passed to `agent()` overrides the agentType-defined `user_id`.
 
-## Subagent skill, tool, and extension isolation
+## Subagent skill, tool, context, and extension isolation
 
-- Subagent frontmatter filtering: `tools:` (allowlist) and `disallowedTools:` (denylist) double-filter subagent-visible tools via `applyToolPolicy` (keep by allowlist first, then strip the denylist); `skills:` allowlist decides the subagent-visible skill allowlist
+- Subagent frontmatter filtering: `tools:` (allowlist) and `disallowedTools:` (denylist) double-filter subagent-visible tools via `applyToolPolicy` (keep by allowlist first, then strip the denylist); `skills:` allowlist decides the subagent-visible skill allowlist (`[]` = zero skills)
+- Call-site `agent({ skills })` overrides agentType `skills` (including `[]` for zero skills); omitted keeps the agentType allowlist (or all loaded skills). Call-site skills (including []) participate in journal resume identity; omit to keep the prior hash
+- `contextMode`: `focused` (default) does not load host `AGENTS.md` / `APPEND_SYSTEM.md` into the subagent; `legacy` keeps the previous loader behavior. Call-site overrides agentType; non-default values participate in journal resume identity
 - `~/.pi/workflows/settings.json` `subagentSkillPaths`: injects subagent-only skill directories, visible only to subagents — the host session loader never scans them (source-level isolation)
 - `~/.pi/workflows/settings.json` `subagentExtensionPaths`: injects subagent-only extension packages (`npm:` or paths), likewise visible only to subagents and never loaded by the host session; without configuration subagents load no extensions
 - Subagents load these skills and extensions through a shared resourceLoader; tools registered by host extensions (MCP bridges etc.) are not exposed to subagents

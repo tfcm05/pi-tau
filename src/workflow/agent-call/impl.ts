@@ -17,7 +17,9 @@ import { validateThinkingLevel } from "../../infra/models/spec.js";
 import { createAgentStoreTools, SharedStore } from "../../infra/runtime/shared-store.js";
 import { createWorktree, removeWorktree, type Worktree } from "../../agents/worktree.js";
 import { type AgentOptions, type SharedRuntime, type WorkflowAgentRunner, type WorkflowRunOptions } from "../types.js";
-import { buildAgentInstructions, defaultAgentLabel, estimateTokens, hashAgentCall, isEmptyTextAgentResult, normalizeAgentRetries, resolveAgentCwd, resolveRetryBackoffMs, withTimeout } from "../value.js";
+import { buildAgentInstructions, defaultAgentLabel, estimateTokens, hashAgentCall, isEmptyTextAgentResult, normalizeAgentContextMode, normalizeAgentRetries, normalizeAgentSkills, resolveAgentCwd, resolveRetryBackoffMs, withTimeout } from "../value.js";
+import { formatHostGateFailure, normalizeHostGate, runHostGateCommand } from "../host-gate.js";
+import { resolveAgentContextMode, resolveAgentSkills, type ContextMode } from "../../agents/agent/tools.js";
 import { type AgentRegistry } from "../../agents/registry.js";
 import { type WorkflowLogger } from "../../infra/runtime/logger.js";
 import { type ModelRoutingConfig } from "../../infra/models/routing.js";
@@ -79,6 +81,12 @@ interface PreparedCall {
   requestedCwd: string | undefined;
   /** 解析出的模型规格（只设 tier 时故意为 undefined，由 agent 层挑）。 */
   modelSpec: string | undefined;
+  /** 调用点覆盖后的技能允许列表；undefined = 不过滤。 */
+  skillNames: string[] | undefined;
+  /** 调用点覆盖后的上下文模式（缺省已解析为 focused）。 */
+  contextMode: ContextMode;
+  /** 归一化后的宿主命令门；undefined = 跳过。 */
+  hostGateCommand: string | undefined;
   /** 调用发起时所在扇出的取消批次（限流器体里检查）。 */
   batch: FanoutBatch | undefined;
   assignedPhase: string | undefined;
@@ -112,6 +120,34 @@ export function createAgentImpl(ctx: AgentCallerContext): (
 
     // 把命名 agentType 解析为其绑定定义（工具/模型/提示）。
     const agentDef = resolveAgentType(agentOptions.agentType, agentRegistry);
+    // Fail-closed：显式给出但空白/未知 → AGENT_TYPE_NOT_FOUND（省略/undefined 仍走默认）。
+    // 放在容量/预算闸之前，避免满限时把未知类型误报成 AGENT_LIMIT_EXCEEDED。
+    const rawAgentType = agentOptions.agentType;
+    if (rawAgentType !== undefined) {
+      const trimmed =
+        typeof rawAgentType === "string" ? rawAgentType.trim() : "";
+      if (!trimmed || !agentDef) {
+        throw new WorkflowError(
+          `unknown agentType ${JSON.stringify(rawAgentType)}`,
+          WorkflowErrorCode.AGENT_TYPE_NOT_FOUND,
+          { recoverable: false },
+        );
+      }
+    }
+    const callSkills = normalizeAgentSkills(agentOptions.skills);
+    const callContextMode = normalizeAgentContextMode(agentOptions.contextMode);
+    let hostGateCommand: string | undefined;
+    try {
+      hostGateCommand = normalizeHostGate(agentOptions.hostGate);
+    } catch (error) {
+      throw new WorkflowError(
+        error instanceof Error ? error.message : "invalid hostGate",
+        WorkflowErrorCode.SCRIPT_VALIDATION_ERROR,
+        { recoverable: false },
+      );
+    }
+    const effectiveSkills = resolveAgentSkills(callSkills, agentDef?.skills);
+    const effectiveContextMode = resolveAgentContextMode(callContextMode, agentDef?.contextMode);
     const resolvedIsolation =
       agentOptions.isolation === false ? undefined : (agentOptions.isolation ?? agentDef?.isolation);
     const requestedCwd = resolveAgentCwd(agentOptions.cwd);
@@ -136,6 +172,15 @@ export function createAgentImpl(ctx: AgentCallerContext): (
     if (budget.total !== null && budget.remaining() <= 0) {
       throw new WorkflowError("workflow token budget exhausted", WorkflowErrorCode.TOKEN_BUDGET_EXHAUSTED, {
         recoverable: false,
+      });
+    }
+
+    // 软性成本预算：与 tokenBudget 同为预调用闸；对照已提交的 tokenUsage.cost。
+    const costBudget = options.costBudget;
+    if (costBudget != null && shared.tokenUsage.cost >= costBudget) {
+      throw new WorkflowError("workflow cost budget exhausted", WorkflowErrorCode.COST_BUDGET_EXHAUSTED, {
+        recoverable: false,
+        details: { costBudget, spentCost: shared.tokenUsage.cost },
       });
     }
 
@@ -174,10 +219,6 @@ export function createAgentImpl(ctx: AgentCallerContext): (
         { recoverable: false },
       );
     }
-    if (agentOptions.agentType && !agentDef) {
-      log(`unknown agentType "${agentOptions.agentType}"; using default tools/model`);
-    }
-
     // 模型优先级：显式 agentOptions.model > agentType.model > tier > 阶段模型。
     // “显式层”模型是 opts.model，否则是定义的模型——两者任一都胜过
     // tier/phase。只设 tier 时在此传 undefined，让 WorkflowAgent.run()
@@ -195,11 +236,18 @@ export function createAgentImpl(ctx: AgentCallerContext): (
     // 确定性恢复键：词法调用时分配、先于限流器，因此对固定脚本，
     // parallel()/pipeline() 扇出可复现。
     const callIndex = state.callSeq++;
+    // skills：仅调用点进入顶层身份（agentType.skills 已在 agentDefKey）。
+    // contextMode：有效值入哈希；focused 在 hashAgentCall 内省略以保持旧哈希。
     const callHash = hashAgentCall(
       prompt,
       modelSpec,
       assignedPhase,
-      agentOptions,
+      {
+        ...agentOptions,
+        skills: callSkills,
+        contextMode: effectiveContextMode,
+        ...(hostGateCommand !== undefined ? { hostGate: hostGateCommand } : {}),
+      },
       agentDefinitionKey(agentDef),
       requestedCwd,
       resolvedIsolation,
@@ -219,7 +267,10 @@ export function createAgentImpl(ctx: AgentCallerContext): (
     shared.agentCount++;
     const label = requestedLabel || defaultAgentLabel(assignedPhase, shared.agentCount);
     return {
-      prompt, agentDef, resolvedIsolation, requestedCwd, modelSpec, batch, assignedPhase,
+      prompt, agentDef, resolvedIsolation, requestedCwd, modelSpec,
+      skillNames: effectiveSkills, contextMode: effectiveContextMode,
+      hostGateCommand,
+      batch, assignedPhase,
       callIndex, callHash, deltaKey, label, displayModel,
     };
   };
@@ -401,7 +452,8 @@ export function createAgentImpl(ctx: AgentCallerContext): (
                 modelRegistry: options.modelRegistry,
                 toolNames: agentDef?.tools,
                 disallowedToolNames: agentDef?.disallowedTools,
-                skillNames: agentDef?.skills,
+                skillNames: prep.skillNames,
+                contextMode: prep.contextMode,
                 // 调用点 userId 优先于 agentType 定义的。
                 userId: agentOptions.userId ?? agentDef?.userId,
                 // 每 agent 存储工具按运行唯一的 deltaKey 跟踪写入，增量可被记录
@@ -489,6 +541,37 @@ export function createAgentImpl(ctx: AgentCallerContext): (
                 recoverable: true,
                 agentLabel: label,
               });
+            }
+
+            // 宿主命令门：成功结果落 journal 前在宿主校验。失败不可恢复、不重试 agent。
+            // journal 回放路径不经过此处。cwd：显式 cwd > worktree > baseCwd。
+            if (prep.hostGateCommand) {
+              const gateCwd = runCwd ?? baseCwd;
+              const gateOutcome = await runHostGateCommand({
+                command: prep.hostGateCommand,
+                cwd: gateCwd,
+              });
+              if (!gateOutcome.ok) {
+                throw new WorkflowError(
+                  formatHostGateFailure(prep.hostGateCommand, gateOutcome),
+                  WorkflowErrorCode.HOST_GATE_FAILED,
+                  {
+                    recoverable: false,
+                    agentLabel: label,
+                    details: {
+                      command: prep.hostGateCommand,
+                      cwd: gateCwd,
+                      status: gateOutcome.status,
+                      timedOut: gateOutcome.timedOut ?? false,
+                      maxBufferExceeded: gateOutcome.maxBufferExceeded ?? false,
+                      stdout: gateOutcome.stdout,
+                      stderr: gateOutcome.stderr,
+                      spawnError: gateOutcome.spawnError,
+                    },
+                  },
+                );
+              }
+              log(`hostGate ok for "${label}": ${prep.hostGateCommand}`);
             }
 
             // 惰性回调：estimateTokens 会 JSON.stringify 整个 result+prompt，而这

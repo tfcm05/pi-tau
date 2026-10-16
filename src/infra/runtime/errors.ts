@@ -21,6 +21,16 @@ export enum WorkflowErrorCode {
   /** token 预算耗尽。 */
   TOKEN_BUDGET_EXHAUSTED = "TOKEN_BUDGET_EXHAUSTED",
   /**
+   * 成本软预算耗尽（与 TOKEN_BUDGET_EXHAUSTED 同为软预调用闸：
+   * 进行中的并发调用可能超支）。对照 shared.tokenUsage.cost（单位与提供商上报一致）。
+   */
+  COST_BUDGET_EXHAUSTED = "COST_BUDGET_EXHAUSTED",
+  /**
+   * `agent({ hostGate })` 宿主命令门失败（非零退出 / 超时 / 启动失败）。
+   * 不可恢复：子代理已成功，但本地校验未过；不重试 agent。
+   */
+  HOST_GATE_FAILED = "HOST_GATE_FAILED",
+  /**
    * 命中提供商订阅/用量/配额/速率限制。有别于用户自设的 TOKEN_BUDGET_EXHAUSTED：
    * 提供商限制会自行恢复，因此运行会 checkpoint（暂停）并由 resume() 重放，而不是直接失败。
    */
@@ -36,6 +46,11 @@ export enum WorkflowErrorCode {
    * 会话默认值——解析是确定性的，重试同样的说明每次都会以完全相同的方式失败。
    */
   MODEL_NOT_FOUND = "MODEL_NOT_FOUND",
+  /**
+   * agent() 的 `agentType` 未命中本次运行快照的注册表。绝不静默落到默认
+   * 工具/模型——未知名字在准备阶段 fail-closed，与 MODEL_NOT_FOUND 同一策略。
+   */
+  AGENT_TYPE_NOT_FOUND = "AGENT_TYPE_NOT_FOUND",
   /**
    * 宿主 preSpawnModel 策略在 createAgentSession 前拒绝了该 agent。
    * 有别于 MODEL_NOT_FOUND：模型可能可用，是策略拒绝启动。

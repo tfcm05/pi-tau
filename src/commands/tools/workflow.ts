@@ -26,11 +26,11 @@ const workflowToolSchema = Type.Object({
     Type.String({
       description: [
         "The workflow script (plain JavaScript, without Markdown fences). Required when `name` is not provided.",
-        "The first line declares: export const meta = { name: 'short_snake_case', description: 'non-empty description' }. Add phases: [{ title: 'phase title' }] only when the workflow has named phases, and list only the phases actually used. For multi-phase workflows, call phase('exact title') before the work of each phase, or set `phase` in the agent options.",
+        "The first line declares: export const meta = { name: 'short_snake_case', description: 'non-empty description' }. Add phases: ['Scan', { title: 'Analyze' }] only when the workflow has named phases (string shorthand or { title }), and list only the phases actually used. For multi-phase workflows, call phase('exact title') before the work of each phase, or set `phase` in the agent options.",
         "Use `await workflow(savedNameOrScript, childArgs)` to run a saved workflow or an inline script body. An unknown name throws and built-in names are not resolved here. Nesting is one level deep and shares the parent run's concurrency, agent, and token limits.",
         "Optional quality helpers: verify(), judgePanel(), loopUntilDry(), completenessCheck().",
         "Optional control helpers: retry(), gate(); budget provides total, spent(), remaining(); phase('name', { budget: N }) sets a per-phase token limit.",
-        "Optional `agentType` selects a named user/project definition that can bind tools, model, and role instructions; use it only when the context gives its name and purpose. The model bound by that definition overrides `tier`, and an explicit `model` overrides both.",
+        "Optional `agentType` selects a named user/project definition that can bind tools, model, and role instructions; use it only when the context gives its name and purpose. Unknown, empty, or whitespace-only names throw AGENT_TYPE_NOT_FOUND (no silent default); omit keeps default tools/model. The model bound by that definition overrides `tier`, and an explicit `model` overrides both.",
         "Only plain JavaScript is supported: import, require(), filesystem modules, Date.now(), Math.random(), new Date() are all unavailable.",
         "Available API: phase('name'), agent(prompt, opts), parallel(array of functions), pipeline(items, ...stages), log(message), args, cwd, process.cwd(), budget. A workflow must call agent() at least once.",
         "parallel() takes functions rather than Promises and returns results in input order: await parallel(items.map(item => () => agent(...))).",
@@ -93,7 +93,13 @@ const workflowToolSchema = Type.Object({
   tokenBudget: Type.Optional(
     Type.Number({
       description:
-        "Optional soft spending cap (must be proposed by the user; do not set it yourself). Do not set `tokenBudget` unless the user explicitly gives a budget or asks you to choose one, and do not infer it from task size. When omitted, the configured `defaultTokenBudget` is used; if not configured, spending is unlimited. Once the cap is reached, further `agent()` calls are blocked; already-concurrent tasks may overspend.",
+        "Optional soft maxTokens cap on tokenUsage.total (must be proposed by the user; do not set it yourself). Do not set `tokenBudget` unless the user explicitly gives a budget or asks you to choose one, and do not infer it from task size. When omitted, the configured `defaultTokenBudget` is used; if not configured, spending is unlimited. Once the cap is reached, further `agent()` calls are blocked; already-concurrent tasks may overspend.",
+    }),
+  ),
+  costBudget: Type.Optional(
+    Type.Number({
+      description:
+        "Optional soft maxCost cap on tokenUsage.cost (must be proposed by the user; do not set it yourself). Same soft pre-call semantics as tokenBudget; exhausted throws COST_BUDGET_EXHAUSTED. When omitted, cost is unlimited. Already-concurrent tasks may overspend.",
     }),
   ),
   resumeFromRunId: Type.Optional(
@@ -280,6 +286,7 @@ export function createWorkflowTool(options: WorkflowToolOptions = {}): ToolDefin
         agentRetries: params.agentRetries,
         agentTimeoutMs: params.agentTimeoutMs,
         tokenBudget: params.tokenBudget,
+        costBudget: params.costBudget,
         tools: invocationTools,
         toolset: invocationToolset,
       };

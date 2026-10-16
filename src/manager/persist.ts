@@ -15,7 +15,7 @@ export type PersistedRunScalars = Required<
   Pick<
     ManagedRun,
   | "script" | "args" | "sessionId" | "parentSessionId" | "parentSessionFile"
-  | "checkpoint" | "pendingDelivery" | "autoResume" | "autoResumeAttempts" | "tokenBudget" | "toolset"
+  | "checkpoint" | "pendingDelivery" | "autoResume" | "autoResumeAttempts" | "tokenBudget" | "costBudget" | "toolset"
   | "resumeMode"
   | "maxAgents" | "agentTimeoutMs" | "concurrency" | "agentRetries"
   >
@@ -50,6 +50,7 @@ export function projectRunScalars(managed: ManagedRun): PersistedRunScalars {
     autoResumeAttempts: managed.autoResumeAttempts ?? 0,
     // 开始时的执行上下文，resume() 重新读取（见 ManagedRun）。
     tokenBudget: managed.tokenBudget,
+    costBudget: managed.costBudget,
     toolset: managed.toolset,
     maxAgents: managed.maxAgents,
     agentTimeoutMs: managed.agentTimeoutMs,

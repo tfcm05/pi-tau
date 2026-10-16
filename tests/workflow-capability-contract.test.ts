@@ -69,6 +69,7 @@ const EXPECTED_TOOL_INPUTS = [
   "args",
   "background",
   "concurrency",
+  "costBudget",
   "maxAgents",
   "name",
   "resumeFromRunId",
@@ -149,7 +150,14 @@ test("tool-input contract records configured omission defaults and soft budget a
 
   assert.equal(agentTimeoutMs?.signature, "agentTimeoutMs?: number = configured default or unbounded");
   assert.equal(tokenBudget?.signature, "tokenBudget?: number = configured default or unlimited");
-  assert.deepEqual(tokenBudget?.constraints, ["a soft pre-call gate; in-flight work may overrun"]);
+  assert.deepEqual(tokenBudget?.constraints, ["soft maxTokens pre-call gate (tokenUsage.total); in-flight work may overrun"]);
+  const costBudget = WORKFLOW_CAPABILITY_DEFINITION.capabilities.find(
+    ({ id }) => id === "workflow.tool-input.costBudget",
+  );
+  assert.equal(costBudget?.signature, "costBudget?: number = unlimited");
+  assert.deepEqual(costBudget?.constraints, [
+    "soft maxCost pre-call gate (tokenUsage.cost); same overrun semantics as tokenBudget; exhausted throws COST_BUDGET_EXHAUSTED",
+  ]);
 });
 
 test("contract data is immutable after validation", () => {

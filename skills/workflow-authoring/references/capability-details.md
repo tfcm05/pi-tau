@@ -23,9 +23,12 @@ Each fact below is projected from the installed extension's capability contract.
 - `keepWorktree`: boolean (optional, default true)
 - `cwd`: string (optional, non-empty absolute existing directory; resolved to its real path, coding tools and session cwd use the target directory; settings and AGENTS/skill resources also use it unless explicitly injected by the embedding host, cannot combine with worktree isolation)
 - `thread`: string (optional, non-empty name; same-name calls must be sequential)
-- `agentType`: string (optional, must come from provided context, dynamic reference: agent-types)
+- `agentType`: string (optional, must name a type in the run's agent registry snapshot, unknown, empty, or whitespace-only names throw AGENT_TYPE_NOT_FOUND before dispatch (no silent default tools/model fallback); omit or undefined keeps default tools/model, dynamic reference: agent-types)
+- `skills`: string[] (optional, call-site allowlist overrides agentType skills; [] means zero skills; omitted keeps agentType (or all loaded skills), when set (including []), participates in journal resume identity alongside prompt/model/phase/agentType)
+- `contextMode`: "focused" | "legacy" (optional, default "focused", focused does not load host AGENTS.md / APPEND_SYSTEM.md into the subagent; legacy keeps the previous loader behavior; call-site overrides agentType; non-default values participate in journal resume identity)
 - `timeoutMs`: number | null (optional, default run timeout; null disables)
 - `retries`: number (optional, default run retry count, finite values are floored and clamped to 0..3)
+- `hostGate`: string (optional, host shell command run after a successful agent result and before journal commit (/bin/sh -c); not the quality helper gate(), non-zero exit, timeout, or spawn failure throws HOST_GATE_FAILED (nonrecoverable; does not retry the agent), empty or whitespace-only values fail validation before dispatch; omit to skip, journal replay hits do not re-run the command; when set, participates in journal resume identity, cwd is the agent effective cwd (explicit cwd, else worktree, else run baseCwd))
 - Constraints: recoverable failures return null after retries; nonrecoverable failures throw
 - Constraints: schema noncompliance after bounded structured-output repair is nonrecoverable and bypasses agent retries
 - Constraints: per-agent retries override invocation retries; retries are floored and clamped to 0..3
@@ -37,11 +40,16 @@ Each fact below is projected from the installed extension's capability contract.
 - Constraints: an explicit cwd must be a non-empty absolute existing directory; its real path determines coding tools and session cwd; default settings and AGENTS/skill resources follow it while embedding-host dependency overrides remain authoritative; it participates in resume identity and cannot combine with worktree isolation
 - Constraints: selector priority is explicit model > agentType model > tier > phase model > metadata model > implicit medium > session default
 - Constraints: an explicit model, agentType model, tier, or phase model that resolves to an unavailable model throws MODEL_NOT_FOUND naming the source (e.g. the tier and what it resolved to) instead of falling back
+- Constraints: an agentType that is absent from the run's registry snapshot, or is empty/whitespace-only, throws AGENT_TYPE_NOT_FOUND before dispatch (and before capacity/budget gates); it does not fall back to default tools/model; omit or undefined keeps the default
 - Constraints: only the implicit default medium tier (no explicit model, tier, agentType, or phase model requested) degrades to the session default when unavailable, logging a one-time run-visible warning instead of throwing
 - Constraints: requested worktree isolation fails closed before agent execution if git cannot create the worktree; it never falls back to the shared checkout
 - Constraints: isolation: false opts out of an agentType worktree default
 - Constraints: keepWorktree defaults true (worktree kept for merge); false deletes after the call
 - Constraints: each live execution creates a uniquely owned worktree; retries or resume never reuse or overwrite a retained worktree
+- Constraints: call-site skills (including []) participate in journal resume identity; agentType skills participate via the resolved definition key
+- Constraints: contextMode defaults to focused; legacy (and other non-default values) participate in journal resume identity
+- Constraints: hostGate is a host shell check after success (not gate()); failure is HOST_GATE_FAILED; when set, participates in journal resume identity; replay skips re-run
+- Constraints: recoverable agent failures return null after retries — authors must treat null as missing coverage (stable IDs + failure ledger) and must not silently filter it away before downstream prompts
 
 <a id="parallel"></a>
 ## parallel
@@ -318,7 +326,15 @@ Each fact below is projected from the installed extension's capability contract.
 - Classification: `workflow-tool-input`
 - Support: `supported`
 - Signature: `tokenBudget?: number = configured default or unlimited`
-- Constraints: a soft pre-call gate; in-flight work may overrun
+- Constraints: soft maxTokens pre-call gate (tokenUsage.total); in-flight work may overrun
+
+<a id="tool-input-costbudget"></a>
+## costBudget
+
+- Classification: `workflow-tool-input`
+- Support: `supported`
+- Signature: `costBudget?: number = unlimited`
+- Constraints: soft maxCost pre-call gate (tokenUsage.cost); same overrun semantics as tokenBudget; exhausted throws COST_BUDGET_EXHAUSTED
 
 <a id="tool-input-resumefromrunid"></a>
 ## resumeFromRunId
@@ -347,9 +363,10 @@ Each fact below is projected from the installed extension's capability contract.
 
 - Classification: `script-contract`
 - Support: `supported`
-- Signature: `export const meta = { name: string, description: string, phases?: Array<{ title: string; detail?: string; model?: string }>, model?: string }`
+- Signature: `export const meta = { name: string, description: string, phases?: Array<string \| { title: string; detail?: string; model?: string }>, model?: string }`
 - Constraints: must be the first statement
 - Constraints: name and description must be non-empty strings
+- Constraints: phases entries may be a non-empty string shorthand or { title } (empty/whitespace title rejected)
 - Constraints: metadata must use literal values; expressions such as string concatenation and template interpolation are rejected
 - Constraints: the meta declaration is the only legal export because the rest of the body runs inside an async function
 
@@ -390,7 +407,8 @@ Each fact below is projected from the installed extension's capability contract.
 - Signature: —
 - Constraints: live values must not be copied into static contract data
 - Constraints: its `tools` frontmatter (allowlist) and `disallowedTools` frontmatter (denylist) filter subagent-visible tools (applyToolPolicy: filter by allowlist first, then strip the denylist)
-- Constraints: its `skills` frontmatter determines the allowlist of subagent-visible skills (FilteredSkillsLoader)
+- Constraints: its `skills` frontmatter determines the allowlist of subagent-visible skills (FilteredSkillsLoader); [] means zero skills; call-site `agent({ skills })` overrides it
+- Constraints: its `contextMode` frontmatter is `focused` (default: no host AGENTS.md / APPEND_SYSTEM.md) or `legacy`; call-site overrides it
 - Constraints: `subagentSkillPaths`-injected (configured in `~/.pi/workflows/settings.json`) extra skill directories are visible only to subagents; the main session does not scan them
 - Constraints: `subagentExtensionPaths`-injected (configured in `~/.pi/workflows/settings.json`) extra extension packages are likewise visible only to subagents; the main-session loader does not load them
 - Dynamic reference owner: `agent-registry`
