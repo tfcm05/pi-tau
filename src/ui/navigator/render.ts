@@ -151,6 +151,9 @@ function footerHint(
       } else {
         parts.push("enter 打开分页器", "t 跟踪", "esc 返回");
       }
+      if (state.runId && model.runStatus(state.runId) === "failed") {
+        parts.push("R 从失败步重跑");
+      }
       break;
     case "savedDetail":
       parts.push("↑/↓ 移动", "PgUp/PgDn 翻页", "g/G 末尾", "esc 返回", "r 重命名", "x 删除");
@@ -172,10 +175,23 @@ function footerHint(
           "f Fork",
           "w 清理 worktree",
         );
+        // 仅 failed 且有摘要/可锚时提示 R（H1-A）
+        if (item.row.status === "failed" && item.row.failSummary) {
+          parts.push("R 从失败步重跑");
+        }
       } else if (item?.kind === "saved") {
         parts.push("r 重命名", "x 删除");
       }
       parts.push("q 退出");
+      break;
+    }
+    case "phases":
+    case "agents": {
+      parts.push("↑/↓ 选择", "enter 打开", "esc 返回", "q 退出");
+      if (state.runId && model.runStatus(state.runId) === "failed") {
+        parts.push("R 从失败步重跑");
+      }
+      parts.push("w 清理 worktree", "d 删除");
       break;
     }
     default:
