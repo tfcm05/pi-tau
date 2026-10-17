@@ -8,7 +8,7 @@
  *   还要求注册表里该名字对应的定义本身带包装标记，否则从覆盖集合剔除。
  * - 嵌套 `ctx.executeTool`：session 私有 `_beforeToolCall` 与顶层共用同一面判定；
  *   同时给注册表里未覆盖工具的 `execute` 包一层表面拒绝（注册表层，嵌套跳过 hook 时仍拦）。
- * - `baseToolsOverride`：**不进覆盖集合**。pi SDK 1.2.0 的 `createAgentSession` 不转发该字段
+ * - `baseToolsOverride`：**不进覆盖集合**。pi SDK 1.2.0–1.3.0 的 `createAgentSession` 不转发该字段
  *   （内置 bash 照旧 active、未包装）；按名字信任它会骗过守卫。`sealBaseToolsOverride` 只对会转发
  *   该字段的宿主工厂有意义（包装 + 固定名字）；这类宿主上同名工具若不在已包装 customTools 里，
  *   仍会被守卫拒绝（fail-closed）。

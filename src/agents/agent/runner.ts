@@ -641,7 +641,7 @@ export class WorkflowAgent {
       const untrustedOverride = (sealedBaseOverride?.names ?? []).filter((n) => !covered.has(n));
       if (untrustedOverride.length) {
         console.warn(
-          `[workflow] 密封运行：baseToolsOverride 项 ${untrustedOverride.join(", ")} 不在已包装 customTools 内，不计入工具面（pi SDK 1.2.0 不转发该字段；调用将被拒绝）`,
+          `[workflow] 密封运行：baseToolsOverride 项 ${untrustedOverride.join(", ")} 不在已包装 customTools 内，不计入工具面（pi SDK 1.2.0–1.3.0 不转发该字段；调用将被拒绝）`,
         );
       }
       if (report.deactivated.length) {
