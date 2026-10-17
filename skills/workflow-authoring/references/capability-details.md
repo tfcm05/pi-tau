@@ -29,7 +29,7 @@ Each fact below is projected from the installed extension's capability contract.
 - `timeoutMs`: number | null (optional, default run timeout; null disables)
 - `retries`: number (optional, default run retry count, finite values are floored and clamped to 0..3)
 - `maxCost`: number (optional, soft per-agent maxCost gate on this call's committed tokenUsage.cost (same units as the provider), checked after success and usage commit, before journal; overrun throws COST_BUDGET_EXHAUSTED (nonrecoverable); omit = unlimited, when set, participates in journal resume identity)
-- `hostGate`: string | { command: string; timeoutMs?: number; cwd?: string; env?: Record<string, string> } (optional, host shell command run after a successful agent result and before journal commit (/bin/sh -c); not the quality helper gate(), string form or { command, timeoutMs?, cwd?, env? }; timeoutMs is milliseconds (omit → 120000); unknown fields fail validation, cwd must be an absolute directory inside the sealed run baseCwd; omit → agent effective cwd (explicit cwd, else worktree, else baseCwd), env overlays process.env with string values; sensitive key names are rejected; omit → inherit process.env, non-zero exit, timeout, buffer overrun, or spawn failure throws HOST_GATE_FAILED (nonrecoverable; does not retry the agent), empty or whitespace-only command fails validation before dispatch; omit to skip, journal replay hits do not re-run the command; when set, command and explicit timeoutMs/cwd/env participate in journal resume identity)
+- `hostGate`: string | { command: string; timeoutMs?, cwd?, env?, forceOnReplay? } (optional, host shell command run after a successful agent result and before journal commit (/bin/sh -c); not the quality helper gate(), string form or { command, timeoutMs?, cwd?, env?, forceOnReplay? }; timeoutMs is milliseconds (omit → 120000); unknown fields fail validation, cwd must be an absolute directory inside the sealed run baseCwd; omit → agent effective cwd (explicit cwd, else worktree, else baseCwd), env overlays process.env with string values; sensitive key names are rejected; omit → inherit process.env, non-zero exit, timeout, buffer overrun, or spawn failure throws HOST_GATE_FAILED (nonrecoverable; does not retry the agent), empty or whitespace-only command fails validation before dispatch; omit to skip, journal replay hits skip the command by default; set forceOnReplay:true to re-run on replay; command and explicit timeoutMs/cwd/env/forceOnReplay participate in journal resume identity)
 - Constraints: recoverable failures return null after retries; nonrecoverable failures throw
 - Constraints: schema noncompliance after bounded structured-output repair is nonrecoverable and bypasses agent retries
 - Constraints: per-agent retries override invocation retries; retries are floored and clamped to 0..3
@@ -49,7 +49,7 @@ Each fact below is projected from the installed extension's capability contract.
 - Constraints: each live execution creates a uniquely owned worktree; retries or resume never reuse or overwrite a retained worktree
 - Constraints: call-site skills (including []) participate in journal resume identity; agentType skills participate via the resolved definition key
 - Constraints: contextMode defaults to focused; legacy (and other non-default values) participate in journal resume identity
-- Constraints: hostGate is a host shell check after success (not gate()); string or {command,timeoutMs?,cwd?,env?}; failure is HOST_GATE_FAILED; when set (command + explicit timeoutMs/cwd/env), participates in journal resume identity; replay skips re-run
+- Constraints: hostGate is a host shell check after success (not gate()); string or {command,timeoutMs?,cwd?,env?,forceOnReplay?}; failure is HOST_GATE_FAILED; when set (command + explicit fields), participates in journal resume identity; replay skips re-run unless forceOnReplay
 - Constraints: maxCost is a soft per-call cost gate checked after usage commit (before journal); overrun throws COST_BUDGET_EXHAUSTED; when set, participates in journal resume identity
 - Constraints: recoverable agent failures return null after retries — authors must treat null as missing coverage (stable IDs + failure ledger) and must not silently filter it away before downstream prompts
 
@@ -185,13 +185,13 @@ Each fact below is projected from the installed extension's capability contract.
 - Support: `supported`
 - Signature: `checkpoint(prompt, options?) \| checkpoint({ kind, checkpointId, payload }) => Promise<unknown>`
 - Option shape: `checkpoint-options`
-- `default`: unknown (optional, default true when there is no UI and the option is omitted)
-- `headless`: "default" | "abort" (optional, default "default")
+- `default`: unknown (optional, default required for headless:"default"; omit → abort)
+- `headless`: "default" | "abort" (optional, default "abort")
 - `kind`: "confirm" | "input" | "select" (optional, default "confirm")
 - `choices`: string[] (optional)
 - `timeoutMs`: number (optional)
-- Constraints: kind select needs a non-empty choices list and ui.select; kind input needs ui.input; each falls back to default when the host lacks the primitive
-- Constraints: an unanswered dialog (cancelled, or timeoutMs elapsed) is indistinguishable from a headless run and falls back to default
+- Constraints: kind select needs a non-empty choices list and ui.select; kind input needs ui.input; missing primitive / cancel / timeout uses explicit default or aborts
+- Constraints: an unanswered dialog (cancelled, or timeoutMs elapsed) uses explicit default if set; otherwise fails closed (abort) — never silent-approves
 - Constraints: consumes one agent slot and no tokens
 - Constraints: journaled answers replay only within an unchanged resume prefix
 - Constraints: object checkpoints accept an open kind identifier, persist their JSON payload, and pause the run

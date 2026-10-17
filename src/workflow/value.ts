@@ -59,7 +59,7 @@ export function hashCheckpoint(promptText: string, options: CheckpointOptions): 
     kind: options.kind ?? "confirm",
     choices: options.choices ?? null,
     default: options.default ?? null,
-    headless: options.headless ?? "default",
+    headless: options.headless ?? "abort",
     timeoutMs: options.timeoutMs ?? null,
   });
   return createHash("sha256").update(identity).digest("hex");
