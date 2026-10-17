@@ -98,14 +98,14 @@ export function planStateText(session: PlanSessionState): string {
   const planLine =
     session.planId && session.planRev != null
       ? `Active plan: ${session.planId}@${session.planRev}${session.planPath ? ` (${session.planPath})` : ""}${session.savedName ? ` → saved ${session.savedName}` : ""}`
-      : "Active plan: (none yet — write Tasks or .pi/plans/*.md)";
+      : "Active plan: (none yet — write Tasks or .pi/plans/<id>/plan.md)";
   return [
     "[CURRENT MODE — /plan authoring + approve]",
     perm,
     planLine,
     `Clarified: ${session.clarified ? "yes" : "no — use [PLAN ASK]/[PLAN CHOOSE] first if broad"}`,
     "Writes: planning artefacts only (.pi/plans, agents, saved). Source via sub-agents after approve.",
-    "Author (multi-round, stay/revise) → UI approve each Tasks sync (cascade: results → approve again, not auto) → materialize saved plan--<id>. Hooks: this session only.",
+    "Author (multi-round, stay/revise) → UI approve each Tasks sync (default re-prompt; 自动级联分发 = auto re-approve, still ≠ headless) → materialize saved plan--<id>. Hooks: this session only.",
     "End planning stage: [PLAN COMPLETE] or /plan exit. Whole-flow done: [WORKFLOW COMPLETE]. Never after first authoring. Unlock: /plan unlock (session only). Approve: UI primary; /plan approve [id@rev] backup (outside plan mode needs id@rev). Help: /plan",
   ].join("\n");
 }

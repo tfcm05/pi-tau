@@ -2,10 +2,15 @@
 
 import { formatPlanRefId, parsePlanRefId } from "./parse.js";
 import type { PlanArtefact } from "./types.js";
+import {
+  formatTodosChecklistFromState,
+  loadTodos,
+  TodosStoreError,
+  type PlanTodoState,
+} from "../todos/index.js";
 
 export const APPROVE_PREFIX = "批准分发 ";
 export const DISPATCH_RESUME_LAST = "重跑上一轮（resume，沿用 journal）";
-export const DISPATCH_OPEN_TODOS = "先核对待办（打开摘要）";
 
 export function approveLabelFor(doc: PlanArtefact): string {
   return `${APPROVE_PREFIX}${formatPlanRefId(doc.planId, doc.rev)}`;
@@ -22,14 +27,31 @@ export function matchesApprovedRef(
   return ref.planId === doc.planId && ref.rev === doc.rev;
 }
 
-/** 批准面板上的计划摘要（待办 / 文件 / 任务数）。 */
-export function formatApproveSummary(doc: PlanArtefact): string {
-  const open = doc.todos.filter((t) => !t.done).length;
-  const done = doc.todos.filter((t) => t.done).length;
-  const todoLine =
-    doc.todos.length === 0
-      ? "待办：无"
-      : `待办：${done}/${doc.todos.length} 已勾选，尚余 ${open} 项`;
+function tryLoadTodos(cwd: string | undefined, planId: string): PlanTodoState | null {
+  if (!cwd) return null;
+  try {
+    return loadTodos(cwd, planId);
+  } catch (error) {
+    if (error instanceof TodosStoreError) return null;
+    return null;
+  }
+}
+
+/** 批准面板上的计划摘要（待办只读一行；含自动级联分发状态）。 */
+export function formatApproveSummary(doc: PlanArtefact, cwd?: string): string {
+  const todos = tryLoadTodos(cwd, doc.planId);
+  let todoLine: string;
+  if (!todos || todos.items.length === 0) {
+    const yolo = todos?.yolo ? "开" : "关";
+    todoLine = `待办：无 · 自动级联分发：${yolo}`;
+  } else {
+    const open = todos.items.filter((t) => !t.done).length;
+    const done = todos.items.filter((t) => t.done).length;
+    const lag =
+      todos.revAtSync !== doc.rev ? "（待办相对契约落后）" : "";
+    const yolo = todos.yolo ? "开" : "关";
+    todoLine = `待办：${done}/${todos.items.length} 已勾选，尚余 ${open} 项 · 自动级联分发：${yolo}${lag}`;
+  }
   const files =
     doc.files.length === 0
       ? "文件：未点名"
@@ -51,9 +73,8 @@ export function formatApproveSummary(doc: PlanArtefact): string {
   ].join("\n");
 }
 
-export function formatTodosChecklist(doc: PlanArtefact): string {
-  if (!doc.todos.length) return "（尚无待办条目）";
-  return doc.todos
-    .map((t) => `${t.done ? "✓" : "○"} ${t.text}${t.fileRef ? ` @${t.fileRef}` : ""}`)
-    .join("\n");
+export function formatTodosChecklist(doc: PlanArtefact, cwd?: string): string {
+  const todos = tryLoadTodos(cwd, doc.planId);
+  if (!todos) return "（待办不可用）";
+  return formatTodosChecklistFromState(todos);
 }
