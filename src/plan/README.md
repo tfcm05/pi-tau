@@ -51,7 +51,7 @@ WorkflowManager.startInBackground(script, args, { tokenBudget, costBudget, maxAg
 
 - 两道闸门（bash / write）**只罩规划主会话**；分发出去的子代理走 [`../policy/`](../policy/README.md) 的 Capsule / TaskPolicy（Provable Dispatch），**不是** plan bash/write 白名单。
 - `/plan unlock`（别名 `permission`）**仅主会话**：放开规划会话的 bash/写入钩子；**不**写入子代理 TaskPolicy，也没有 `inherit-unlock`。resume/reload 后不保持。
-- 每次产物就绪 UI **再弹**批准（主路径；可留在规划/修改）；`/plan approve [id@rev]` 为备份（无 UI / 模式外），同套分发。
+- 每次产物就绪 UI **再弹**批准（主路径；可留在规划/修改）；`/plan approve [id@rev]` 为备份（无 UI / 模式外），同套分发。已批准的 `planId[@rev]` 可用 `/workflows run` 重跑：复核批准记录与磁盘字节后走同一条 `startPlanDispatch`，不弹框、不改 plan 文件。
 - 无 UI 默认不分发；`PI_PLAN_HEADLESS_AUTO_DISPATCH=1` 才按当前 rev 自动批准。
 - 有 UI 时必须点中当前 `planId@rev`，不会静默 `DISPATCH_NOW`。
 - 续轮默认再弹批准；**自动级联分发**（面板或 `/plan auto-cascade on`，须确认）= 回传推进 + 自动再批。自动级联分发 ≠ `PI_PLAN_HEADLESS_AUTO_DISPATCH`（无 UI 仍须 env）。

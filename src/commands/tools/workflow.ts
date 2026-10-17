@@ -309,7 +309,7 @@ export function createWorkflowTool(options: WorkflowToolOptions = {}): ToolDefin
       }
 
       // M1：有 UI / hasUI 缺省 → 拒内联 script 直 start（fail-closed）。
-      // 条件显式排除 resumeFromRunId（与 §2 伪码同构；不依赖 resume 早退顺序）。
+      // `!resumeFromRunId` 是防御性冗余：resume 已在上方早退，闸若上移也不误伤 resume。
       // 已 resolve 的 name 亦不套本闸；仅显式 hasUI===false 可内联（测例/无头）。
       if (!params.name && !params.resumeFromRunId) {
         const uiFlag = (ctx as CheckpointUiContext | undefined)?.hasUI;

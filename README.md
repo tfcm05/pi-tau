@@ -14,7 +14,7 @@
 
 进入用 `/plan <任务>`；直接敲 `/plan` 看子命令（`status` / `list` / `show` / `approve` / `unlock` / `exit`）。`unlock` 仅放开**规划主会话**的 bash/写入限制（不传给分发子代理）。正文里出现 plan 不会进入。
 
-**三层：** `/plan` 负责编写与修改；`workflow` 是执行层（批准后单次分发，以及 resume 等运维）；`saved` 是独立按名路径（`/workflows save`、按名斜杠、builtin）。有 UI 时不可经 `workflow` tool 内联 `script` 直跑——先 `/plan` 批准，或先 save 再按名。`/workflows` 只管执行与运维，新开编排用 `/plan`。`/deep-research` 仍是 builtin 斜杠。
+**三层：** `/plan` 负责编写与修改；`workflow` 是执行层（批准后单次分发，以及 resume 等运维）；`saved` 是独立按名路径（`/workflows save`、按名斜杠、builtin）。有 UI 时不可经 `workflow` tool 内联 `script` 直跑——先 `/plan` 批准，或先 save 再按名。`/workflows` 只管执行与运维（含 `/workflows run <planId[@rev]>` 重跑已批准的 plan 脚本），新开编排用 `/plan`。`/deep-research` 仍是 builtin 斜杠。
 
 ## 工作原理
 
@@ -185,6 +185,7 @@ Pi 可以直接用 `workflow_control` 工具管理后台运行，而不必让你
 | `/workflows rerun-failed <id>` | 从失败步 forceLive（仅 failed；无确认框则取消） |
 | `/workflows reset-checkpoint <id> <checkpointId> [--yes]` | 清除未结算人工闸（保持 paused；须确认框或 `--yes`；≠ forceLive） |
 | `/workflows save <name>` | 把最新脚本保存为可复用命令 |
+| `/workflows run <planId[@rev]>` | 重跑已批准的 plan 脚本（不弹批准框、不改 plan 文件；无批准记录、rev 不符、plan.md / workflow.js 批准后被改动或缺失则拒绝；省略 `@rev` 取最近一次批准） |
 | `/plan` / `/plan help` | 子命令帮助卡 |
 | `/plan <任务>` | 进入规划（复杂任务先澄清；默认可再弹批准；自动级联分发=自动再批；`[PLAN COMPLETE]` / `[WORKFLOW COMPLETE]` / `/plan exit` 离模） |
 | `/plan status` | 当前会话与绑定产物 |

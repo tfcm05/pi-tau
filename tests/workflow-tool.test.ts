@@ -577,7 +577,26 @@ test("workflow_tool_inline_hasUI_undefined_rejects_no_start", async () => {
     const tool = createWorkflowTool({ manager, cwd: dir });
     await assert.rejects(() => invoke(tool, "m1-omit", { script: SCRIPT }, undefined), INLINE_REJECT);
     await assert.rejects(() => invoke(tool, "m1-empty", { script: SCRIPT }, {}), INLINE_REJECT);
-    // MF1 / AC#3：null 与 undefined 同 ≡ 拒（fail-closed；勿改回 truthy 闸）
+    assert.equal(starts, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("workflow_tool_inline_hasUI_null_rejects_no_start", async () => {
+  // fail-closed：null 与 undefined 同样拒（勿改回 truthy 闸）。
+  const { manager, dir } = newManager({ run: async () => "pong" });
+  let starts = 0;
+  manager.startInBackground = (() => {
+    starts++;
+    return { runId: "should-not", promise: Promise.resolve(null as never) };
+  }) as unknown as typeof manager.startInBackground;
+  manager.runSync = (async () => {
+    starts++;
+    throw new Error("should not runSync");
+  }) as unknown as typeof manager.runSync;
+  try {
+    const tool = createWorkflowTool({ manager, cwd: dir });
     await assert.rejects(
       () => invoke(tool, "m1-null", { script: SCRIPT }, { hasUI: null as unknown as boolean }),
       INLINE_REJECT,
@@ -754,9 +773,9 @@ test("workflow_tool_resume_failure_points_to_plan_or_save_not_omit", () => {
   }
 });
 
-test("workflow_tool_inline_gate_excludes_resumeFromRunId_explicitly", async () => {
-  // N3：闸条件含 !resumeFromRunId；即便未来上移到 resume 早退之前，也不误伤 resume。
-  // 这里用「resume 返回 false」走失败文案枝，确认不会先撞内联拒闸。
+test("workflow_tool_resume_with_script_reaches_resume_failure_not_inline_gate", async () => {
+  // 闸条件里的 !resumeFromRunId 对 resume 是防御性冗余：resume 分支先于闸早退，本例删掉该条件也会通过。
+  // 本例只锁定现行行为：resume + script 走 resume 失败文案，不会撞内联拒闸。
   const { manager, dir } = newManager({ run: async () => "pong" });
   let starts = 0;
   manager.startInBackground = (() => {

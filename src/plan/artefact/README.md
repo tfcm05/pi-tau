@@ -29,6 +29,7 @@
 | `store.ts` | `.pi/plans/<id>/` 读写；`syncArtefactFromDispatchPlan` |
 | `materialize.ts` | 产物 → saved 脚本 + 带 `planRef` 的 args |
 | `approve.ts` | 批准文案与 `planId@rev` 校验 |
+| `approved.ts` | 按 `DispatchCapsule` 复核已批准 `planId@rev` 与磁盘字节（供 `/workflows run`） |
 | `complexity.ts` | 复杂任务是否先澄清 |
 
 待办运行态见 `../todos/`。
