@@ -34,7 +34,7 @@ interface Env {
   cwd: string;
   starts: Array<{ script: string; args: Record<string, unknown> }>;
   run(args: string): Promise<string[]>;
-  approve(doc: PlanArtefact, issuer?: "user-approve" | "cascade" | "headless-auto"): Promise<void>;
+  approve(doc: PlanArtefact, issuer?: "user-approve" | "cascade" | "yolo-auto" | "headless-auto"): Promise<void>;
 }
 
 async function withEnv(fn: (env: Env) => Promise<void>): Promise<void> {
@@ -114,7 +114,10 @@ test("run_approved_plan_starts_exactly_once_and_leaves_files_untouched", async (
     assert.equal(env.starts.length, 1);
     assert.deepEqual((env.starts[0]!.args.planRef as { planId: string; rev: number }).rev, doc.rev);
     assert.equal(env.starts[0]!.script, scriptBefore);
-    assert.match(out.join("\n"), /运行 run-1/);
+    const text = out.join("\n");
+    assert.ok(text.startsWith(`重跑已批准 ${doc.planId}@${doc.rev} → `), text);
+    assert.match(text, /运行 run-1。$/);
+    assert.doesNotMatch(text, /^已批准|第 \d+ 轮/);
     assert.equal(readFileSync(join(env.cwd, doc.path), "utf8"), planBefore);
     assert.equal(readFileSync(join(env.cwd, workflowScriptRelativePath(doc.planId)), "utf8"), scriptBefore);
   });
@@ -127,6 +130,15 @@ test("run_unapproved_plan_is_rejected_without_start", async () => {
     assert.equal(env.starts.length, 0);
     assert.match(out, /没有批准记录/);
     assert.match(out, /\/plan approve/);
+  });
+});
+
+test("run_accepts_auto_cascade_issuers", async () => {
+  await withEnv(async (env) => {
+    const doc = syncArtefactFromDispatchPlan(env.cwd, "演示", plan("a"), null);
+    await env.approve(doc, "yolo-auto");
+    await env.run(`run ${doc.planId}`);
+    assert.equal(env.starts.length, 1);
   });
 });
 
@@ -226,5 +238,36 @@ test("run_usage_for_missing_or_malformed_args", async () => {
     assert.equal(env.starts.length, 0);
     assert.deepEqual(parseRunRef("demo-1@3"), { planId: "demo-1", rev: 3 });
     assert.deepEqual(parseRunRef("demo-1"), { planId: "demo-1" });
+  });
+});
+
+test("approve_dispatch_notice_keeps_approval_wording", async () => {
+  await withEnv(async (env) => {
+    const doc = syncArtefactFromDispatchPlan(env.cwd, "演示", plan("a"), null);
+    const notes: string[] = [];
+    const manager = { startInBackground: () => ({ runId: "r-approve" }) };
+    const session: PlanSessionState = {
+      task: doc.task,
+      cascade: false,
+      round: 0,
+      allowPermission: false,
+      clarified: true,
+    };
+    await startPlanDispatch(
+      {
+        getManager: () => manager as never,
+        getCwd: () => env.cwd,
+        getStorage: () => ({ save: () => ({}) }) as never,
+        persistSession() {},
+      },
+      { ui: { notify: (m: string) => notes.push(m) } } as unknown as Pick<ExtensionContext, "ui">,
+      session,
+      doc,
+      { issuer: "user-approve", headless: false },
+    );
+    assert.equal(notes.length, 1);
+    assert.ok(notes[0]!.startsWith(`已批准 ${doc.planId}@${doc.rev} → `), notes[0]);
+    assert.match(notes[0]!, /运行 r-approve（第 1 轮）。$/);
+    assert.doesNotMatch(notes[0]!, /重跑/);
   });
 });

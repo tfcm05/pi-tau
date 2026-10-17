@@ -501,7 +501,7 @@ export function registerWorkflowCommands(
               planRev: approved.doc.rev,
             },
             approved.doc,
-            { issuer: approved.capsule.issuer },
+            { issuer: approved.capsule.issuer, notice: "rerun" },
           );
           return;
         }
