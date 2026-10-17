@@ -241,7 +241,7 @@ export async function runPlanTurn(
       );
     } else {
       ctx.ui.notify(
-        `无 UI：默认留在规划模式（未设 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}）。产物已写 ${artefact.path}（${artefact.planId}@${artefact.rev}）。要自动批准分发请设该环境变量为 1/true/yes/on。`,
+        `无 UI：默认留在规划模式（未设 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}）。产物已写 ${artefact.path}（${artefact.planId}@${artefact.rev}）。要自动批准并分发，请设该环境变量为 1/true/yes/on。`,
         "warning",
       );
       return;

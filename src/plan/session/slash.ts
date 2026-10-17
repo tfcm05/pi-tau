@@ -149,7 +149,7 @@ export function formatPlanHelp(): string {
   ].join(" · ");
 
   return [
-    "规划 — 编写产物 → /plan approve 批准 → 分发（启动工作流）",
+    "规划 — 编写 → 批准（/plan approve）→ 分发（启动工作流）",
     "",
     "用法",
     body,
