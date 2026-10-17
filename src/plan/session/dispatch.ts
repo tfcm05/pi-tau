@@ -8,10 +8,15 @@ import { createCodingTools } from "@earendil-works/pi-coding-agent";
 import type { WorkflowManager } from "../../manager/index.js";
 import type { WorkflowStorage } from "../../infra/persistence/saved.js";
 import { createWebTools } from "../../workflow/patterns/research/index.js";
-import { materializePlan, type PlanArtefact } from "../artefact/index.js";
+import { materializePlan as materializePlanDefault, type PlanArtefact } from "../artefact/index.js";
 import { capsulesDir, writeCapsule, assertCapsulePresent } from "../../policy/index.js";
 import type { PlanSessionState } from "./persist.js";
 import { PLAN_HEADLESS_AUTO_DISPATCH_ENV, resolveHeadlessDispatchChoice } from "./headless.js";
+
+/** @internal 测试可替换 materialize；生产默认真实现。 */
+export const __dispatchTestHooks = {
+  materializePlan: materializePlanDefault,
+};
 
 export interface PlanDispatchDeps {
   getManager(): WorkflowManager;
@@ -53,7 +58,7 @@ export async function startPlanDispatch(
 
   let pack;
   try {
-    pack = materializePlan(doc, {
+    pack = __dispatchTestHooks.materializePlan(doc, {
       projectRoot: deps.getCwd(),
       issuer: options.issuer ?? (session.cascade ? "cascade" : "user-approve"),
     });

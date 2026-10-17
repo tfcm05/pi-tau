@@ -1,9 +1,10 @@
 /** 待办解耦 + 子目录硬切 — 设计 v1.1.1 §9 AC（MF1–MF4）。 */
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
+import { join } from "node:path";
+import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
   formatPlanArtefact,
   listPlanArtefacts,
@@ -16,7 +17,9 @@ import {
   workflowScriptRelativePath,
   DISPATCH_OPEN_TODOS,
 } from "../src/plan/artefact/index.js";
-import { classifyDispatchChoice } from "../src/plan/session/turn.js";
+import { classifyDispatchChoice, runExplicitApproveFlow, runPlanTurn } from "../src/plan/session/turn.js";
+import { __dispatchTestHooks } from "../src/plan/session/dispatch.js";
+import { registerPlanMode } from "../src/plan/session/register.js";
 import {
   advanceCurrent,
   loadTodos,
@@ -27,9 +30,13 @@ import {
 } from "../src/plan/todos/index.js";
 import { stripTodoSection } from "../src/plan/artefact/format.js";
 import { sha256Text } from "../src/policy/index.js";
-import { runExplicitApproveFlow } from "../src/plan/session/turn.js";
 import type { PlanSessionState } from "../src/plan/session/persist.js";
 import type { DispatchPlan } from "../src/plan/parse/parse.js";
+import { withFakeHomeAsync } from "./helpers/fake-home.js";
+
+function assistantText(text: string) {
+  return { role: "assistant", content: [{ type: "text", text }] };
+}
 
 function tmp(): string {
   return mkdtempSync(join(tmpdir(), "plan-todos-"));
@@ -359,4 +366,209 @@ Script: plan
   assert.equal("todos" in doc, false);
   assert.equal(doc.tasks[0]?.description, "only-task");
   assert.doesNotMatch(formatPlanArtefact(doc), /##\s*待办/);
+});
+
+
+test("MF2：workflow-result + yolo → 0× materializePlan / startInBackground（spy）", async () => {
+  const cwd = tmp();
+  const realMaterialize = __dispatchTestHooks.materializePlan;
+  const materializeSpy = mock.fn((...args: Parameters<typeof realMaterialize>) => realMaterialize(...args));
+  __dispatchTestHooks.materializePlan = materializeSpy as typeof realMaterialize;
+  try {
+    const plan: DispatchPlan = {
+      task: "t",
+      tasks: [{ description: "a", label: "A" }, { description: "b", label: "B" }],
+      script: "plan",
+      agentsNote: "",
+    };
+    const a = syncArtefactFromDispatchPlan(cwd, "t", plan, null);
+    setYolo(cwd, a.planId, true);
+    const beforeIdx = loadTodos(cwd, a.planId).currentIndex;
+    const startInBackground = mock.fn(() => ({ runId: "should-not" }));
+    const notifies: string[] = [];
+    const session: PlanSessionState = {
+      task: "t",
+      cascade: true,
+      round: 1,
+      allowPermission: false,
+      clarified: true,
+      planId: a.planId,
+      planPath: a.path,
+      planRev: a.rev,
+      activeRunId: "prev-run",
+    };
+    await runPlanTurn(
+      {
+        messages: [
+          { role: "user", customType: "workflow-result", content: "ok" },
+          assistantText("继续下一轮规划，本轮不写 Tasks。"),
+        ],
+      } as never,
+      {
+        hasUI: true,
+        ui: {
+          notify: (m: string) => notifies.push(m),
+          select: async () => {
+            throw new Error("approve select must not run on workflow-result yolo path");
+          },
+          setStatus: () => {},
+          editor: async () => "",
+        },
+      } as unknown as ExtensionContext,
+      {
+        pi: { sendMessage: () => {} } as unknown as ExtensionAPI,
+        session,
+        getManager: () =>
+          ({
+            getRun: () => ({ status: "completed" }),
+            listRuns: () => [{ runId: "prev-run", status: "completed" }],
+            startInBackground,
+          }) as never,
+        getCwd: () => cwd,
+        getStorage: () =>
+          ({
+            save: () => {
+              throw new Error("storage.save must not run");
+            },
+          }) as never,
+        exitPlan: () => {
+          throw new Error("exit must not run");
+        },
+        persistSession: () => {},
+      },
+    );
+    assert.equal(materializeSpy.mock.callCount(), 0, "materializePlan must not run");
+    assert.equal(startInBackground.mock.callCount(), 0, "startInBackground must not run");
+    assert.ok(notifies.some((n) => /yolo：已推进/.test(n)), notifies.join("|"));
+    assert.notEqual(loadTodos(cwd, a.planId).currentIndex, beforeIdx);
+    assert.equal(session.activeRunId, undefined);
+  } finally {
+    __dispatchTestHooks.materializePlan = realMaterialize;
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("MF4：session.planPath 平铺 → sync/approve 显式失败 notify", async () => {
+  const cwd = tmp();
+  const home = mkdtempSync(join(tmpdir(), "plan-flat-home-"));
+  try {
+    // sync 路径：runPlanTurn 遇平铺 planPath → 同步失败
+    const syncNotices: string[] = [];
+    const session: PlanSessionState = {
+      task: "旧",
+      cascade: false,
+      round: 0,
+      allowPermission: false,
+      clarified: true,
+      planId: "legacy",
+      planPath: ".pi/plans/legacy.md",
+      planRev: 1,
+    };
+    await runPlanTurn(
+      { messages: [assistantText("Design: d\n\nTasks:\n1. 一步\n\nScript: plan")] } as never,
+      {
+        hasUI: true,
+        ui: {
+          notify: (m: string) => syncNotices.push(m),
+          select: async () => {
+            throw new Error("select must not open on flat reject");
+          },
+          setStatus: () => {},
+          editor: async () => "",
+        },
+      } as unknown as ExtensionContext,
+      {
+        pi: { sendMessage: () => {} } as unknown as ExtensionAPI,
+        session,
+        getManager: () =>
+          ({ getRun: () => undefined, listRuns: () => [], startInBackground: () => ({ runId: "x" }) }) as never,
+        getCwd: () => cwd,
+        getStorage: () => ({ save: () => {} }) as never,
+        exitPlan: () => {},
+        persistSession: () => {},
+      },
+    );
+    assert.ok(
+      syncNotices.some((m) => /同步失败（旧平铺路径）/.test(m) && /\.pi\/plans\/legacy\/plan\.md/.test(m)),
+      syncNotices.join("|"),
+    );
+
+    // approve 路径：恢复含平铺 planPath 的会话后 /plan approve → 批准失败
+    await withFakeHomeAsync(home, async () => {
+      const commands: Array<{ name: string; handler: (a: string, c: ExtensionCommandContext) => unknown }> = [];
+      const handlers: Record<string, (event: unknown, ctx: ExtensionContext) => unknown> = {};
+      const notified: string[] = [];
+      const started: string[] = [];
+      const pi = {
+        getCommands: () => commands.map((c) => ({ name: c.name })),
+        registerCommand: (name: string, spec: { handler: (a: string, c: ExtensionCommandContext) => unknown }) => {
+          commands.push({ name, handler: spec.handler });
+        },
+        appendEntry: () => {},
+        sendMessage: () => {},
+        on: (name: string, fn: (event: unknown, ctx: ExtensionContext) => unknown) => {
+          handlers[name] = fn;
+        },
+      } as unknown as ExtensionAPI;
+      registerPlanMode(pi, {
+        getCwd: () => cwd,
+        getManager: () =>
+          ({
+            getRun: () => undefined,
+            listRuns: () => [],
+            startInBackground: () => {
+              started.push("yes");
+              return { runId: "nope" };
+            },
+          }) as never,
+        getStorage: () => ({ save: () => {} }) as never,
+      });
+      const startCtx = {
+        ui: {
+          notify: (m: string) => notified.push(m),
+          setStatus: () => {},
+          theme: { fg: (_c: string, t: string) => t },
+        },
+        sessionManager: {
+          getBranch: () => [
+            {
+              type: "custom",
+              customType: "plan-session",
+              data: {
+                active: true,
+                task: "旧平铺",
+                cascade: false,
+                round: 0,
+                allowPermission: false,
+                clarified: true,
+                planId: "legacy",
+                planPath: ".pi/plans/legacy.md",
+                planRev: 1,
+              },
+            },
+          ],
+        },
+      } as unknown as ExtensionContext;
+      await handlers.session_start?.({}, startCtx);
+      // session_start 内 void restoreFromSession
+      for (let i = 0; i < 20 && !notified.some((m) => /已恢复规划模式/.test(m)); i++) {
+        await new Promise((r) => setImmediate(r));
+      }
+      assert.ok(notified.some((m) => /已恢复规划模式/.test(m)), notified.join("|"));
+      notified.length = 0;
+      const planCmd = commands.find((c) => c.name === "plan")!;
+      const ctx = {
+        ui: { notify: (m: string) => notified.push(m), setStatus: () => {} },
+      } as unknown as ExtensionCommandContext;
+      await planCmd.handler("approve", ctx);
+      assert.ok(
+        notified.some((m) => /批准失败（旧平铺路径）/.test(m) && /\.pi\/plans\/legacy\/plan\.md/.test(m)),
+        notified.join("|"),
+      );
+      assert.equal(started.length, 0);
+    });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  }
 });

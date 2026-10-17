@@ -18,12 +18,7 @@ import { ensurePolicyGateOnPaths, resolvePolicyGateExtensionPath } from "./paths
 import type { PolicySealBinding } from "./bind.js";
 import { workflowProjectPaths } from "../infra/persistence/paths.js";
 import { sha256Json, sha256Text } from "./hash.js";
-
-
-/** MF1：复核时与 materialize 一致，忽略残留 ## 待办（不进 contentSha）。 */
-function stripTodoSection(markdown: string): string {
-  return markdown.replace(/\n##\s*待办\s*\n[\s\S]*?(?=\n##\s|\n#\s|$)/gi, "\n");
-}
+import { stripTodoSection } from "../plan/artefact/format.js";
 
 export async function prepareAgentPolicyGate(options: {
   capsule: DispatchCapsule;

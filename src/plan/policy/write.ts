@@ -23,26 +23,37 @@ function isInsideDir(dir: string, p: string): boolean {
   return Boolean(rel) && rel !== "." && !isAbsolute(rel) && !rel.split(/[\\/]/).some((s) => !s || s === "..");
 }
 
-/** 仅允许写入 agentType 定义、saved 工作流脚本或项目设计文档（.pi/plans/）。 */
+/** `.pi/plans/<id>/<leaf>`（恰好一层 planId）。 */
+function isPlansSubdirLeaf(plansRoot: string, p: string, leaf: string): boolean {
+  if (basename(p) !== leaf || !isInsideDir(plansRoot, p)) return false;
+  const parts = relative(plansRoot, p).split(/[\\/]/).filter(Boolean);
+  return parts.length === 2 && parts[1] === leaf;
+}
+
+/**
+ * 仅允许写入 agentType 定义、saved 工作流脚本，或子目录规划产物：
+ * `.pi/plans/<id>/plan.md` / `workflow.js` / `todos.json`（硬切，拒平铺）。
+ */
 export function isPlanningArtefactPath(raw: string, cwd: string): boolean {
   if (typeof raw !== "string" || !raw.trim() || raw.includes("\0")) return false;
   const p = normalizeToolPath(raw, cwd);
   const ext = extname(p).toLowerCase();
   const plansRoot = resolve(cwd, ".pi/plans");
   if (ext === ".md") {
-    return [resolve(cwd, ".pi/agents"), resolve(homedir(), ".pi/agent/agents"), plansRoot].some((dir) =>
-      isInsideDir(dir, p),
-    );
-  }
-  // 可审分发脚本：子目录 workflow.js，或旧式任意深度 *.workflow.js
-  if (ext === ".js") {
-    const base = basename(p);
-    if (base === "workflow.js" || p.endsWith(".workflow.js")) {
-      return isInsideDir(plansRoot, p);
+    if (
+      [resolve(cwd, ".pi/agents"), resolve(homedir(), ".pi/agent/agents")].some((dir) =>
+        isInsideDir(dir, p),
+      )
+    ) {
+      return true;
     }
+    return isPlansSubdirLeaf(plansRoot, p, "plan.md");
+  }
+  if (ext === ".js") {
+    return isPlansSubdirLeaf(plansRoot, p, "workflow.js");
   }
   if (ext === ".json") {
-    if (basename(p) === "todos.json" && isInsideDir(plansRoot, p)) return true;
+    if (isPlansSubdirLeaf(plansRoot, p, "todos.json")) return true;
     return [workflowProjectPaths(cwd).savedDir, workflowUserSavedDir()].some((dir) => isInsideDir(dir, p));
   }
   return false;

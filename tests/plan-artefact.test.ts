@@ -249,12 +249,16 @@ return 1;
   }
 });
 
-test("write 策略放行 plans 下 workflow.js / *.workflow.js / todos.json", () => {
+test("write 策略仅放行子目录 plan.md / workflow.js / todos.json（拒平铺）", () => {
   const cwd = "/tmp/plan-write-root";
+  assert.equal(isPlanningArtefactPath(".pi/plans/demo/plan.md", cwd), true);
   assert.equal(isPlanningArtefactPath(".pi/plans/demo/workflow.js", cwd), true);
-  assert.equal(isPlanningArtefactPath(".pi/plans/demo.workflow.js", cwd), true);
-  assert.equal(isPlanningArtefactPath(".pi/plans/team/a.workflow.js", cwd), true);
   assert.equal(isPlanningArtefactPath(".pi/plans/demo/todos.json", cwd), true);
+  // 硬切：拒平铺与嵌套 *.workflow.js
+  assert.equal(isPlanningArtefactPath(".pi/plans/demo.md", cwd), false);
+  assert.equal(isPlanningArtefactPath(".pi/plans/demo.workflow.js", cwd), false);
+  assert.equal(isPlanningArtefactPath(".pi/plans/team/a.workflow.js", cwd), false);
+  assert.equal(isPlanningArtefactPath(".pi/plans/demo/extra.md", cwd), false);
   assert.equal(isPlanningArtefactPath(".pi/plans/demo.js", cwd), false);
   assert.equal(isPlanningArtefactPath("src/demo.workflow.js", cwd), false);
 });
