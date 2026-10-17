@@ -88,7 +88,7 @@ export interface ManagedRun {
    */
   checkpointCallSites: Record<string, { runId: string; callIndex: number }> | undefined;
   /**
-   * 本 run 保留的 worktree 旁证（L-M2）；随 persist 往返。kept:false 不写入。
+   * 本 run 保留的 worktree 旁证；随 persist 往返。kept:false 不写入。
    */
   worktrees: PersistedWorktreeEntry[];
   /**
@@ -290,7 +290,7 @@ export interface WorkflowResumeOptions {
   resumeMode?: WorkflowResumeMode;
   /**
    * 从指定点起强制 live（选点；不是 HITL）。三选一。
-   * 存在未结算 checkpoint 时一律拒绝（MF1-A）。
+   * 存在未结算 checkpoint 时一律拒绝 forceLive。
    */
   forceLiveFrom?: {
     callId?: string;

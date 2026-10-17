@@ -465,7 +465,7 @@ export function registerWorkflowCommands(
         }
 
         case "docker-sandboxes": {
-          // L-M4：默认只读；`prune` 须 ui.confirm，无 UI → fail-closed
+          // 默认只读；`prune` 须 ui.confirm，无 UI → fail-closed
           if (id === "prune") {
             if (typeof ctx.ui.confirm !== "function") {
               ctx.ui.notify("docker-sandboxes prune 需要可交互确认（无 UI 不删）", "warning");
@@ -519,7 +519,7 @@ export function registerWorkflowCommands(
 
 
         case "capsules": {
-          // L-M3：只读 orphan 发现；L3-N1 文案勿暗示可删
+          // 只读 orphan 发现；文案勿暗示可删
           const runs = manager.listRuns().slice(0, 300);
           const report = findOrphanCapsuleIds({ capsulesDir: capsulesDir(), recentRuns: runs });
           const lines: string[] = [

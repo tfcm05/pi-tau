@@ -467,7 +467,7 @@ export interface AgentOptions<TSchemaDef extends TSchema | undefined = TSchema |
    * `env` 为覆盖宿主 process.env 的字符串表；拒绝敏感键名；省略则继承 process.env。
    * 非零退出 / 超时 / 管道超限 / 启动失败 → `HOST_GATE_FAILED`（不可恢复，不重试 agent）。
    * 省略则跳过；空串/仅空白在准备阶段拒绝。journal 回放命中默认不重跑；对象可设 `forceOnReplay: true` 强制再跑。
-   * 无显式 timeout/cwd/env/forceOnReplay 时身份为命令字符串（对齐 #22）；任一显式字段以对象入哈希。
+   * 无显式 timeout/cwd/env/forceOnReplay 时身份为命令字符串；任一显式字段以对象入哈希。
    */
   hostGate?: string | { command: string; timeoutMs?: number; cwd?: string; env?: Record<string, string>; forceOnReplay?: boolean };
 }

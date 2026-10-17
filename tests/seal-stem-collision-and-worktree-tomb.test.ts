@@ -1,5 +1,5 @@
 /**
- * 审计 must-fix：MF1 stem 碰撞；MF2 removeSealedWorktree TOCTOU（rename-tomb）。
+ * 密封卡 stem 碰撞 + removeSealedWorktree TOCTOU（rename-tomb）。
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -36,8 +36,8 @@ function policy(taskKey: string, cardId: string) {
   } as never;
 }
 
-test("MF1：同 stem 不同 taskKey → 第二写 throw，盘上仍为第一张卡", () => {
-  const runsDir = mkdtempSync(join(tmpdir(), "pi-mf1-"));
+test("同 stem 不同 taskKey → 第二写 throw，盘上仍为第一张卡", () => {
+  const runsDir = mkdtempSync(join(tmpdir(), "pi-seal-stem-"));
   try {
     const a = "Foo Bar";
     const b = "Foo-Bar";
@@ -67,8 +67,8 @@ test("MF1：同 stem 不同 taskKey → 第二写 throw，盘上仍为第一张�
   }
 });
 
-test("MF1：同 taskKey 重写允许", () => {
-  const runsDir = mkdtempSync(join(tmpdir(), "pi-mf1b-"));
+test("同 taskKey 重写允许", () => {
+  const runsDir = mkdtempSync(join(tmpdir(), "pi-seal-rewrite-"));
   try {
     writeSealedPolicy({
       runsDir,
@@ -139,8 +139,8 @@ test("S5：runDir 外链 → openSealedPolicy 拒", async () => {
   }
 });
 
-test("MF2：rename-tomb 成功删除普通目录候选；兄弟树仍在（稳态，非 mid-flight 注入）", async () => {
-  const repo = mkdtempSync(join(tmpdir(), "pi-mf2-"));
+test("rename-tomb 成功删除普通目录候选；兄弟树仍在（稳态，非 mid-flight 注入）", async () => {
+  const repo = mkdtempSync(join(tmpdir(), "pi-seal-tomb-"));
   const git = (...args: string[]) =>
     execFileSync("git", ["-C", repo, ...args], { stdio: "pipe" });
   git("init", "-q");
@@ -195,8 +195,8 @@ test("X1：taskKey 含 / 可打开（stem 定位 + 卡内 taskKey 校验）", as
   }
 });
 
-test("MF2：词法路径在删除前已是指向兄弟的 symlink → 拒且兄弟仍在", async () => {
-  const repo = mkdtempSync(join(tmpdir(), "pi-mf2b-"));
+test("词法路径在删除前已是指向兄弟的 symlink → 拒且兄弟仍在", async () => {
+  const repo = mkdtempSync(join(tmpdir(), "pi-seal-symlink-"));
   const git = (...args: string[]) =>
     execFileSync("git", ["-C", repo, ...args], { stdio: "pipe" });
   git("init", "-q");
