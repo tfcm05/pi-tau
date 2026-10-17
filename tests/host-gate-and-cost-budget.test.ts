@@ -43,6 +43,11 @@ test("normalizeHostGate：省略 / 字符串 / 对象 / 空白拒", () => {
   assert.throws(() => normalizeHostGate(1 as unknown), /string command or/);
   assert.throws(() => normalizeHostGate({ command: "x", timeoutMs: 0 }), /timeoutMs/);
   assert.throws(() => normalizeHostGate({ command: "x", extra: 1 } as unknown), /unknown field/);
+  assert.deepEqual(normalizeHostGate({ command: "npm test", forceOnReplay: true }), {
+    command: "npm test",
+    forceOnReplay: true,
+  });
+  assert.throws(() => normalizeHostGate({ command: "x", forceOnReplay: "yes" } as unknown), /forceOnReplay/);
   assert.deepEqual(normalizeHostGate({ command: "npm test", cwd: "/tmp/x", env: { FOO: "1" } }), {
     command: "npm test",
     cwd: "/tmp/x",
@@ -188,6 +193,10 @@ test("hostGate cwd：使用显式 agent cwd", async () => {
 test("hostGate 身份：无 timeout/cwd/env 为裸字符串（对齐 #22）；显式字段改哈希", () => {
   assert.equal(hostGateIdentity(normalizeHostGate("npm test")!), "npm test");
   assert.equal(hostGateIdentity(normalizeHostGate({ command: "npm test" })!), "npm test");
+  assert.deepEqual(hostGateIdentity(normalizeHostGate({ command: "npm test", forceOnReplay: true })!), {
+    command: "npm test",
+    forceOnReplay: true,
+  });
   assert.deepEqual(hostGateIdentity(normalizeHostGate({ command: "npm test", timeoutMs: 5_000 })!), {
     command: "npm test",
     timeoutMs: 5_000,

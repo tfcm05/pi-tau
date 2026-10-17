@@ -648,14 +648,18 @@ export async function runWorkflow<T = unknown>(
     let reply: unknown;
     if (options.confirm) {
       reply = await options.confirm(promptText, checkpointOptions);
-    } else if (checkpointOptions.headless === "abort") {
-      throw new WorkflowError(
-        `checkpoint "${promptText}" needs human input but none is available (headless run)`,
-        WorkflowErrorCode.WORKFLOW_ABORTED,
-        { recoverable: false },
-      );
     } else {
-      reply = checkpointOptions.default ?? true;
+      // 无头：默认 abort。仅 headless:"default" 且显式给出 default 时才用该值。
+      const mode = checkpointOptions.headless ?? "abort";
+      if (mode === "default" && checkpointOptions.default !== undefined) {
+        reply = checkpointOptions.default;
+      } else {
+        throw new WorkflowError(
+          `checkpoint "${promptText}" needs human input but none is available (headless run; set default or attach UI)`,
+          WorkflowErrorCode.WORKFLOW_ABORTED,
+          { recoverable: false },
+        );
+      }
     }
     throwIfAborted();
     options.onAgentJournal?.({ index: callIndex, runId, hash: callHash, result: reply });

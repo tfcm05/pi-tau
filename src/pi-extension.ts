@@ -187,23 +187,45 @@ export default function extension(pi: ExtensionAPI) {
   pi.registerTool({ ...workflowTool, ...deferredExposure });
   pi.registerTool({ ...workflowControlTool, ...deferredExposure });
 
-  // 运行中模型要能直接控制它，不能再等一轮 tool_search。
+  // 运行中模型要能直接控制它，不能再等一轮 tool_search；终态后若无活跃 run 则摘掉，避免粘住。
   const activateControlToolOnRunStart = (target: WorkflowManager) => {
+    const name = workflowControlTool.name;
     const ensureActive = () => {
       try {
         const current = pi.getActiveTools();
-        if (!current.includes(workflowControlTool.name)) {
-          pi.setActiveTools([...current, workflowControlTool.name]);
+        if (!current.includes(name)) {
+          pi.setActiveTools([...current, name]);
         }
       } catch {
         // 宿主没有可用的活动工具集时，工具保持注册时的状态。
       }
     };
+    const maybeDeactivate = () => {
+      try {
+        const stillLive = target
+          .listRuns()
+          .some((r) => r.status === "running" || r.status === "paused");
+        if (stillLive) return;
+        const current = pi.getActiveTools();
+        if (!current.includes(name)) return;
+        pi.setActiveTools(current.filter((n) => n !== name));
+      } catch {
+        // 同 ensureActive：无活动工具 API 时保持原状。
+      }
+    };
     target.on("started", ensureActive);
     target.on("resumed", ensureActive);
+    target.on("complete", maybeDeactivate);
+    target.on("error", maybeDeactivate);
+    target.on("stopped", maybeDeactivate);
+    target.on("deleted", maybeDeactivate);
     return () => {
       target.off("started", ensureActive);
       target.off("resumed", ensureActive);
+      target.off("complete", maybeDeactivate);
+      target.off("error", maybeDeactivate);
+      target.off("stopped", maybeDeactivate);
+      target.off("deleted", maybeDeactivate);
     };
   };
   let disposeControlToolActivation = activateControlToolOnRunStart(manager);
