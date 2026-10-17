@@ -39,5 +39,5 @@
 - 分发**不得**绕过产物直接 `startInBackground(builtin plan)`；必须先 sync → 批准（或自动级联分发/无头）→ materialize。
 - `args.planRef` 必带，供运行反链；saved 名固定为 `plan--<planId>`。
 - `contentSha256` / `scriptSha256` 仅契约字节；todos 永不进入。
-- capsule 目录是全局的（不含项目根）；`/workflows run` 以 plan.md / workflow.js 的字节哈希复核批准记录。
+- `/workflows run` 以 plan.md / workflow.js 的字节哈希复核批准记录。
 - 计划钩子仍只罩规划主会话；子代理信任边界见 `../README.md`。
