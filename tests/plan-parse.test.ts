@@ -84,10 +84,52 @@ test("workflow-result 之后没有回复才需要补 refine", () => {
   assert.equal(unconsumedWorkflowResult([refine, result]), true);
 });
 
-test("不在规划时拿掉旧规划卡，不再附确认引导", () => {
+test("不在规划时拿掉旧规划卡，并附当次中和卡", () => {
   const messages = [custom("plan-mode-start"), custom("plan-mode-state"), custom("plan-mode-confirm", "old")];
   const idle = shapePlanContext(messages, null);
-  assert.equal(idle.length, 0);
+  assert.equal(idle.length, 1);
+  assert.equal(idle[0]?.customType, "plan-mode-end");
+  assert.match(String(idle[0] && "content" in idle[0] ? idle[0].content : ""), /PLAN MODE OFF/);
+});
+
+test("不在规划时 refine/answer 也剥掉，非规划消息保留", () => {
+  const messages = [
+    custom("plan-mode-start", "[PLAN] Task: x"),
+    { role: "assistant", content: "Tasks:\n1. foo" },
+    custom("plan-mode-refine", "Continue planning"),
+    custom("plan-mode-answer", "User answer"),
+    { role: "user", content: "普通模式做别的" },
+  ];
+  const idle = shapePlanContext(messages, null);
+  assert.deepEqual(
+    idle.map((m) => m.role),
+    ["assistant", "user", "custom"],
+  );
+  const planTypes = idle
+    .filter((m) => m.role === "custom")
+    .map((m) => ("customType" in m ? m.customType : undefined));
+  assert.deepEqual(planTypes, ["plan-mode-end"]);
+  assert.equal(
+    idle.some(
+      (m) =>
+        m.role === "custom" &&
+        "customType" in m &&
+        (m.customType === "plan-mode-refine" || m.customType === "plan-mode-answer" || m.customType === "plan-mode-start"),
+    ),
+    false,
+  );
+});
+
+test("从未进过规划时不附中和卡", () => {
+  const idle = shapePlanContext(
+    [
+      { role: "user", content: "hi" },
+      { role: "assistant", content: "ok" },
+    ],
+    null,
+  );
+  assert.equal(idle.length, 2);
+  assert.ok(idle.every((m) => m.role !== "custom"));
 });
 
 test("规划中只留最近一条 plan-mode-start，并附上当次状态卡", () => {

@@ -16,12 +16,15 @@ type PlanContextInput = {
   customType?: string;
 };
 
+/** 退出规划后从发给模型的列表里拿掉；含 refine/answer，避免普通模式仍跟规划话术。 */
 const INACTIVE_CARDS = new Set([
   "plan-mode-start",
   "plan-mode-state",
   "plan-mode-end",
   "plan-permission-switch",
   "plan-mode-confirm",
+  "plan-mode-refine",
+  "plan-mode-answer",
 ]);
 
 const STALE_WHILE_ACTIVE = new Set([
@@ -30,6 +33,10 @@ const STALE_WHILE_ACTIVE = new Set([
   "plan-permission-switch",
   "plan-mode-confirm",
 ]);
+
+/** 历史里仍有规划卡时附上，压 assistant 残留节奏；不写回会话。 */
+const PLAN_IDLE_NOTICE =
+  "[PLAN MODE OFF] Prior [PLAN] / Tasks:/Agents:/Script: instructions in this thread no longer apply. Continue in normal mode.";
 
 function cardType(message: PlanContextInput): string | undefined {
   if (message.role !== "custom") return undefined;
@@ -75,7 +82,7 @@ function keepLatestStart<T extends PlanContextInput>(messages: readonly T[]): T[
 }
 
 /**
- * session 为空：拿掉已落盘的规划卡（含旧会话里的 plan-mode-confirm）。
+ * session 为空：拿掉已落盘的规划卡（含 refine/answer）；若曾有规划卡则附一条当次中和卡。
  * session 还在：拿掉过期的状态卡和退出卡，只留最近一条 plan-mode-start，并附上当次的短状态卡。
  */
 export function shapePlanContext<T extends PlanContextInput>(
@@ -83,10 +90,17 @@ export function shapePlanContext<T extends PlanContextInput>(
   session: PlanSessionState | null,
 ): Array<T | PlanCard> {
   if (!session) {
-    return messages.filter((message) => {
+    let hadPlanCards = false;
+    const kept = messages.filter((message) => {
       const type = cardType(message);
-      return !type || !INACTIVE_CARDS.has(type);
+      if (type && INACTIVE_CARDS.has(type)) {
+        hadPlanCards = true;
+        return false;
+      }
+      return true;
     });
+    if (!hadPlanCards) return kept;
+    return [...kept, ephemeral("plan-mode-end", PLAN_IDLE_NOTICE)];
   }
   const kept = keepLatestStart(
     messages.filter((message) => {
