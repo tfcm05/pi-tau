@@ -1,6 +1,8 @@
 /**
- * agent_end 回合引擎：完成 / 澄清 / 同步产物 / 按 planId@rev 批准 /
- * materialize → saved → WorkflowManager。
+ * agent_end 回合引擎：完成 / 澄清 / 同步产物。
+ * 每次 sync 出可批准产物后：有 UI 再弹批准选择框（主路径）；选 stay/revise 可继续改，
+ * 下一轮产物更新会再弹。`/plan approve` 仅为无 UI / 模式外备份，与选择框同套分发。
+ * 有 Tasks 时同轮 [PLAN COMPLETE] 不退出。
  *
  * plan 不另起运行时：批准只是把版本化产物交进管理器。
  */
@@ -139,8 +141,8 @@ export async function runPlanTurn(
 
   const plan = extractDispatchPlan(session.task, text);
 
-  // 有可批准的 Tasks 时，同轮 [PLAN COMPLETE] 不退出——先走批准/分发；
-  // COMPLETE 只表示整段规划会话收尾（无待批 Tasks），不是「写完计划」。
+  // 有 Tasks 时同轮 [PLAN COMPLETE] 不退出（仍在编写阶段）；
+  // COMPLETE 只表示整段目标收尾（无 Tasks 可同步），不是「写完计划」。
   if (!plan || plan.tasks.length === 0) {
     if (shouldExitOnPlanComplete(text)) {
       exitPlan(ctx, "规划完成，已退出规划模式。");
@@ -193,7 +195,7 @@ export async function runPlanTurn(
     persistSession();
   }
 
-  // 聊天草稿 → 磁盘产物（唯一真相），然后按 planId@rev 批准。
+  // 聊天草稿 → 磁盘产物（唯一真相）；有 UI 时弹出批准选择框（可留在规划继续改）。
   const existing =
     (session.planId ? loadPlanArtefact(deps.getCwd(), session.planId) : undefined) ??
     (session.planPath ? loadPlanArtefact(deps.getCwd(), session.planPath) : undefined);
@@ -206,6 +208,75 @@ export async function runPlanTurn(
   }
   bindArtefactToSession(session, artefact);
   persistSession();
+
+  // 级联：用户曾选过自动级联，后续 Tasks 轮仍自动分发。
+  if (session.cascade) {
+    await dispatchPinnedArtefact(deps, ctx, session, artefact);
+    return;
+  }
+
+  // 主路径：每次产物就绪都弹批准框。stay/revise → 留在规划；下次 Tasks/revise sync 再弹。
+  if (ctx.hasUI) {
+    await runExplicitApproveFlow(ctx, session, artefact, {
+      pi,
+      getManager: deps.getManager,
+      getCwd: deps.getCwd,
+      getStorage: deps.getStorage,
+      persistSession,
+    });
+    return;
+  }
+
+  // 无头：env 自动批准，否则只通知就绪。
+  if (resolveHeadlessDispatchChoice() === "dispatch") {
+    ctx.ui.notify(
+      `无 UI：已按 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}=1 批准 ${artefact.planId}@${artefact.rev}。`,
+      "warning",
+    );
+    await dispatchPinnedArtefact(deps, ctx, session, artefact, { issuer: "headless-auto" });
+    return;
+  }
+
+  ctx.ui.notify(formatArtefactReadyNotify(artefact, { headless: true }), "info");
+}
+
+/** 无头、未开自动批准时的就绪通知（有 UI 走选择框，不靠这条）。 */
+export function formatArtefactReadyNotify(
+  artefact: PlanArtefact,
+  opts?: { headless?: boolean },
+): string {
+  const ref = `${artefact.planId}@${artefact.rev}`;
+  const base =
+    `产物已就绪 ${ref}（${artefact.path}）。仍在规划模式。` +
+    `无交互 UI 时可用备份命令：/plan approve 或 /plan approve ${ref}。`;
+  if (opts?.headless) {
+    return (
+      base +
+      ` 无 UI 默认不分发；要自动批准并分发请设 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}=1。`
+    );
+  }
+  return base;
+}
+
+export interface ExplicitApproveDeps {
+  pi: ExtensionAPI;
+  getManager(): WorkflowManager;
+  getCwd(): string;
+  getStorage(): WorkflowStorage | undefined;
+  persistSession(): void;
+}
+
+/**
+ * 批准选择框 + 分发。主路径：每次 Tasks/revise sync 后由 runPlanTurn 调用。
+ * 备份：`/plan approve`（无 UI 或模式外）也走这里；无 UI 时直接按当前 rev 分发。
+ */
+export async function runExplicitApproveFlow(
+  ctx: Pick<ExtensionContext, "ui" | "hasUI">,
+  session: PlanSessionState,
+  artefact: PlanArtefact,
+  deps: ExplicitApproveDeps,
+): Promise<void> {
+  const { pi, persistSession } = deps;
 
   const tryResumeLast = async (): Promise<boolean> => {
     const id = session.lastFailedRunId;
@@ -225,72 +296,74 @@ export async function runPlanTurn(
     return false;
   };
 
-  if (!session.cascade) {
-    let choice: string | undefined;
-    if (ctx.hasUI) {
-      const options = [
-        approveLabelFor(artefact),
-        DISPATCH_CASCADE,
-        DISPATCH_OPEN_TODOS,
-        DISPATCH_STAY,
-        DISPATCH_REVISE,
-      ];
-      if (session.lastFailedRunId) options.splice(1, 0, DISPATCH_RESUME_LAST);
-      choice = await ctx.ui.select(
-        `${formatApproveSummary(artefact)}\n\n批准后会写入 saved 并启动运行。钉住的是当前 rev——改文件后请再批准一次。`,
-        options,
-      );
-    } else if (resolveHeadlessDispatchChoice() === "dispatch") {
-      choice = approveLabelFor(artefact);
-      ctx.ui.notify(
-        `无 UI：已按 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}=1 批准 ${artefact.planId}@${artefact.rev}。`,
-        "warning",
-      );
-    } else {
-      ctx.ui.notify(
-        `无 UI：默认留在规划模式（未设 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}）。产物已写 ${artefact.path}（${artefact.planId}@${artefact.rev}）。要自动批准并分发，请设该环境变量为 1/true/yes/on。`,
-        "warning",
-      );
-      return;
-    }
-
-    const kind = classifyDispatchChoice(choice);
-    if (kind === "todos") {
-      ctx.ui.notify(formatTodosChecklist(artefact), "info");
-      return;
-    }
-    if (kind === "resume") {
-      await tryResumeLast();
-      return;
-    }
-    if (kind === "cascade") {
-      session.cascade = true;
-      persistSession();
-      // 级联：本轮也按当前 rev 批准并分发一次。
-    } else if (kind === "revise") {
-      if (ctx.hasUI) {
-        const refinement = await ctx.ui.editor("修改计划（作为补充指令发回；也可直接改 .pi/plans 文件）：", "");
-        if (refinement?.trim()) {
-          pi.sendMessage(
-            { customType: "plan-mode-refine", content: refinement.trim(), display: false },
-            { triggerTurn: true },
-          );
-          return;
-        }
-      }
-      return;
-    } else if (kind === "dispatch") {
-      // 有 UI 时必须命中当前 planId@rev，防止静默/过期批准。
-      if (ctx.hasUI && !matchesApprovedRef(choice, artefact)) {
-        ctx.ui.notify("批准已过期或文案不匹配：请重新选择当前 planId@rev。", "warning");
-        return;
-      }
-    } else {
-      return;
-    }
+  let choice: string | undefined;
+  if (ctx.hasUI) {
+    const options = [
+      approveLabelFor(artefact),
+      DISPATCH_CASCADE,
+      DISPATCH_OPEN_TODOS,
+      DISPATCH_STAY,
+      DISPATCH_REVISE,
+    ];
+    if (session.lastFailedRunId) options.splice(1, 0, DISPATCH_RESUME_LAST);
+    choice = await ctx.ui.select(
+      `${formatApproveSummary(artefact)}\n\n批准后会写入 saved 并启动运行。钉住当前 rev——改计划后下次产物更新会再弹出本框。也可选「留在规划/修改」继续提问与编辑。`,
+      options,
+    );
+  } else {
+    choice = approveLabelFor(artefact);
   }
 
-  // cascade / 已批准：再读盘，防止批准后文件被改。
+  const kind = classifyDispatchChoice(choice);
+  if (kind === "todos") {
+    ctx.ui.notify(formatTodosChecklist(artefact), "info");
+    return;
+  }
+  if (kind === "resume") {
+    await tryResumeLast();
+    return;
+  }
+  if (kind === "cascade") {
+    session.cascade = true;
+    persistSession();
+  } else if (kind === "revise") {
+    if (ctx.hasUI) {
+      const refinement = await ctx.ui.editor(
+        "修改计划（作为补充指令发回；也可直接改 .pi/plans 文件）：",
+        "",
+      );
+      if (refinement?.trim()) {
+        pi.sendMessage(
+          { customType: "plan-mode-refine", content: refinement.trim(), display: false },
+          { triggerTurn: true },
+        );
+      }
+    }
+    return;
+  } else if (kind === "dispatch") {
+    if (ctx.hasUI && !matchesApprovedRef(choice, artefact)) {
+      ctx.ui.notify("批准已过期或文案不匹配：请重新选择当前 planId@rev。", "warning");
+      return;
+    }
+  } else {
+    return;
+  }
+
+  await dispatchPinnedArtefact(deps, ctx, session, artefact);
+}
+
+async function dispatchPinnedArtefact(
+  deps: {
+    getManager(): WorkflowManager;
+    getCwd(): string;
+    getStorage(): WorkflowStorage | undefined;
+    persistSession(): void;
+  },
+  ctx: Pick<ExtensionContext, "ui" | "hasUI">,
+  session: PlanSessionState,
+  artefact: PlanArtefact,
+  options?: { issuer?: "user-approve" | "headless-auto" | "cascade" },
+): Promise<void> {
   const latest = loadPlanArtefact(deps.getCwd(), artefact.planId) ?? artefact;
   if (!session.cascade && ctx.hasUI && latest.rev !== artefact.rev) {
     ctx.ui.notify(
@@ -298,10 +371,10 @@ export async function runPlanTurn(
       "warning",
     );
     bindArtefactToSession(session, latest);
-    persistSession();
+    deps.persistSession();
     return;
   }
-  await startPlanDispatch(deps, ctx, session, latest);
+  await startPlanDispatch(deps, ctx, session, latest, options);
 }
 
 function lastUserMessage(messages: unknown[]): { customType?: string } | undefined {

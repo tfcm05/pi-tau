@@ -80,7 +80,10 @@ test("planStateText mentions handoff and session-only permission", () => {
   assert.match(text, /this session only/i);
   assert.match(text, /authoring \+ approve/i);
   assert.match(text, /never after first authoring/i);
-  assert.match(text, /even outside plan mode/i);
+  assert.match(text, /stay\/revise to keep editing/i);
+  assert.match(text, /UI select after each artefact/i);
+  assert.match(text, /backup/i);
+  assert.match(text, /outside plan mode/i);
 });
 
 test("classifyDispatchChoice recognizes approve planId@rev", () => {

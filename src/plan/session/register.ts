@@ -24,8 +24,7 @@ import {
   type PlanSessionState,
 } from "./persist.js";
 import { shapePlanContext } from "./context.js";
-import { startPlanDispatch } from "./dispatch.js";
-import { runPlanTurn } from "./turn.js";
+import { runExplicitApproveFlow, runPlanTurn } from "./turn.js";
 import {
   PLAN_COMMAND_ARGUMENT_HINT,
   planSlashListDescription,
@@ -42,8 +41,9 @@ export interface PlanModeOptions {
   getStorage: () => WorkflowStorage | undefined;
 }
 
-// 计划会话：编写 → 批准 → 分发（可多轮 refine）。/plan <任务> 进入，子命令见 slash.ts；
-// 写完 Tasks 后等用户批准；[PLAN COMPLETE] 仅在无待批 Tasks 时离开规划模式（或 /plan exit）。
+// 计划会话：编写 与 批准分发 分阶段。/plan <任务> 进入，子命令见 slash.ts；
+// 每次 Tasks/revise sync 后有 UI 再弹批准框（主路径；可 stay/revise 继续多轮）。
+// /plan approve 仅为备份。 [PLAN COMPLETE] 仅在无 Tasks 可同步时离开（或 /plan exit）。
 // 状态经 plan-session custom entry 持久化，session_start 时恢复。
 type PlanSession = PlanSessionState;
 
@@ -316,12 +316,13 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
         : () => {
             /* 瞬时会话：不落 plan-session */
           };
-    await startPlanDispatch(
-      { getManager, getCwd, getStorage: options.getStorage, persistSession: persist },
-      ctx,
-      active,
-      doc,
-    );
+    await runExplicitApproveFlow(ctx, active, doc, {
+      pi,
+      getManager,
+      getCwd,
+      getStorage: options.getStorage,
+      persistSession: persist,
+    });
   }
 
   // argumentHint：pi-tui SlashCommand / 内置命令官方字段；扩展 RegisteredCommand 类型未声明，
@@ -416,7 +417,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
       if (!isSafeCommand(command)) {
         return {
           block: true,
-          reason: `Plan mode: shell is restricted to read-only commands (this command was blocked). Output Tasks/Agents/Script to author the plan, then wait for approve (UI or /plan approve) to dispatch. Use [PLAN COMPLETE] only to leave plan mode when the overall objective is done — not after first authoring.\nCommand: ${command}`,
+          reason: `Plan mode: shell is restricted to read-only commands (this command was blocked). Output Tasks/Agents/Script to author the plan; after each sync the UI offers approve again (stay/revise to keep editing; /plan approve is backup). Use [PLAN COMPLETE] only to leave plan mode when the overall objective is done — not after first authoring.\nCommand: ${command}`,
         };
       }
       return;

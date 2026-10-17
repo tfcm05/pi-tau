@@ -1,5 +1,5 @@
 /**
- * [PLAN COMPLETE] 与批准分发分阶段：有 Tasks 不退出；模式外 /plan approve id@rev 可恢复。
+ * 编写与批准分发分阶段：有 Tasks 不退出（可弹批准框）；模式外 /plan approve id@rev 可恢复。
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -12,7 +12,9 @@ import { registerPlanMode } from "../src/plan/session/register.js";
 import {
   runPlanTurn,
   shouldExitOnPlanComplete,
+  formatArtefactReadyNotify,
   DISPATCH_STAY,
+  runExplicitApproveFlow,
 } from "../src/plan/session/turn.js";
 import type { PlanSessionState } from "../src/plan/session/persist.js";
 import { withFakeHomeAsync } from "./helpers/fake-home.js";
@@ -57,10 +59,12 @@ test("runPlanTurn: Tasks + [PLAN COMPLETE] stays in plan and offers approve UI",
           select: async (prompt: string, options: string[]) => {
             selects.push(prompt);
             assert.ok(options.some((o) => o.startsWith("批准分发")), options.join("|"));
+            assert.ok(options.includes(DISPATCH_STAY), "stay option for multi-round");
             return DISPATCH_STAY;
           },
           notify: () => {},
           setStatus: () => {},
+          editor: async () => "",
         },
       } as unknown as ExtensionContext,
       {
@@ -80,12 +84,143 @@ test("runPlanTurn: Tasks + [PLAN COMPLETE] stays in plan and offers approve UI",
         persistSession: () => {},
       },
     );
-    assert.deepEqual(exits, [], "must not exit while Tasks are pending approve");
-    assert.equal(selects.length, 1, "approve UI should show");
+    assert.deepEqual(exits, [], "must not exit while Tasks pending / user stayed");
+    assert.equal(selects.length, 1, "approve UI should show after Tasks");
     assert.ok(session.planId, "artefact bound");
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
+});
+
+test("runPlanTurn: each Tasks sync pops approve UI again after stay", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "plan-repop-"));
+  const selects: number[] = [];
+  const session: PlanSessionState = {
+    task: "迭代改",
+    cascade: false,
+    round: 0,
+    allowPermission: false,
+    clarified: true,
+  };
+  const ctx = {
+    hasUI: true,
+    ui: {
+      select: async (_p: string, options: string[]) => {
+        selects.push(1);
+        assert.ok(options.some((o) => o.startsWith("批准分发")));
+        return DISPATCH_STAY;
+      },
+      notify: () => {},
+      setStatus: () => {},
+      editor: async () => "",
+    },
+  } as unknown as ExtensionContext;
+  const deps = {
+    pi: { sendMessage: () => {} } as unknown as ExtensionAPI,
+    session,
+    getManager: () =>
+      ({ getRun: () => undefined, listRuns: () => [], startInBackground: () => ({ runId: "r" }) }) as never,
+    getCwd: () => cwd,
+    getStorage: () => undefined,
+    exitPlan: () => {},
+    persistSession: () => {},
+  };
+  try {
+    await runPlanTurn(
+      { messages: [assistantText("Design: 简\n\nTasks:\n1. 写测试\n\nScript: plan")] } as never,
+      ctx,
+      deps,
+    );
+    await runPlanTurn(
+      { messages: [assistantText("Design: 简\n\nTasks:\n1. 写测试\n2. 修实现\n\nScript: plan")] } as never,
+      ctx,
+      deps,
+    );
+    assert.equal(selects.length, 2, "each artefact sync must pop approve UI");
+    assert.ok((session.planRev ?? 0) >= 2);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("runExplicitApproveFlow: hasUI shows approve select", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "plan-explicit-approve-"));
+  const selects: string[] = [];
+  const started: string[] = [];
+  try {
+    const art = syncArtefactFromDispatchPlan(
+      cwd,
+      "显式批准",
+      {
+        task: "显式批准",
+        tasks: [{ description: "一步" }],
+        script: "plan",
+        agentsNote: "",
+        design: "d",
+      },
+      null,
+    );
+    const session: PlanSessionState = {
+      task: "显式批准",
+      cascade: false,
+      round: 0,
+      allowPermission: false,
+      clarified: true,
+      planId: art.planId,
+      planPath: art.path,
+      planRev: art.rev,
+    };
+    await runExplicitApproveFlow(
+      {
+        hasUI: true,
+        ui: {
+          select: async (_p: string, options: string[]) => {
+            selects.push("shown");
+            assert.ok(options.some((o) => o.startsWith("批准分发")), options.join("|"));
+            return options.find((o) => o.startsWith("批准分发"))!;
+          },
+          notify: () => {},
+          setStatus: () => {},
+          editor: async () => "",
+        },
+      } as unknown as ExtensionContext,
+      session,
+      art,
+      {
+        pi: { sendMessage: () => {} } as unknown as ExtensionAPI,
+        getManager: () =>
+          ({
+            getRun: () => undefined,
+            listRuns: () => [],
+            startInBackground: () => {
+              started.push("yes");
+              return { runId: "r-approve" };
+            },
+          }) as never,
+        getCwd: () => cwd,
+        getStorage: () =>
+          ({
+            save: () => {},
+          }) as never,
+        persistSession: () => {},
+      },
+    );
+    assert.equal(selects.length, 1);
+    assert.equal(started.length, 1);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("formatArtefactReadyNotify is headless backup hint", () => {
+  const msg = formatArtefactReadyNotify({
+    planId: "demo",
+    rev: 2,
+    path: ".pi/plans/demo.md",
+  } as never);
+  assert.match(msg, /产物已就绪 demo@2/);
+  assert.match(msg, /备份命令/);
+  assert.match(msg, /\/plan approve/);
 });
 
 test("runPlanTurn: [PLAN COMPLETE] alone exits plan mode", async () => {
