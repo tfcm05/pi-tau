@@ -471,7 +471,7 @@ export function registerWorkflowCommands(
         case "run": {
           const ref = parseRunRef(id);
           if (!ref || parts.length > 2) {
-            ctx.ui.notify("用法：/workflows run <planId[@rev]>（只跑已批准的 plan 脚本）", "warning");
+            ctx.ui.notify("用法：/workflows run <planId[@rev]>（重跑已批准的 plan 脚本）", "warning");
             return;
           }
           const approved = resolveApprovedPlan(getCwd(), ref, capsulesDir());

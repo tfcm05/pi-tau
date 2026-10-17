@@ -16,7 +16,7 @@ import type { PlanArtefact } from "./types.js";
 
 const BARE_PLAN_ID_RE = /^[\p{L}\p{N}][\p{L}\p{N}._-]*$/u;
 
-/** 视为「已批准」的签发来源：交互批准与已开启的自动级联分发（cascade / yolo-auto）；headless-auto 不算。 */
+/** 视为「已批准」的签发来源：交互批准与已开启的自动级联分发（yolo-auto；cascade 为旧值，仅兼容识别）；headless-auto 不算。 */
 const APPROVED_ISSUERS: ReadonlySet<DispatchCapsule["issuer"]> = new Set(["user-approve", "cascade", "yolo-auto"]);
 
 export const RUN_APPROVED_HINT = "请先在 /plan 里批准（/plan approve <planId@rev>）。";
