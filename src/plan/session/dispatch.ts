@@ -35,7 +35,7 @@ export interface StartPlanDispatchOptions {
 
 /**
  * 物化并启动。成功返回 runId；失败已 notify，返回 undefined。
- * Headless 缺 capsule → 拒绝（E4）。
+ * Headless 缺 capsule → 拒绝（不裸奔）。
  */
 export async function startPlanDispatch(
   deps: PlanDispatchDeps,
@@ -62,7 +62,7 @@ export async function startPlanDispatch(
     return undefined;
   }
 
-  // E4：可证明路径必须带完整 capsule
+  // 可证明路径必须带完整 capsule
   try {
     assertCapsulePresent(pack.capsule, "materialize");
     if (!pack.capsule.policies.length) {

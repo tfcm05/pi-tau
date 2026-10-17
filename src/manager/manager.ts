@@ -649,7 +649,7 @@ export class WorkflowManager extends EventEmitter {
 
 
   /**
-   * M8：清除未结算 HITL 闸（waiting / resuming）。与 attachCheckpointResponse 同构租约/settling。
+   * 清除未结算 HITL 闸（waiting / resuming）。与 attachCheckpointResponse 同构租约/settling。
    * 清闸 = persist 省略 checkpoint；保留 checkpointCallSites；status 保持 paused；不自动 resume。
    * @returns false = 用户取消 confirm；抛错 = 门闩失败
    */
@@ -771,7 +771,7 @@ export class WorkflowManager extends EventEmitter {
     const persisted = this.persistence.load(runId);
     const resumeCheckpoint = persisted?.checkpoint;
 
-    // —— forceLiveFrom 前置（MF1-A / MF2-N3 / 与 HITL 互斥）——
+    // —— forceLiveFrom 前置（未结算 HITL / 与 HITL 互斥）——
     if (opts?.forceLiveFrom !== undefined) {
       if (opts.persistForceLiveFrom === true) {
         throw new Error(
@@ -1194,7 +1194,7 @@ export class WorkflowManager extends EventEmitter {
 
   /**
    * 删除用户勾选且 deletable 的 worktree。未知/heuristic path → 整批 fail-closed。
-   * 成功删除的 path 从 persist `worktrees[]` 移除（L-M2）。
+   * 成功删除的 path 从 persist `worktrees[]` 移除。
    */
   async cleanupRunWorktrees(
     runId: string,

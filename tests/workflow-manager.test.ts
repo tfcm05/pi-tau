@@ -3411,7 +3411,7 @@ function nestedPauseResumeRunner() {
 }
 
 test(
-  "manager resume: both a nested child's AND the parent's own index-0 journal entries cache-hit, not re-run live (M6)",
+  "manager resume: both a nested child's AND the parent's own index-0 journal entries cache-hit, not re-run live",
   withTempCwd(async (cwd) => {
     // Regression coverage for the manager-level journal dedup keying. The
     // nested child's agent('inner-call') and the parent's own

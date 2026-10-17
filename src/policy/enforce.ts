@@ -17,11 +17,11 @@ export type PolicyDecision =
  * P1.1 / P1.2：shell 二进制。
  * - 短名 / 绝对 / 相对（./bash、../bin/sh）
  * - 可前缀 env、busybox、command|builtin|exec（含 command -p）
- * - 名：bash|sh|zsh|dash|ash|ksh|mksh|yash
+ * - 名：bash|sh|zsh|dash|ash|ksh|mksh|yash|fish|oksh|csh|tcsh
  */
 const SHELL_PREFIX = String.raw`(?:(?:command|builtin|exec)(?:\s+-p)?\s+|busybox\s+|env\s+)*`;
 const SHELL_PATH = String.raw`(?:(?:\./|\.\./)+(?:[\w.-]+/)*|/(?:[\w.-]+/)*)?`;
-const SHELL_NAME = String.raw`(?:bash|sh|zsh|dash|ash|ksh|mksh|yash)`;
+const SHELL_NAME = String.raw`(?:bash|sh|zsh|dash|ash|ksh|mksh|yash|fish|oksh|csh|tcsh)`;
 const SHELL_BIN = String.raw`${SHELL_PREFIX}${SHELL_PATH}${SHELL_NAME}`;
 /**
  * -c 前可插：
@@ -60,12 +60,12 @@ const READONLY_PROBE_BAD = [
   // 命令词 ssh，避免 word-boundary ssh 误伤路径段 `.ssh`
   /(?:^|[\s;|&`$()])ssh(?=[\s;|&]|$)/i,
   /[>]{1,2}/,
-  /\|\s*(?:(?:(?:\.\/|\.\.\/)+(?:[\w.-]+\/)*|\/(?:[\w.-]+\/)*)?(?:bash|sh|zsh|dash|ash|ksh|mksh|yash))\b/i,
+  /\|\s*(?:(?:(?:\.\/|\.\.\/)+(?:[\w.-]+\/)*|\/(?:[\w.-]+\/)*)?(?:bash|sh|zsh|dash|ash|ksh|mksh|yash|fish|oksh|csh|tcsh))\b/i,
 ];
 
 /** worktree-only 也禁的逃逸 / 网络面（仍允许 worktree 内重定向，见下方 fs 检查）。 */
 const WORKTREE_BASH_BAD = [
-  /\|\s*(?:(?:(?:\.\/|\.\.\/)+(?:[\w.-]+\/)*|\/(?:[\w.-]+\/)*)?(?:bash|sh|zsh|dash|ash|ksh|mksh|yash))\b/i,
+  /\|\s*(?:(?:(?:\.\/|\.\.\/)+(?:[\w.-]+\/)*|\/(?:[\w.-]+\/)*)?(?:bash|sh|zsh|dash|ash|ksh|mksh|yash|fish|oksh|csh|tcsh))\b/i,
   // 命令词边界：不得用 \bssh\b（会匹配路径 `.ssh`）
   /(?:^|[\s;|&`$()])(?:curl|wget|nc|ncat|ssh|scp|ftp)(?=[\s;|&]|$)/i,
   /\bpython(?:3)?\s+-c\b/i,
@@ -101,7 +101,7 @@ export function pathUnderRoots(filePath: string, roots: string[], cwd: string): 
   return false;
 }
 
-/** 敏感路径：即使在 readRoot 内也拒（E1 读向量）。 */
+/** 敏感路径：即使在 readRoot 内也拒（防密钥/元数据读穿）。 */
 export function isSensitivePath(filePath: string, cwd: string): boolean {
   if (!filePath) return false;
   // git blob 风格：HEAD:.env / origin/main:path/.env —— 评估冒号右侧
@@ -156,7 +156,7 @@ function expandEnvPath(p: string): string {
 }
 
 const BASH_BUILTIN_OR_TOOL =
-  /^(?:cd|ls|pwd|echo|printf|true|false|test|cat|head|tail|tee|cp|mv|rm|dd|chmod|chown|curl|wget|git|rg|grep|find|fd|file|stat|wc|ssh|scp|ftp|nc|ncat|python|python3|node|perl|ruby|bash|sh|zsh|dash|ash|ksh|mksh|yash|busybox|command|builtin|exec)$/i;
+  /^(?:cd|ls|pwd|echo|printf|true|false|test|cat|head|tail|tee|cp|mv|rm|dd|chmod|chown|curl|wget|git|rg|grep|find|fd|file|stat|wc|ssh|scp|ftp|nc|ncat|python|python3|node|perl|ruby|bash|sh|zsh|dash|ash|ksh|mksh|yash|fish|oksh|csh|tcsh|busybox|command|builtin|exec)$/i;
 
 /** 路径候选：绝对、~/、含 /、相对 basename（.env）、带扩展名、或 $HOME。 */
 function looksLikePathToken(token: string): boolean {
@@ -265,7 +265,7 @@ export function hasUnresolvedPathIndirection(command: string): boolean {
     if (/\$|`/.test(inner)) return true;
   }
   // 未能抽出引号但存在 shell -c 包装且后续含 $ / ` → fail-closed
-  if (SHELL_DASH_C_DETECT.test(command) && /(?:bash|sh|zsh|dash|ash|ksh|mksh|yash)\b[\s\S]*-c[\s\S]*[\$`]/i.test(command)) {
+  if (SHELL_DASH_C_DETECT.test(command) && /(?:bash|sh|zsh|dash|ash|ksh|mksh|yash|fish|oksh|csh|tcsh)\b[\s\S]*-c[\s\S]*[\$`]/i.test(command)) {
     return true;
   }
 

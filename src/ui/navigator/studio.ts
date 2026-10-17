@@ -92,7 +92,7 @@ export function buildStudioProjection(options: {
   for (const line of logs) {
     if (typeof line !== "string") continue;
     if (line.startsWith("policy.denied")) {
-      // M3: skip log row when sidecar already covers this cardId (avoid double-count).
+      // skip log row when sidecar already covers this cardId (avoid double-count).
       const cardMatch = line.match(/\[([^\]]+)\]/);
       if (cardMatch && sidecarCardIds.has(cardMatch[1]!)) continue;
       timeline.push({

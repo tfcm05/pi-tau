@@ -170,7 +170,7 @@ export function sessionFileContainsEntry(path: string, entry: object): boolean {
     // - 用 needle.length（而非 needle.length-1）：缓存偏移是最后扫描字节的
     // 下一位，跨偏移的 needle 可能起始于 offset-1，因此尾窗必须从
     // resumeFrom 起覆盖 needle.length 字节。窄一字节的话，对已存在条目的
-    // 重复检查必定尾扫不中、退化成全量头扫（r1 M1）。条目之后又有新写入
+    // 重复检查必定尾扫不中、退化成全量头扫。条目之后又有新写入
     // 时仍会回退一次头扫——可接受。
     const resumeFrom = Math.max(0, (sessionScanOffsets.get(path) ?? 0) - needle.length);
     const foundInTail = scanRegion(fd, needle, resumeFrom);

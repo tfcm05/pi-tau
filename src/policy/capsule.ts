@@ -173,7 +173,7 @@ export interface CapsuleFileRow {
 }
 
 /**
- * 只读列出 capsulesDir 下 basename=`UUID.json` 的文件（L-M3 / L3-N2）。
+ * 只读列出 capsulesDir 下 basename=`UUID.json` 的文件。
  * 跳过非 UUID 名、子目录、symlink；路径必须落在 dir 内。坏 JSON → parseOk:false，不抛垮。
  */
 export function listCapsuleFiles(capsulesDirectory: string): CapsuleFileRow[] {
@@ -197,7 +197,7 @@ export function listCapsuleFiles(capsulesDirectory: string): CapsuleFileRow[] {
   for (const name of names) {
     if (!name.toLowerCase().endsWith(".json")) continue;
     const idCandidate = name.slice(0, -".json".length);
-    if (!CAPSULE_ID_RE.test(idCandidate)) continue; // L3-N2：拒奇怪名
+    if (!CAPSULE_ID_RE.test(idCandidate)) continue; // 拒奇怪名
     if (idCandidate.includes("..") || idCandidate.includes("/") || idCandidate.includes("\\")) continue;
 
     const lexical = join(dirReal, name);
@@ -207,7 +207,7 @@ export function listCapsuleFiles(capsulesDirectory: string): CapsuleFileRow[] {
     } catch {
       continue;
     }
-    if (st.isSymbolicLink() || !st.isFile()) continue; // L3-N2：拒 symlink / 非文件
+    if (st.isSymbolicLink() || !st.isFile()) continue; // 拒 symlink / 非文件
 
     let fileReal: string;
     try {
@@ -273,8 +273,8 @@ function capsuleIdFromArgs(args: unknown): string | undefined {
 }
 
 /**
- * orphan = 磁盘 UUID ∉ 近 N run 的 args.capsuleId（L-M3）。
- * **不是**「可安全删除」——仅可发现（L3-N1）。
+ * orphan = 磁盘 UUID ∉ 近 N run 的 args.capsuleId。
+ * **不是**「可安全删除」——仅可发现。
  */
 export function findOrphanCapsuleIds(opts: FindOrphanCapsuleIdsOpts): FindOrphanCapsuleIdsResult {
   const referenced = new Set<string>();

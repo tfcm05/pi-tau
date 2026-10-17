@@ -36,7 +36,7 @@ P3/P4：工具面守卫（顶层 `beforeToolCall`、嵌套 `_beforeToolCall`、�
 - 相对敏感读写：`cat .env`、`tee .env`、相对 `.ssh/…`、`$HOME`/`~/` 展开后敏感路径
 - 写目标：`>` / `tee` / `cp|mv` 末参 / `dd of=`
 - 未解析间接：命令里出现 `$var` / ANSI-C `$''` / `$(…)` / 反引号 → 在 worktree-only / readonly-probe 下 **deny**
-- shell `-c` 包装（P1.1）：短名与绝对路径的 `bash|sh|zsh|dash`（含 `env`、`-lc` / `-cl`、`--noprofile` / `--norc` 等非取值 flag）→ 整段 `-c` 进不良模式；`-c` 串内含 `$` 等 → deny
+- shell `-c` 包装（P1.1）：短名与绝对路径的 `bash|sh|zsh|dash|ash|ksh|mksh|yash|fish|oksh|csh|tcsh`（含 `env`、`-lc` / `-cl`、`--noprofile` / `--norc` 等非取值 flag）→ 整段 `-c` 进不良模式；`-c` 串内含 `$` 等 → deny
 - shell `-c` 包装（P1.2）：取值 flag `-o`/`-O`/`+o`/`+O`/`--rcfile`/`--init-file`；`ash`/`ksh`/`busybox`；相对 `./bash`/`../bin/sh`；空格分隔的 `command|builtin|exec`（含 `command -p`）前缀
 
 因此路径闸拦不住任意 bash 间接、任意 `-c`、任意 argv、任意解释器。已知仍可能 **ALLOW** 的缺口：
@@ -44,7 +44,7 @@ P3/P4：工具面守卫（顶层 `beforeToolCall`、嵌套 `_beforeToolCall`、�
 | 形态 | 说明 |
 | --- | --- |
 | shell **别名** | 例如把危险命令起别名后再 `-c`；静态闸看不到别名展开 |
-| 名单外的解释器 | 未列入 `bash|sh|zsh|dash|ash|ksh|mksh|yash` 的壳（如 `fish`） |
+| 名单外的解释器 | 未列入 `bash|sh|zsh|dash|ash|ksh|mksh|yash|fish|oksh|csh|tcsh` 的壳（如 `elvish`/`nushell`） |
 | 无空格粘连 | 常见空格分隔的 `command bash -c` 已命中；`commandbash` 这类粘连仍属静态闸上限 |
 | 纯 glob / 编码替身未落进已抽 token | 例如复杂 printf 编码，视具体串而定 |
 
@@ -58,7 +58,7 @@ HMAC 与 Studio 红条：**本地同权**防手滑/无钥篡改，**不是**跨�
 | `derive.ts` | 从计划产物推导 TaskPolicy |
 | `seal.ts` / `bind.ts` | 密封写盘；bySession 绑定 |
 | `prepare-agent.ts` | `agent()` 前：断言 gate、密封、哈希复核；async 串联真 loader |
-| `loader-probe.ts` | E2：宿主 `discoverAndLoadExtensions` 加载真 gate，要求 `tool_call` |
+| `loader-probe.ts` | 宿主 `discoverAndLoadExtensions` 加载真 gate，要求 `tool_call` |
 | `enforce.ts` | 纯判定：工具名 / 路径 / bash / 网络 |
 | `gate-extension.ts` | 子会话 `tool_call` 钩子 |
 | `journal.ts` / `hmac.ts` | denied sidecar；本地 HMAC 签验 |
@@ -90,7 +90,7 @@ createCodingTools 的 read/bash/…、options.tools、systemTools、structured_o
 
 1. **固定绑定：** `maybeWrapToolsForActiveSeal` 把 ALS 绑定放进包装闭包，`execute` 期优先用它；离开 ALS 或 AgentTool 没有 ctx 时不再落到「无绑定放行」。
 2. **工具面守卫：** `createAgentSession` 返回后、首次 `prompt` 前，经 accessor 在 `session.agent.beforeToolCall` 最前面装守卫：调用名不在「已包装 customTools」集合里 → `block` + `policy.denied`，并尽量从已启用列表里摘掉。之后对 `agent.beforeToolCall` 的赋值只换内层 hook，摘不掉守卫。正式 AgentSession 上同时钩住 `_beforeToolCall`（嵌套 `ctx.executeTool`）并给注册表未覆盖项的 `execute` 包表面拒绝。缺 `session.agent` / 装失败 / 重复安装 / 能嵌套却钩不上 `_beforeToolCall` 或没有 `_toolRegistry` → 抛错（fail-closed）。
-3. **已包装的定义：** 集合只认通过 `isPathBWrapped` 的 customTools；会话能给出注册表定义（`getToolDefinition`）时，还要求注册表里那个名字对应的定义本身带包装标记，否则剔除。会话缺该方法或该名字未注册 → 跳过复核并 `console.warn`（报告里 `registryUnconfirmed`），退回仅按已包装 customTools 名字信任。
+3. **已包装的定义：** 集合只认通过 `isPathBWrapped` 的 customTools；会话能给出注册表定义（`getToolDefinition`）时，还要求注册表里那个名字对应的定义本身带包装标记，否则剔除。会话缺该方法或该名字未注册 → **抛错（fail-closed）**；错误信息会带 `registryUnconfirmed`。
 4. **会被挡住的有：** `registerTool` 注册的工具、宿主 MCP 工具、未被 customTools 覆盖的内置工具（customTools 缺 `bash` 时内置 `bash/edit/write` 仍可能 active，守卫会摘除并拒绝）。同名的 `registerTool` 不会覆盖已包装的 customTools（SDK 1.2.0–1.3.0 的注册顺序）。
 5. **`baseToolsOverride`：** pi SDK 1.2.0–1.3.0 的 `createAgentSession` **不转发**该字段，等于无效；它的键**不计入**已覆盖集合，同名内置工具照样被守卫拒绝。`sealBaseToolsOverride` 只对会转发该字段的宿主工厂有意义（按 record key 固定名字并包 `execute`）；`runner` 会对「不在已包装面内」的 override 键 `console.warn`。
 
@@ -124,7 +124,7 @@ createCodingTools 的 read/bash/…、options.tools、systemTools、structured_o
 - 沙箱模式下保留的宿主构造期基础工具：`grep`/`find`/`ls` 直接拒绝；其它名字（非 `read`/`bash`/`write`/`edit`）仍在宿主进程内执行，只经 Path B 词法判定，symlink 可越根。
 - 宿主持有的原始工具引用不在工具面守卫范围；`isSensitivePath` 是词法名单，名单外的凭据文件不拦（同第一条限制）。
 
-## E2 — 真 host loader
+## 真 host loader
 
 `prepareAgentPolicyGate`（async）在工厂 `assertPolicyGateHandlersRegistered` **之后**，仍
 `await assertPolicyGateLoadedByHostLoader`：用宿主 `discoverAndLoadExtensions` 加载磁盘上的
@@ -132,10 +132,10 @@ createCodingTools 的 read/bash/…、options.tools、systemTools、structured_o
 无匹配扩展 / 无 `tool_call` → `WorkflowError` fail-closed。
 
 **已覆盖：** 受管 `agent()` 路径上「gate 文件可被宿主 loader 加载且注册 handler」。  
-**未覆盖：** 带真 LLM 的完整 `agent()` 回合 / 全会话 E2E；loader 探针过关 ≠ 磁盘上的 gate 源码完整可信；工厂 mock 仍作快检，**不等于**「子会话已加载」。
+**未覆盖：** 带真 LLM 的完整 `agent()` 回合 / 全会话端到端；loader 探针过关 ≠ 磁盘上的 gate 源码完整可信；工厂 mock 仍作快检，**不等于**「子会话已加载」。
 
 ## 依赖
 
-- → `infra/persistence`（runs 目录）、`infra/net/public-url`、`infra/runtime/errors`；E2 → `@mariozechner/pi-coding-agent` loader
+- → `infra/persistence`（runs 目录）、`infra/net/public-url`、`infra/runtime/errors`；真 host loader → `@mariozechner/pi-coding-agent` loader
 - ← `workflow/agent-call`（prepare）、`plan/artefact`（签发）、`ui/navigator/studio`（只读 sidecar）
 - **不**与 `plan/policy` 共用判定函数

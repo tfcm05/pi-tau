@@ -161,7 +161,7 @@ export class NavigatorModel {
       // N2：仅 failed/aborted 填失败摘要（避免 running 无谓 format）
       let failSummary: string | undefined;
       if (status === "failed" || status === "aborted") {
-        // M2：live 存在则用 live.snapshot.agents（缺省 []），否则 persisted
+        // live 存在则用 live.snapshot.agents（缺省 []），否则 persisted
         const agentsForFail = live
           ? ((Array.isArray(live.snapshot.agents) ? live.snapshot.agents : []) as typeof agents)
           : undefined;
@@ -280,7 +280,7 @@ export class NavigatorModel {
   }
 
   /**
-   * M8：未结算 HITL（waiting|resuming）时返回闸元数据；否则 undefined。
+   * 未结算 HITL（waiting|resuming）时返回闸元数据；否则 undefined。
    * 供 footer `H` 与按键门闩共用。
    */
   unsettledHitlCheckpoint(

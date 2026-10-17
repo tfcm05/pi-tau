@@ -64,9 +64,17 @@ test("net=public-http：web_search 仍允许（非 deny）", () => {
   assert.equal(d.allow, true);
 });
 
-test("bash worktree-only：mksh/yash -c 与名单内壳一样拒", () => {
+test("bash worktree-only：mksh/yash/fish/oksh/csh/tcsh -c 与名单内壳一样拒", () => {
   const policy = denyNetPolicy("/tmp");
-  for (const cmd of ["mksh -c 'curl http://x'", "yash -c 'wget http://x'"]) {
+  for (const cmd of [
+    "mksh -c 'curl http://x'",
+    "yash -c 'wget http://x'",
+    "fish -c 'curl http://x'",
+    "/usr/bin/fish -c 'wget http://x'",
+    "oksh -c 'curl http://x'",
+    "csh -c 'wget http://x'",
+    "tcsh -c 'curl http://x'",
+  ]) {
     const d = evaluateToolCall(policy, {
       toolName: "bash",
       input: { command: cmd },

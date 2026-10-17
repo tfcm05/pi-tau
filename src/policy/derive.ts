@@ -19,7 +19,7 @@ function cardIdFor(taskKey: string, description: string): string {
 }
 
 /**
- * 默认策略卡：编码任务偏 worktree；网络默认 deny（E1 对抗）。
+ * 默认策略卡：编码任务偏 worktree；网络默认 deny（对抗毒计划外联）。
  * deny 名单与粗层 excludeTools 纵深一致，但不是主闸。
  */
 export function deriveTaskPolicies(

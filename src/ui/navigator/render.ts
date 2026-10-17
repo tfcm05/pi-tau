@@ -236,7 +236,7 @@ function footerHint(
         if (item.row.status === "failed" && item.row.failSummary) {
           parts.push("R 从失败步重跑");
         }
-        // M8：paused + 未结算 HITL 才露 H（≠ R）
+        // paused + 未结算 HITL 才露 H（≠ R）
         if (item.row.status === "paused" && model.unsettledHitlCheckpoint(item.row.runId)) {
           parts.push("H 清除人工闸");
         }

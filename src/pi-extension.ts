@@ -103,6 +103,18 @@ export function workflowToolsMissingFromActiveSet(active: readonly string[], nam
   return names.filter((name) => !active.includes(name));
 }
 
+
+/**
+ * 终态后若已无 running/paused run，应从活动集摘掉 workflow_control。
+ * 工具仍注册；模型若已记住名字，当回合内仍可能调用（sticky-active 只管发现面）。
+ */
+export function controlToolShouldStayActive(
+  runs: readonly { status: string }[],
+): boolean {
+  return runs.some((r) => r.status === "running" || r.status === "paused");
+}
+
+
 function buildManagerOptions(cwd: string, storage: WorkflowStorage) {
   const settings = loadWorkflowSettings({ cwd });
   return {
@@ -202,10 +214,7 @@ export default function extension(pi: ExtensionAPI) {
     };
     const maybeDeactivate = () => {
       try {
-        const stillLive = target
-          .listRuns()
-          .some((r) => r.status === "running" || r.status === "paused");
-        if (stillLive) return;
+        if (controlToolShouldStayActive(target.listRuns())) return;
         const current = pi.getActiveTools();
         if (!current.includes(name)) return;
         pi.setActiveTools(current.filter((n) => n !== name));

@@ -290,7 +290,7 @@ export function openWorkflowNavigator(
                 rerender();
                 return;
               }
-              // M1：导航器路径必须二次确认；无 ui.confirm 则 fail-closed，不调 cleanup。
+              // 导航器路径必须二次确认；无 ui.confirm 则 fail-closed，不调 cleanup。
               if (typeof ui.confirm !== "function") {
                 ui.notify("无法确认删除（宿主未提供确认框）；已取消", "warning");
                 rerender();
@@ -333,7 +333,7 @@ export function openWorkflowNavigator(
               return;
             }
             if (key === "m") {
-              // M1：合并勾选且 mergeable 的 pi/wf 分支进当前 HEAD
+              // 合并勾选且 mergeable 的 pi/wf 分支进当前 HEAD
               const paths = state.selectedMergeableWorktreePaths();
               const runId = state.worktreeRunId;
               if (!runId) {
@@ -394,7 +394,7 @@ export function openWorkflowNavigator(
           }
 
           if (state.mode === "filePager") {
-            // M1：仅滚动与 esc/left；显式忽略 d/r/R/f/w/x/p/s/T 等副作用键
+            // 仅滚动与 esc/left；显式忽略 d/r/R/f/w/x/p/s/T 等副作用键
             const pageSize = Math.max(1, (tui.terminal?.rows ?? 24) - 10);
             if (key === "escape" || key === "esc" || key === "left") {
               state.exitFilePager();
@@ -568,7 +568,7 @@ export function openWorkflowNavigator(
                 ui.notify("未选择运行，无法打开时间轴", "warning");
                 break;
               }
-              // M6：滚到与 resolveFailedForceLiveTarget 同 callId 的行；找不到 → 0
+              // 滚到与 resolveFailedForceLiveTarget 同 callId 的行；找不到 → 0
               const studio = model.studio(id);
               let cursor = 0;
               let scroll = 0;
@@ -608,7 +608,7 @@ export function openWorkflowNavigator(
                 ui.notify(id ? `无法 Fork ${id}（无脚本）` : "未选择可 Fork 的运行", "warning");
                 break;
               }
-              // M6/A8：与 r/R/d/w 一致——无 ui.confirm → fail-closed，不调 resume
+              // 与 r/R/d/w 一致——无 ui.confirm → fail-closed，不调 resume
               if (typeof ui.confirm !== "function") {
                 ui.notify("无法确认 Fork（宿主未提供确认框）；已取消", "warning");
                 break;
@@ -644,7 +644,7 @@ export function openWorkflowNavigator(
               break;
             }
             case "resetCheckpoint": {
-              // M8：清除未结算 HITL（≠ R/r forceLive）；无 ui.confirm → fail-closed
+              // 清除未结算 HITL（≠ R/r forceLive）；无 ui.confirm → fail-closed
               const id = state.activeRunId(model, snapshot()) ?? state.runId;
               if (!id) {
                 ui.notify("未选择运行", "warning");
