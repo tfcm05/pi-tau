@@ -309,8 +309,9 @@ export function createWorkflowTool(options: WorkflowToolOptions = {}): ToolDefin
       }
 
       // M1：有 UI / hasUI 缺省 → 拒内联 script 直 start（fail-closed）。
-      // resume / 已 resolve 的 name 不套本闸；仅显式 hasUI===false 可内联（测例/无头）。
-      if (!params.name) {
+      // 条件显式排除 resumeFromRunId（与 §2 伪码同构；不依赖 resume 早退顺序）。
+      // 已 resolve 的 name 亦不套本闸；仅显式 hasUI===false 可内联（测例/无头）。
+      if (!params.name && !params.resumeFromRunId) {
         const uiFlag = (ctx as CheckpointUiContext | undefined)?.hasUI;
         if (uiFlag !== false) {
           throw new Error(
@@ -560,16 +561,16 @@ export function resumeFailureText(manager: WorkflowManager, runId: string, reque
   }
   const persisted = manager.getPersistence().load(runId);
   if (!persisted) {
-    return `Cannot resume workflow run "${runId}": no run with that ID was found. Use the runId from a prior workflow result, or omit resumeFromRunId to start a new run.`;
+    return `Cannot resume workflow run "${runId}": no run with that ID was found. Use the runId from a prior workflow result. To start fresh, use /plan then approve (dispatch), or /workflows save then pass \`name\`.`;
   }
   if (persisted.status === "completed") {
-    return `Cannot resume workflow run "${runId}": it already completed. Start a new run instead (omit resumeFromRunId).`;
+    return `Cannot resume workflow run "${runId}": it already completed. To start fresh, use /plan then approve (dispatch), or /workflows save then pass \`name\`.`;
   }
   if (persisted.status === "aborted" || active?.status === "aborted") {
-    return `Cannot resume workflow run "${runId}": it was stopped/aborted and is not resumable. Start a new run instead (omit resumeFromRunId).`;
+    return `Cannot resume workflow run "${runId}": it was stopped/aborted and is not resumable. To start fresh, use /plan then approve (dispatch), or /workflows save then pass \`name\`.`;
   }
   if (!persisted.script) {
-    return `Cannot resume workflow run "${runId}": it has no persisted script to resume. Start a new run instead (omit resumeFromRunId).`;
+    return `Cannot resume workflow run "${runId}": it has no persisted script to resume. To start fresh, use /plan then approve (dispatch), or /workflows save then pass \`name\`.`;
   }
   if (typeof requestedMaxAgents === "number" && Number.isFinite(requestedMaxAgents)) {
     const effectivePrior = persisted.maxAgents ?? MAX_AGENTS_PER_RUN;
@@ -577,7 +578,7 @@ export function resumeFailureText(manager: WorkflowManager, runId: string, reque
       return `Cannot resume workflow run "${runId}": cannot lower or keep maxAgents at ${effectivePrior}; pass maxAgents > ${effectivePrior}.`;
     }
   }
-  return `Cannot resume workflow run "${runId}": it is not currently resumable (it may be busy under another process). Try again shortly, or start a new run.`;
+  return `Cannot resume workflow run "${runId}": it is not currently resumable (it may be busy under another process). Try again shortly. To start fresh, use /plan then approve (dispatch), or /workflows save then pass \`name\`.`;
 }
 
 function normalizeWorkflowToolArgs(args: unknown): WorkflowToolInput {

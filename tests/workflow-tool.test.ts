@@ -22,7 +22,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { BUILTIN_WORKFLOW_NAMES } from "../src/workflow/patterns/builtin.js";
-import { createWorkflowTool, WORKFLOW_GATE_GUIDELINE } from "../src/commands/tools/workflow.js";
+import { createWorkflowTool, WORKFLOW_GATE_GUIDELINE, resumeFailureText } from "../src/commands/tools/workflow.js";
 import { WorkflowManager } from "../src/manager/manager.js";
 import { WorkflowError, WorkflowErrorCode } from "../src/infra/runtime/errors.js";
 import type { WorkflowManagerOptions } from "../src/manager/types.js";
@@ -86,7 +86,7 @@ function invoke(
   params: Record<string, unknown>,
   /**
    * 少传第 4 参 → 默认 `{ hasUI: false }`（测例无头可内联）。
-   * 显式传 `undefined` / `{}` / `{ hasUI: true }` 原样交给 execute（测 M1 闸）。
+   * 显式传 `undefined` / `{}` / `{ hasUI: true }` / `{ hasUI: null }` 原样交给 execute（测 M1 闸）。
    */
   ctx?: unknown,
 ): Promise<{ content: { text: string }[]; details: unknown }> {
@@ -577,6 +577,11 @@ test("workflow_tool_inline_hasUI_undefined_rejects_no_start", async () => {
     const tool = createWorkflowTool({ manager, cwd: dir });
     await assert.rejects(() => invoke(tool, "m1-omit", { script: SCRIPT }, undefined), INLINE_REJECT);
     await assert.rejects(() => invoke(tool, "m1-empty", { script: SCRIPT }, {}), INLINE_REJECT);
+    // MF1 / AC#3：null 与 undefined 同 ≡ 拒（fail-closed；勿改回 truthy 闸）
+    await assert.rejects(
+      () => invoke(tool, "m1-null", { script: SCRIPT }, { hasUI: null as unknown as boolean }),
+      INLINE_REJECT,
+    );
     assert.equal(starts, 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -714,6 +719,67 @@ test("workflow_tool_meta_name_no_saved_bypass", async () => {
     const tool = createWorkflowTool({ manager, cwd: dir, storage });
     // SCRIPT meta.name === tool_probe，与 saved 同名，但未传 params.name → 仍拒
     await assert.rejects(() => invoke(tool, "m1-meta", { script: SCRIPT }, { hasUI: true }), INLINE_REJECT);
+    assert.equal(starts, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("workflow_tool_resume_failure_points_to_plan_or_save_not_omit", () => {
+  const { manager, dir } = newManager({ run: async () => "pong" });
+  try {
+    manager.getRun = (() => undefined) as unknown as typeof manager.getRun;
+    const persistence = {
+      load: (runId: string) => {
+        if (runId === "missing") return null;
+        if (runId === "done") return { status: "completed", script: "x", maxAgents: 2 };
+        if (runId === "aborted") return { status: "aborted", script: "x", maxAgents: 2 };
+        if (runId === "noscript") return { status: "failed", script: "", maxAgents: 2 };
+        if (runId === "busy") return { status: "failed", script: "x", maxAgents: 2 };
+        return null;
+      },
+    };
+    manager.getPersistence = (() => persistence) as unknown as typeof manager.getPersistence;
+
+    const cases = ["missing", "done", "aborted", "noscript", "busy"] as const;
+    for (const id of cases) {
+      const text = resumeFailureText(manager, id);
+      assert.doesNotMatch(text, /omit resumeFromRunId/, `${id}: 不得暗示省略 resume 可新开内联`);
+      assert.match(text, /\/plan/, `${id}: 应指向 /plan`);
+      assert.match(text, /\/workflows save|`name`/, `${id}: 应指向 save→name`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("workflow_tool_inline_gate_excludes_resumeFromRunId_explicitly", async () => {
+  // N3：闸条件含 !resumeFromRunId；即便未来上移到 resume 早退之前，也不误伤 resume。
+  // 这里用「resume 返回 false」走失败文案枝，确认不会先撞内联拒闸。
+  const { manager, dir } = newManager({ run: async () => "pong" });
+  let starts = 0;
+  manager.startInBackground = (() => {
+    starts++;
+    return { runId: "x", promise: Promise.resolve(null as never) };
+  }) as unknown as typeof manager.startInBackground;
+  manager.resume = (async () => false) as typeof manager.resume;
+  manager.getRun = (() => undefined) as unknown as typeof manager.getRun;
+  manager.getPersistence = (() => ({
+    load: () => ({ status: "completed", script: "x", maxAgents: 2 }),
+  })) as unknown as typeof manager.getPersistence;
+  try {
+    const tool = createWorkflowTool({ manager, cwd: dir });
+    await assert.rejects(
+      () =>
+        invoke(
+          tool,
+          "m1-resume-fail",
+          { resumeFromRunId: "done-run", script: SCRIPT },
+          { hasUI: true },
+        ),
+      /already completed/,
+    );
     assert.equal(starts, 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
