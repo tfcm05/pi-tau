@@ -2,7 +2,7 @@
  * agent_end 回合引擎：完成 / 澄清 / 同步产物。
  * 每次 sync 出可批准产物后：有 UI 再弹批准选择框（主路径）；选 stay/revise 可继续改，
  * 下一轮产物更新会再弹。`/plan approve` 仅为无 UI / 模式外备份，与选择框同套分发。
- * 有 Tasks 时同轮 [PLAN COMPLETE] 不退出。
+ * [PLAN COMPLETE] = 结束规划阶段；[WORKFLOW COMPLETE] = 整段分发收工。有 Tasks 同轮优先 sync+UI。
  *
  * plan 不另起运行时：批准只是把版本化产物交进管理器。
  */
@@ -37,7 +37,7 @@ import { planClarifyRequiredPrompt, planRefinePrompt } from "../parse/prompts.js
 import type { PlanSessionState } from "./persist.js";
 
 export const DISPATCH_NOW = "立即分发（本轮）"; // 兼容旧测试文案；有 UI 时不再展示
-export const DISPATCH_CASCADE = "自动级联（后续轮次自动批准并分发）";
+export const DISPATCH_CASCADE = "自动级联（结果回传后继续规划并自动批准分发）";
 export const DISPATCH_STAY = "留在规划模式";
 export const DISPATCH_REVISE = "修改计划";
 
@@ -94,9 +94,21 @@ export interface PlanTurnDeps {
 
 
 
-/** 同轮有可分发 Tasks 时忽略；仅独占收尾时退出。 */
+/** 同轮有可分发 Tasks 时忽略；仅独占行时表示结束规划阶段。 */
 export function shouldExitOnPlanComplete(text: string): boolean {
   return /^\s*\[PLAN COMPLETE\]\s*$/m.test(text);
+}
+
+/** 整段工作流收工（多轮分发都跑完）；与 [PLAN COMPLETE] 区分。 */
+export function shouldExitOnWorkflowComplete(text: string): boolean {
+  return /^\s*\[WORKFLOW COMPLETE\]\s*$/m.test(text);
+}
+
+/** 无待批 Tasks 时的退出标记：workflow 优先于 plan。 */
+export function detectPlanModeExit(text: string): "workflow" | "plan" | null {
+  if (shouldExitOnWorkflowComplete(text)) return "workflow";
+  if (shouldExitOnPlanComplete(text)) return "plan";
+  return null;
 }
 
 export async function runPlanTurn(
@@ -141,11 +153,16 @@ export async function runPlanTurn(
 
   const plan = extractDispatchPlan(session.task, text);
 
-  // 有 Tasks 时同轮 [PLAN COMPLETE] 不退出（仍在编写阶段）；
-  // COMPLETE 只表示整段目标收尾（无 Tasks 可同步），不是「写完计划」。
+  // 有 Tasks 时同轮 COMPLETE 标记不退出——优先 sync + 批准 UI。
+  // 无 Tasks：[PLAN COMPLETE]=结束规划阶段；[WORKFLOW COMPLETE]=整段分发收工。
   if (!plan || plan.tasks.length === 0) {
-    if (shouldExitOnPlanComplete(text)) {
-      exitPlan(ctx, "规划完成，已退出规划模式。");
+    const exitKind = detectPlanModeExit(text);
+    if (exitKind === "workflow") {
+      exitPlan(ctx, "工作流目标已完成，已退出规划模式。");
+      return;
+    }
+    if (exitKind === "plan") {
+      exitPlan(ctx, "规划阶段结束，已退出规划模式。");
       return;
     }
     const lastUser = lastUserMessage(event.messages);
@@ -209,7 +226,7 @@ export async function runPlanTurn(
   bindArtefactToSession(session, artefact);
   persistSession();
 
-  // 级联：用户曾选过自动级联，后续 Tasks 轮仍自动分发。
+  // 级联：用户曾选过自动级联——结果回传后模型可再写 Tasks，本路径自动批准分发。
   if (session.cascade) {
     await dispatchPinnedArtefact(deps, ctx, session, artefact);
     return;

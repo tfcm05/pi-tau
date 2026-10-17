@@ -23,11 +23,12 @@ agent_end ──▶ turn.ts runPlanTurn 判定顺序：
       · 选 stay/revise → 留在规划，可继续提问与修改
       · 选批准/级联 → materialize → startInBackground
       · 已开级联或无头自动 env → 直接分发
-      · 同轮带 [PLAN COMPLETE] 忽略退出
-   3. 无 Tasks 且 [PLAN COMPLETE] ──▶ 退出规划模式（整段目标收尾，不是「写完计划」）
-   4. 无任务且上一条是 workflow-result ──▶ 注入 refine 提示
+      · 同轮带 [PLAN COMPLETE]/[WORKFLOW COMPLETE] 忽略退出（先弹批准）
+   3. 无 Tasks 且 [PLAN COMPLETE] ──▶ 结束规划阶段并退出
+      无 Tasks 且 [WORKFLOW COMPLETE] ──▶ 整段分发收工并退出
+   4. 无任务且上一条是 workflow-result ──▶ 注入 refine（可再写 Tasks；级联则自动批）
    备份：`/plan approve [id@rev]` → 同一 runExplicitApproveFlow
-   会话保持存活，直到 [PLAN COMPLETE]（无 Tasks）或 /plan exit
+   会话保持存活，直到 COMPLETE 标记（无 Tasks）或 /plan exit
         │
         ▼ 每轮
    persist.ts 快照 { active, task, cascade, round, allowPermission, clarified, planId/rev/path?, savedName?, activeRunId?, lastFailedRunId? }
@@ -37,7 +38,7 @@ agent_end ──▶ turn.ts runPlanTurn 判定顺序：
 
 - `registerCommand("plan")`：斜杠列表用 `description` + `argumentHint`（`[<任务>|status|…|unlock [on|off]|exit]`）；宿主暂未把扩展的 `argumentHint` 拷进补全，故参数提示也写进 `description`。空参 / `help` 打出子命令卡；分层 `getArgumentCompletions` 仍保留。解析见 `slash.ts`。
 - `tool_call`：非 `allowPermission` 时按 `policy/bash` / `policy/write` 阻断。钩子**只约束规划主会话**；分发出去的子代理不在此策略下。
-- `agent_end`：薄接线到 `runPlanTurn`。判定顺序：`[PLAN ASK]`/`[PLAN CHOOSE]` → 有 Tasks 则 sync 并**再弹**批准框（同轮 `[PLAN COMPLETE]` 不退出；stay/revise 后下次 sync 再弹）→ 无 Tasks 时 `[PLAN COMPLETE]` 才退出 → 否则 refine/澄清。选择框取消或 stay 留在规划。`activeRunId` 仍在进行则不再次分发。`/plan approve` 为备份（可带 `id@rev`；模式外须显式引用），走同一 `runExplicitApproveFlow`。
+- `agent_end`：薄接线到 `runPlanTurn`。判定顺序：`[PLAN ASK]`/`[PLAN CHOOSE]` → 有 Tasks 则 sync 并**再弹**批准框（同轮 COMPLETE 标记不退出；stay/revise 后下次 sync 再弹；可选级联）→ 无 Tasks 时 `[PLAN COMPLETE]`/`[WORKFLOW COMPLETE]` 退出 → 否则 refine/澄清。选择框取消或 stay 留在规划。`activeRunId` 仍在进行则不再次分发。`/plan approve` 为备份，走同一 `runExplicitApproveFlow`。
   - 依赖以**显式取值器**（`get session()` 等）传入，而非转发 options 对象：新增依赖时编译器在此报错，而 `options.getX?.()` 少一处 `?.` 仍能编译通过。
 - `context`：`session` 为空时拿掉已落盘的规划卡（含旧的 `plan-mode-confirm`，不再注入）；还在规划时只留最近一条 `plan-mode-start`，并在列表末尾附上当次的 `plan-mode-state`。退出不写 `plan-mode-end`。
 

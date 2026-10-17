@@ -55,7 +55,8 @@ WorkflowManager.startInBackground(script, args, { tokenBudget, costBudget, maxAg
 - `/plan approve [id@rev]` 为备份（无 UI / 模式外），与选择框同一分发路径。
 - 无 UI 默认不分发；`PI_PLAN_HEADLESS_AUTO_DISPATCH=1` 才按当前 rev 自动批准。
 - 有 UI 时必须点中当前 `planId@rev`，不会静默 `DISPATCH_NOW`。
-- 级联：用户于选择框选「自动级联」后，后续 Tasks 轮自动分发。
+- 级联：选择框「自动级联」——本轮批准并分发；结果回传后模型可再写 Tasks，并自动批准下一轮分发。
+- `[PLAN COMPLETE]`（无待批 Tasks）结束**规划阶段**；整段分发收工用 `[WORKFLOW COMPLETE]`。
 
 ## 依赖
 

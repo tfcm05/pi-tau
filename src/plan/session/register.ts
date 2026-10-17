@@ -43,7 +43,7 @@ export interface PlanModeOptions {
 
 // 计划会话：编写 与 批准分发 分阶段。/plan <任务> 进入，子命令见 slash.ts；
 // 每次 Tasks/revise sync 后有 UI 再弹批准框（主路径；可 stay/revise 继续多轮）。
-// /plan approve 仅为备份。 [PLAN COMPLETE] 仅在无 Tasks 可同步时离开（或 /plan exit）。
+// /plan approve 仅为备份。 [PLAN COMPLETE]=结束规划阶段；[WORKFLOW COMPLETE]=整段收工（均须无待批 Tasks）。
 // 状态经 plan-session custom entry 持久化，session_start 时恢复。
 type PlanSession = PlanSessionState;
 
@@ -417,7 +417,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
       if (!isSafeCommand(command)) {
         return {
           block: true,
-          reason: `Plan mode: shell is restricted to read-only commands (this command was blocked). Output Tasks/Agents/Script to author the plan; after each sync the UI offers approve again (stay/revise to keep editing; /plan approve is backup). Use [PLAN COMPLETE] only to leave plan mode when the overall objective is done — not after first authoring.\nCommand: ${command}`,
+          reason: `Plan mode: shell is restricted to read-only commands (this command was blocked). Output Tasks/Agents/Script to author the plan; after each sync the UI offers approve again (stay/revise to keep editing; /plan approve is backup). Use [PLAN COMPLETE] to end the planning stage (leave plan mode); [WORKFLOW COMPLETE] when all dispatches are done — not after first authoring.\nCommand: ${command}`,
         };
       }
       return;

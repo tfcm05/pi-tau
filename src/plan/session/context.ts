@@ -105,8 +105,8 @@ export function planStateText(session: PlanSessionState): string {
     planLine,
     `Clarified: ${session.clarified ? "yes" : "no — use [PLAN ASK]/[PLAN CHOOSE] first if the task is broad"}`,
     "Default writes: .pi/agents/*.md, ~/.pi/agent/agents/*.md, saved scripts (*.json), .pi/plans/*.md, .pi/plans/**/*.workflow.js. Source changes by sub-agents.",
-    "Stages: (1) author — multi-round ask/edit; after every Tasks sync UI pops approve again (stay/revise to keep editing); (2) approve → materialize saved plan--<id> → WorkflowManager. Plan hooks cover this session only.",
-    "Exit: [PLAN COMPLETE] only when the overall objective is done — never after first authoring / instead of approve — or /plan exit. Lift limits (this session only — never subagent TaskPolicy): /plan unlock. Inspect: /plan status|show|list. Approve: UI select after each artefact (primary); /plan approve [id@rev] backup (works outside plan mode with explicit id@rev). Help: /plan",
+    "Stages: (1) author — multi-round ask/edit; after every Tasks sync UI pops approve again (stay/revise; optional cascade: results return → decide next dispatch); (2) approve → materialize saved plan--<id> → WorkflowManager. Plan hooks cover this session only.",
+    "Exit planning stage: [PLAN COMPLETE] (no pending Tasks) or /plan exit — not whole-workflow done. Whole-flow finish after dispatches: [WORKFLOW COMPLETE]. Never after first authoring / instead of approve. Lift limits (this session only — never subagent TaskPolicy): /plan unlock. Inspect: /plan status|show|list. Approve: UI select after each artefact (primary); /plan approve [id@rev] backup (works outside plan mode with explicit id@rev). Help: /plan",
   ].join("\n");
 }
 

@@ -12,8 +12,11 @@ import { registerPlanMode } from "../src/plan/session/register.js";
 import {
   runPlanTurn,
   shouldExitOnPlanComplete,
+  shouldExitOnWorkflowComplete,
+  detectPlanModeExit,
   formatArtefactReadyNotify,
   DISPATCH_STAY,
+  DISPATCH_CASCADE,
   runExplicitApproveFlow,
 } from "../src/plan/session/turn.js";
 import type { PlanSessionState } from "../src/plan/session/persist.js";
@@ -27,11 +30,16 @@ test("parsePlanRefId accepts Unicode planId from slugify", () => {
   assert.equal(parsePlanRefId("bad@x"), undefined);
 });
 
-test("shouldExitOnPlanComplete: marker alone true; with other text still matches exclusive line", () => {
+test("shouldExitOnPlanComplete / WorkflowComplete: exclusive line only", () => {
   assert.equal(shouldExitOnPlanComplete("[PLAN COMPLETE]"), true);
   assert.equal(shouldExitOnPlanComplete("done\n[PLAN COMPLETE]\n"), true);
   assert.equal(shouldExitOnPlanComplete("not complete"), false);
   assert.equal(shouldExitOnPlanComplete("[PLAN COMPLETE] trailing"), false);
+  assert.equal(shouldExitOnWorkflowComplete("[WORKFLOW COMPLETE]"), true);
+  assert.equal(shouldExitOnWorkflowComplete("[PLAN COMPLETE]"), false);
+  assert.equal(detectPlanModeExit("[WORKFLOW COMPLETE]"), "workflow");
+  assert.equal(detectPlanModeExit("[PLAN COMPLETE]"), "plan");
+  assert.equal(detectPlanModeExit("Tasks:\n1. x"), null);
 });
 
 function assistantText(text: string) {
@@ -251,7 +259,43 @@ test("runPlanTurn: [PLAN COMPLETE] alone exits plan mode", async () => {
     },
   );
   assert.equal(exits.length, 1);
-  assert.match(exits[0]!, /规划完成/);
+  assert.match(exits[0]!, /规划阶段结束/);
+});
+
+test("runPlanTurn: [WORKFLOW COMPLETE] alone exits with workflow message", async () => {
+  const exits: string[] = [];
+  const session: PlanSessionState = {
+    task: "修 bug",
+    cascade: false,
+    round: 0,
+    allowPermission: false,
+    clarified: true,
+  };
+  await runPlanTurn(
+    { messages: [assistantText("[WORKFLOW COMPLETE]")] } as never,
+    {
+      hasUI: true,
+      ui: { select: async () => DISPATCH_STAY, notify: () => {}, setStatus: () => {} },
+    } as unknown as ExtensionContext,
+    {
+      pi: { sendMessage: () => {} } as unknown as ExtensionAPI,
+      session,
+      getManager: () => ({ getRun: () => undefined, listRuns: () => [] }) as never,
+      getCwd: () => "/tmp",
+      getStorage: () => undefined,
+      exitPlan: (_ctx, msg) => {
+        exits.push(msg);
+      },
+      persistSession: () => {},
+    },
+  );
+  assert.equal(exits.length, 1);
+  assert.match(exits[0]!, /工作流目标已完成/);
+});
+
+test("DISPATCH_CASCADE label mentions results return", () => {
+  assert.match(DISPATCH_CASCADE, /结果回传/);
+  assert.match(DISPATCH_CASCADE, /自动批准/);
 });
 
 test("/plan approve id@rev outside plan mode still dispatches", async () => {

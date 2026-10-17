@@ -2,14 +2,18 @@
 
 import { needsClarification } from "../artefact/complexity.js";
 
-/** 分发结果回传后：还有任务就继续编写；全部做完才 [PLAN COMPLETE] 离开规划模式。 */
+/**
+ * 分发结果回传后：还有任务就继续写 Tasks（级联下可再自动批）；
+ * 整段目标收工用 [WORKFLOW COMPLETE]；仅结束规划阶段用 [PLAN COMPLETE]。
+ */
 export function planRefinePrompt(): string {
-  return "The previous message is the dispatch result that just came back. Continue planning from it: if work remains, update `.pi/plans/<planId>.md` (bump todos / Tasks) and output Tasks:/Agents:/Script: again — the user may keep asking and editing (UI stay/revise; next Tasks sync pops approve again; /plan approve is backup); do not output [PLAN COMPLETE] in that same turn. Only when the overall objective is done (nothing left to author or dispatch), output a single line [PLAN COMPLETE] to leave plan mode. Failed runs can be resumed via /plan approve («重跑上一轮») or /workflows resume <runId> (journal replay).";
+  return "The previous message is the dispatch result that just came back. If work remains, update `.pi/plans/<planId>.md` (bump todos / Tasks) and output Tasks:/Agents:/Script: again — under cascade the next sync may auto-approve; otherwise the UI pops approve again (stay/revise to keep editing; /plan approve is backup). Do not output [PLAN COMPLETE] or [WORKFLOW COMPLETE] in the same turn as Tasks. When every dispatch for this objective is done (nothing left to author or dispatch), output a single line [WORKFLOW COMPLETE] (whole-flow finish — leaves plan mode). To end the planning stage only (leave plan mode without claiming the whole workflow is done), output a single line [PLAN COMPLETE]. Failed runs: UI «重跑上一轮» or /workflows resume <runId>.";
 }
 
-const COMPLETE_RULE = `Stages are separate: (1) author — multi-round clarify ([PLAN ASK]/[PLAN CHOOSE]), write/revise Tasks/Agents/Script + plan file; (2) approve/dispatch — after every Tasks sync the UI offers «批准分发» again (primary); /plan approve [id@rev] is backup only; (3) optional refine after workflow-result.
-After you output Tasks:/Agents:/Script: (and the plan file), the UI select appears — the user can approve, or pick «留在规划模式» / «修改计划» to keep asking and editing; the next artefact update pops the select again. Do NOT treat first authoring as done. Do NOT output [PLAN COMPLETE] in the same turn as Tasks — COMPLETE is not a substitute for approve.
-[PLAN COMPLETE] (one exclusive line) only leaves plan mode when the overall objective is done (e.g. after workflow-result with nothing left) or the user wants to end without further dispatch.`;
+const COMPLETE_RULE = `Stages are separate: (1) author — multi-round clarify ([PLAN ASK]/[PLAN CHOOSE]), write/revise Tasks/Agents/Script + plan file; (2) approve/dispatch — after every Tasks sync the UI offers «批准分发» again (primary; optional «自动级联» so results return and you can decide the next dispatch); /plan approve [id@rev] is backup only; (3) optional refine after workflow-result.
+After you output Tasks:/Agents:/Script: (and the plan file), the UI select appears — approve, cascade, or «留在规划模式» / «修改计划» to keep editing; the next artefact update pops the select again. Do NOT treat first authoring as done. Do NOT output [PLAN COMPLETE] or [WORKFLOW COMPLETE] in the same turn as Tasks — neither substitutes for approve.
+[PLAN COMPLETE] (one exclusive line, no pending Tasks) ends the **planning stage** and leaves plan mode — not "whole workflow finished".
+[WORKFLOW COMPLETE] (one exclusive line, no pending Tasks) means all dispatches for the objective are done; leaves plan mode. Prefer this after workflow-result when nothing remains.`;
 
 /** 复杂任务：先澄清，禁止本轮直接写 Tasks。 */
 export function planningClarifyFirstPrompt(task: string): string {
@@ -36,7 +40,7 @@ export function planningPrompt(task: string, opts?: { clarifyFirst?: boolean }):
 
 Task: ${task}
 
-You are the authoring front-end for workflows. Output is synced into \`.pi/plans/<planId>.md\`. Authoring can take many turns (clarify, revise Tasks, edit the plan file). After every Tasks sync the UI offers approve again; the user can stay/revise and keep editing. It only runs after approve on planId@rev (UI select primary; /plan approve backup; saves \`plan--<planId>\` and starts WorkflowManager). Prefer also writing that markdown via the write tool.
+You are the authoring front-end for workflows. Output is synced into \`.pi/plans/<planId>.md\`. Authoring can take many turns (clarify, revise Tasks, edit the plan file). After every Tasks sync the UI offers approve again; the user can stay/revise and keep editing, or enable cascade so after results return you decide the next dispatch. It only runs after approve on planId@rev (UI select primary; /plan approve backup; saves \`plan--<planId>\` and starts WorkflowManager). Prefer also writing that markdown via the write tool.
 
 Design:
 <approach, decisions, constraints. Brief if the plan is a single task.>
