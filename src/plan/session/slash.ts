@@ -32,7 +32,7 @@ export const PLAN_SUBCOMMANDS: readonly PlanSubcommandSpec[] = [
   {
     name: "approve",
     aliases: [],
-    summary: "备份批准分发（主路径是 Tasks 后选择框；模式外须带 id@rev）",
+    summary: "备份批准（模式外须 id@rev）",
     usage: "[id@rev]",
   },
   {
@@ -149,13 +149,12 @@ export function formatPlanHelp(): string {
   ].join(" · ");
 
   return [
-    "规划 — 编写（可多轮）→ Tasks 后 UI 批准分发 → 启动工作流",
+    "规划 — 编写（可多轮）→ Tasks 后 UI 批准分发 → 启动；/plan approve 为备份。",
     "",
     "用法",
     body,
     "",
     `无参数或 /plan help 显示本页。别名：${aliases}`,
-    "每次产物更新后 UI 再弹批准框（可留在规划继续改）；/plan approve 为备份。",
     "运行控制见 /workflows；子代理不受规划主会话的工具钩子约束。",
   ].join("\n");
 }

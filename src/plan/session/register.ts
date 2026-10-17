@@ -444,7 +444,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
       if (!isSafeCommand(command)) {
         return {
           block: true,
-          reason: `Plan mode: shell is restricted to read-only commands (this command was blocked). Output Tasks/Agents/Script to author the plan; after each sync the UI offers approve again (stay/revise to keep editing; /plan approve is backup). Use [PLAN COMPLETE] to end the planning stage (leave plan mode); [WORKFLOW COMPLETE] when all dispatches are done — not after first authoring.\nCommand: ${command}`,
+          reason: `Plan mode: shell read-only — blocked. See /plan help.\nCommand: ${command}`,
         };
       }
       return;
@@ -454,7 +454,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
       if (!isPlanningArtefactPath(path, getCwd())) {
         return {
           block: true,
-          reason: `Plan mode: writes are limited to planning artefacts (.pi/agents/*.md, ~/.pi/agent/agents/*.md, saved scripts *.json, .pi/plans/*.md, .pi/plans/**/*.workflow.js). Source-code changes are done by sub-agents after approve/dispatch.\nPath: ${path}`,
+          reason: `Plan mode: writes limited to planning artefacts — blocked. See /plan help.\nPath: ${path}`,
         };
       }
     }

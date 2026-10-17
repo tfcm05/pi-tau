@@ -227,7 +227,7 @@ test("formatArtefactReadyNotify is headless backup hint", () => {
     path: ".pi/plans/demo.md",
   } as never);
   assert.match(msg, /产物已就绪 demo@2/);
-  assert.match(msg, /备份命令/);
+  assert.match(msg, /备份：/);
   assert.match(msg, /\/plan approve/);
 });
 
@@ -754,7 +754,7 @@ test("cascade + headless without env: no silent auto-approve", async () => {
       },
     );
     assert.equal(started.length, 0);
-    assert.ok(notices.some((m) => /不自动批准/.test(m)), notices.join("|"));
+    assert.ok(notices.some((m) => /不静默批/.test(m) && /\/plan approve/.test(m)), notices.join("|"));
   } finally {
     if (prev === undefined) delete process.env.PI_PLAN_HEADLESS_AUTO_DISPATCH;
     else process.env.PI_PLAN_HEADLESS_AUTO_DISPATCH = prev;

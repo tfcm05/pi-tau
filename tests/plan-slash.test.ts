@@ -58,6 +58,8 @@ test("non-reserved first word starts planning with the full task string", () => 
 test("catalog is the single source for help rows", () => {
   const help = formatPlanHelp();
   assert.match(help, /规划 —/);
+  assert.match(help, /\/plan approve 为备份/);
+  assert.doesNotMatch(help, /每次产物更新后/);
   assert.match(help, /\/plan <任务>/);
   for (const spec of PLAN_SUBCOMMANDS) {
     if (spec.name === "help") continue;

@@ -252,7 +252,7 @@ export async function runPlanTurn(
 
   if (session.cascade) {
     ctx.ui.notify(
-      `级联已开但无交互 UI：不自动批准（级联=再弹批准，不是静默批）。产物 ${artefact.planId}@${artefact.rev}。请 /plan approve ${artefact.planId}@${artefact.rev}，或设 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}=1。`,
+      `级联已开但无 UI：不静默批。请 /plan approve ${artefact.planId}@${artefact.rev}，或设 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}=1。`,
       "warning",
     );
     return;
@@ -267,14 +267,9 @@ export function formatArtefactReadyNotify(
   opts?: { headless?: boolean },
 ): string {
   const ref = `${artefact.planId}@${artefact.rev}`;
-  const base =
-    `产物已就绪 ${ref}（${artefact.path}）。仍在规划模式。` +
-    `无交互 UI 时可用备份命令：/plan approve 或 /plan approve ${ref}。`;
+  const base = `产物已就绪 ${ref}（${artefact.path}）。备份：/plan approve ${ref}。`;
   if (opts?.headless) {
-    return (
-      base +
-      ` 无 UI 默认不分发；要自动批准并分发，请设 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}=1。`
-    );
+    return base + ` 无 UI 默认不分发；自动批请设 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}=1。`;
   }
   return base;
 }
@@ -328,7 +323,7 @@ export async function runExplicitApproveFlow(
     ];
     if (session.lastFailedRunId) options.splice(1, 0, DISPATCH_RESUME_LAST);
     choice = await ctx.ui.select(
-      `${formatApproveSummary(artefact)}\n\n批准后会写入 saved 并启动运行。钉住当前 rev——改计划后下次产物更新会再弹出本框。也可选「留在规划/修改」继续提问与编辑。`,
+      `${formatApproveSummary(artefact)}\n\n钉住当前 rev；改完会再弹。可选留在规划/修改。`,
       options,
     );
   } else {
