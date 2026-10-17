@@ -157,7 +157,7 @@ export function registerWorkflowCommands(
 
   pi.registerCommand("workflows", {
     description:
-      "管理工作流运行：无参数打开导航器；status/stop/pause/resume/rerun-failed <id>｜reset-checkpoint <id> <checkpointId>｜rm <id>｜save <name> [runId]｜docker-sandboxes [prune]｜capsules（列表只读；prune 需确认）",
+      "管理工作流运行：无参数打开导航器；status/stop/pause/resume/rerun-failed <id>｜reset-checkpoint <id> <checkpointId>｜rm <id>｜save <name> [runId]｜docker-sandboxes [prune]（列表只读；prune 需确认）｜capsules",
     async handler(args: string, ctx: ExtensionCommandContext) {
       const manager = getManager();
       const parts = args.trim().split(/\s+/).filter(Boolean);

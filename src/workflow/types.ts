@@ -462,7 +462,7 @@ export interface AgentOptions<TSchemaDef extends TSchema | undefined = TSchema |
   /**
    * 宿主命令门：子代理成功返回后、写入 journal 前，在宿主执行该 shell 命令
    * （`/bin/sh -c`）。与质量助手 `gate()`（thunk+validator）不同。
-   * 可传字符串，或 `{ command, timeoutMs?, cwd?, env? }`（timeoutMs 单位毫秒，省略则 120000）。
+   * 可传字符串，或 `{ command, timeoutMs?, cwd?, env?, forceOnReplay? }`（timeoutMs 单位毫秒，省略则 120000）。
    * `cwd` 须为密封根（运行 baseCwd）内的绝对目录；省略则用 agent 有效 cwd（显式 cwd > worktree > baseCwd）。
    * `env` 为覆盖宿主 process.env 的字符串表；拒绝敏感键名；省略则继承 process.env。
    * 非零退出 / 超时 / 管道超限 / 启动失败 → `HOST_GATE_FAILED`（不可恢复，不重试 agent）。

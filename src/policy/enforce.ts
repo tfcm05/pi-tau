@@ -466,7 +466,7 @@ function fsToolDecision(
 }
 
 /**
- * 固有联网工具：入参常无 URL（如 web_search 的 query），net=deny 时不能只靠 URL 抽取。
+ * 内置联网工具：入参常无 URL（如 web_search 的 query），net=deny 时不能只靠 URL 抽取。
  * 对齐 web_* 前缀，避免变体漏网。
  */
 export function isInherentNetworkTool(toolName: string): boolean {
@@ -490,7 +490,7 @@ export function evaluateToolCall(policy: TaskPolicy, call: ToolCallInspection): 
     }
   }
 
-  // net=deny：拦固有联网工具（fail-closed；不依赖 input 是否含 URL）
+  // net=deny：拦内置联网工具（fail-closed；不依赖 input 是否含 URL）
   if (policy.net.mode === "deny" && isInherentNetworkTool(name)) {
     return { allow: false, reason: `net=deny: blocked network tool ${name}` };
   }
