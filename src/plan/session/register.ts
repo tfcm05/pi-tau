@@ -85,7 +85,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
     ctx.ui.setStatus("plan-mode", undefined);
     ctx.ui.setStatus("plan-perm", undefined);
     ctx.ui.notify(notify, "info");
-    // 不持久化 plan-mode-end；context 在 session 空时剥规划卡并附当次中和卡。
+    // 不持久化 plan-mode-end；context idle：L1 剥卡 + L2 stub 规划正文 + 当次 OFF。
   }
 
   function enterPlan(task: string, initial?: Partial<Omit<PlanSession, "task">>): void {

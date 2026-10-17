@@ -41,6 +41,12 @@ WorkflowManager.startInBackground(script, args, { tokenBudget, costBudget, maxAg
 /workflows 列表显示 · plan id@rev；失败可 resume（journal）
 ```
 
+## 上下文注入 / 退出
+
+- 持久指令：`sendMessage` 规划卡（`plan-mode-start` / refine / answer）。
+- 当次状态：`context` ephemeral（`plan-mode-state`）；勿用 `before_agent_start` 回传 message。
+- 退出两层：L1 剥规划 customType；L2 对 assistant/toolResult 规划格式 stub；再附 `[PLAN MODE OFF]`（不写盘）。
+
 ## 信任边界
 
 - 两道闸门（bash / write）**只罩规划主会话**；分发出去的子代理走 [`../policy/`](../policy/README.md) 的 Capsule / TaskPolicy（Provable Dispatch），**不是** plan bash/write 白名单。

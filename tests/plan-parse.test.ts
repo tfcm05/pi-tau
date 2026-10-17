@@ -84,20 +84,52 @@ test("workflow-result 之后没有回复才需要补 refine", () => {
   assert.equal(unconsumedWorkflowResult([refine, result]), true);
 });
 
+function contentOf(message: { content?: unknown }): string {
+  const content = message.content;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((block) =>
+      typeof block === "string"
+        ? block
+        : block && typeof block === "object" && "text" in block
+          ? String((block as { text?: unknown }).text ?? "")
+          : "",
+    )
+    .join("\n");
+}
+
+/** idle 上下文不得再含可执行规划格式（OFF 中和卡除外）。 */
+function assertIdleFreeOfPlanContracts(idle: Array<{ role: string; customType?: string; content?: unknown }>) {
+  for (const message of idle) {
+    const text = contentOf(message);
+    if (message.role === "custom" && message.customType === "plan-mode-end" && /PLAN MODE OFF/.test(text)) {
+      continue;
+    }
+    assert.doesNotMatch(text, /(?:^|\n)\s*Tasks:/);
+    assert.doesNotMatch(text, /(?:^|\n)\s*Agents:/);
+    assert.doesNotMatch(text, /(?:^|\n)\s*Script:/);
+    assert.doesNotMatch(text, /(?:^|\n)\s*Plan mode:/);
+    assert.doesNotMatch(text, /(?:^|\n)\s*\[PLAN(?!\s+MODE\s+OFF)\b/);
+  }
+}
+
 test("不在规划时拿掉旧规划卡，并附当次中和卡", () => {
   const messages = [custom("plan-mode-start"), custom("plan-mode-state"), custom("plan-mode-confirm", "old")];
   const idle = shapePlanContext(messages, null);
   assert.equal(idle.length, 1);
   assert.equal(idle[0]?.customType, "plan-mode-end");
   assert.match(String(idle[0] && "content" in idle[0] ? idle[0].content : ""), /PLAN MODE OFF/);
+  assertIdleFreeOfPlanContracts(idle);
 });
 
-test("不在规划时 refine/answer 也剥掉，非规划消息保留", () => {
+test("不在规划时剥卡并 stub 规划格式正文，不留裸 Tasks", () => {
   const messages = [
     custom("plan-mode-start", "[PLAN] Task: x"),
     { role: "assistant", content: "Tasks:\n1. foo" },
     custom("plan-mode-refine", "Continue planning"),
     custom("plan-mode-answer", "User answer"),
+    custom("plan", "help text with Tasks: should strip"),
     { role: "user", content: "普通模式做别的" },
   ];
   const idle = shapePlanContext(messages, null);
@@ -105,19 +137,40 @@ test("不在规划时 refine/answer 也剥掉，非规划消息保留", () => {
     idle.map((m) => m.role),
     ["assistant", "user", "custom"],
   );
-  const planTypes = idle
-    .filter((m) => m.role === "custom")
-    .map((m) => ("customType" in m ? m.customType : undefined));
-  assert.deepEqual(planTypes, ["plan-mode-end"]);
-  assert.equal(
-    idle.some(
-      (m) =>
-        m.role === "custom" &&
-        "customType" in m &&
-        (m.customType === "plan-mode-refine" || m.customType === "plan-mode-answer" || m.customType === "plan-mode-start"),
-    ),
-    false,
+  const assistant = idle[0];
+  assert.equal(assistant?.role, "assistant");
+  assert.match(contentOf(assistant!), /redacted: prior \/plan turn/);
+  assert.doesNotMatch(contentOf(assistant!), /Tasks:/);
+  assert.deepEqual(
+    idle.filter((m) => m.role === "custom").map((m) => ("customType" in m ? m.customType : undefined)),
+    ["plan-mode-end"],
   );
+  assertIdleFreeOfPlanContracts(idle);
+});
+
+test("不在规划时仅正文残留也 stub 并附 OFF", () => {
+  const messages = [
+    { role: "assistant", content: [{ type: "text", text: "[PLAN]\nTasks:\n1. a" }] },
+    {
+      role: "toolResult",
+      content: [
+        {
+          type: "text",
+          text: "Plan mode: shell is restricted. Output Tasks/Agents/Script for dispatch.",
+        },
+      ],
+    },
+    { role: "user", content: "继续写代码" },
+  ];
+  const idle = shapePlanContext(messages, null);
+  assert.equal(idle.length, 4);
+  assert.equal(idle[0]?.role, "assistant");
+  assert.equal(idle[1]?.role, "toolResult");
+  assert.match(contentOf(idle[0]!), /redacted/);
+  assert.match(contentOf(idle[1]!), /redacted/);
+  assert.equal(idle[3]?.role, "custom");
+  assert.equal("customType" in idle[3]! ? idle[3].customType : undefined, "plan-mode-end");
+  assertIdleFreeOfPlanContracts(idle);
 });
 
 test("从未进过规划时不附中和卡", () => {
@@ -130,6 +183,21 @@ test("从未进过规划时不附中和卡", () => {
   );
   assert.equal(idle.length, 2);
   assert.ok(idle.every((m) => m.role !== "custom"));
+});
+
+test("规划中保留 Tasks 正文与 refine", () => {
+  const messages = [
+    custom("plan-mode-start", "current-start"),
+    { role: "assistant", content: "Tasks:\n1. keep" },
+    custom("plan-mode-refine", "Continue planning"),
+  ];
+  const shaped = shapePlanContext(messages, session);
+  const types = shaped.map((m) => ("customType" in m ? m.customType : m.role));
+  assert.ok(types.includes("plan-mode-start"));
+  assert.ok(types.includes("plan-mode-refine"));
+  assert.ok(types.includes("plan-mode-state"));
+  const assistant = shaped.find((m) => m.role === "assistant");
+  assert.match(contentOf(assistant!), /Tasks:/);
 });
 
 test("规划中只留最近一条 plan-mode-start，并附上当次状态卡", () => {
