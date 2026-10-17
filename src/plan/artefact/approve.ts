@@ -37,20 +37,20 @@ function tryLoadTodos(cwd: string | undefined, planId: string): PlanTodoState | 
   }
 }
 
-/** 批准面板上的计划摘要（待办只读一行；含 yolo 状态）。 */
+/** 批准面板上的计划摘要（待办只读一行；含自动级联分发状态）。 */
 export function formatApproveSummary(doc: PlanArtefact, cwd?: string): string {
   const todos = tryLoadTodos(cwd, doc.planId);
   let todoLine: string;
   if (!todos || todos.items.length === 0) {
     const yolo = todos?.yolo ? "开" : "关";
-    todoLine = `待办：无 · yolo:${yolo}`;
+    todoLine = `待办：无 · 自动级联分发:${yolo}`;
   } else {
     const open = todos.items.filter((t) => !t.done).length;
     const done = todos.items.filter((t) => t.done).length;
     const lag =
       todos.revAtSync !== doc.rev ? "（待办相对契约落后）" : "";
     const yolo = todos.yolo ? "开" : "关";
-    todoLine = `待办：${done}/${todos.items.length} 已勾选，尚余 ${open} 项 · yolo:${yolo}${lag}`;
+    todoLine = `待办：${done}/${todos.items.length} 已勾选，尚余 ${open} 项 · 自动级联分发:${yolo}${lag}`;
   }
   const files =
     doc.files.length === 0

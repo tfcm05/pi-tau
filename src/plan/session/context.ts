@@ -105,7 +105,7 @@ export function planStateText(session: PlanSessionState): string {
     planLine,
     `Clarified: ${session.clarified ? "yes" : "no — use [PLAN ASK]/[PLAN CHOOSE] first if broad"}`,
     "Writes: planning artefacts only (.pi/plans, agents, saved). Source via sub-agents after approve.",
-    "Author (multi-round, stay/revise) → UI approve each Tasks sync (default re-prompt; YOLO = auto re-approve, still ≠ headless) → materialize saved plan--<id>. Hooks: this session only.",
+    "Author (multi-round, stay/revise) → UI approve each Tasks sync (default re-prompt; 自动级联分发 = auto re-approve, still ≠ headless) → materialize saved plan--<id>. Hooks: this session only.",
     "End planning stage: [PLAN COMPLETE] or /plan exit. Whole-flow done: [WORKFLOW COMPLETE]. Never after first authoring. Unlock: /plan unlock (session only). Approve: UI primary; /plan approve [id@rev] backup (outside plan mode needs id@rev). Help: /plan",
   ].join("\n");
 }

@@ -1,7 +1,7 @@
 /**
- * 待办面板：勾选 / 下一项 / YOLO / 导出。
+ * 待办面板：勾选 / 下一项 / 自动级联分发 / 导出。
  * 勾选与下一项永不 materialize / start。
- * YOLO 开（须确认）= 回传推进 + Tasks sync 自动再批；仍 ≠ HEADLESS（无 UI 还须 env）。
+ * 自动级联分发开（须确认）= 回传推进 + Tasks sync 自动再批；仍 ≠ HEADLESS（无 UI 还须 env）。
  */
 
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
@@ -23,7 +23,7 @@ import {
 
 const ACT_TOGGLE = "勾选/取消当前项";
 const ACT_NEXT = "下一项";
-const ACT_YOLO = "切换 YOLO（回传后自动推进并再分发；危险）";
+const ACT_YOLO = "切换自动级联分发（回传后自动推进并再分发；危险）";
 const ACT_EXPORT = "导出只读摘要";
 const ACT_DONE = "完成核对";
 const ACT_YOLO_CONFIRM = "确认开启（跳过批准框并自动分发）";
@@ -85,7 +85,7 @@ export async function showTodosPanel(
   }
 
   for (;;) {
-    const yoloLabel = state.yolo ? "yolo：开" : "yolo：关";
+    const yoloLabel = state.yolo ? "自动级联分发：开" : "自动级联分发：关";
     const cur =
       state.currentIndex >= 0 && state.currentIndex < state.items.length
         ? state.items[state.currentIndex]
@@ -109,15 +109,15 @@ export async function showTodosPanel(
       } else if (choice === ACT_YOLO) {
         if (state.yolo) {
           state = setYolo(cwd, planId, false);
-          ui.notify("已关 YOLO。", "info");
+          ui.notify("已关自动级联分发。", "info");
         } else {
           const ok = await confirmEnableYolo(ui);
           if (!ok) {
-            ui.notify("已取消，YOLO 仍关。", "info");
+            ui.notify("已取消，自动级联分发仍关。", "info");
           } else {
             state = setYolo(cwd, planId, true);
             ui.notify(
-              "已开 YOLO：回传后推进当前项；有新 Tasks 将自动批准分发（仍 ≠ 无头 env）。",
+              "已开自动级联分发：回传后推进当前项；有新 Tasks 将自动批准分发（仍 ≠ 无头 env）。",
               "warning",
             );
           }

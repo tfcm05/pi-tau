@@ -44,26 +44,36 @@ test("unlock / permission modes", () => {
   assert.deepEqual(parsePlanSlashArgs("PERMISSION ON"), { kind: "unlock", mode: "on" });
 });
 
-test("todos and yolo subcommands", () => {
+test("todos and auto-cascade subcommands", () => {
   assert.deepEqual(parsePlanSlashArgs("todos"), { kind: "todos", id: undefined });
   assert.deepEqual(parsePlanSlashArgs("todo demo"), { kind: "todos", id: "demo" });
-  assert.deepEqual(parsePlanSlashArgs("yolo off"), {
-    kind: "yolo",
+  assert.deepEqual(parsePlanSlashArgs("auto-cascade off"), {
+    kind: "auto-cascade",
     mode: "off",
     understandAutoDispatch: false,
   });
-  assert.deepEqual(parsePlanSlashArgs("yolo on"), {
-    kind: "yolo",
+  assert.deepEqual(parsePlanSlashArgs("auto-cascade on"), {
+    kind: "auto-cascade",
     mode: "on",
     understandAutoDispatch: false,
   });
-  assert.deepEqual(parsePlanSlashArgs("yolo on --i-understand-auto-dispatch"), {
-    kind: "yolo",
+  assert.deepEqual(parsePlanSlashArgs("auto-cascade on --i-understand-auto-dispatch"), {
+    kind: "auto-cascade",
     mode: "on",
     understandAutoDispatch: true,
   });
-  assert.deepEqual(parsePlanSlashArgs("yolo"), {
-    kind: "yolo",
+  assert.deepEqual(parsePlanSlashArgs("cascade-auto on"), {
+    kind: "auto-cascade",
+    mode: "on",
+    understandAutoDispatch: false,
+  });
+  assert.deepEqual(parsePlanSlashArgs("yolo off"), {
+    kind: "auto-cascade",
+    mode: "off",
+    understandAutoDispatch: false,
+  });
+  assert.deepEqual(parsePlanSlashArgs("auto-cascade"), {
+    kind: "auto-cascade",
     mode: "invalid",
     understandAutoDispatch: false,
   });
@@ -84,6 +94,7 @@ test("catalog is the single source for help rows", () => {
   const help = formatPlanHelp();
   assert.match(help, /规划 —/);
   assert.match(help, /\/plan approve 为备份/);
+  assert.match(help, /自动级联分发/);
   assert.doesNotMatch(help, /每次产物更新后/);
   assert.match(help, /\/plan <任务>/);
   for (const spec of PLAN_SUBCOMMANDS) {

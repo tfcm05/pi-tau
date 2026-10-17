@@ -9,7 +9,7 @@ export type PlanSubcommandName =
   | "list"
   | "show"
   | "todos"
-  | "yolo"
+  | "auto-cascade"
   | "approve"
   | "unlock"
   | "exit";
@@ -33,9 +33,9 @@ export const PLAN_SUBCOMMANDS: readonly PlanSubcommandSpec[] = [
   { name: "show", aliases: [], summary: "查看产物摘要（默认当前绑定）", usage: "[id]" },
   { name: "todos", aliases: ["todo"], summary: "打开待办面板", usage: "[id]" },
   {
-    name: "yolo",
-    aliases: [],
-    summary: "开/关 YOLO（开=自动再批；危险）",
+    name: "auto-cascade",
+    aliases: ["cascade-auto", "yolo"],
+    summary: "开/关自动级联分发（回传可改下一步并自动再批；危险）",
     usage: "on|off [--i-understand-auto-dispatch]",
   },
   {
@@ -58,7 +58,7 @@ export const PLAN_SUBCOMMANDS: readonly PlanSubcommandSpec[] = [
  * 约定与官方 prompt-template 一致：`<>` 必填、`[]` 可选。
  */
 export const PLAN_COMMAND_ARGUMENT_HINT =
-  "[<任务>|status|list|show|todos|yolo on|off|approve|unlock [on|off]|exit]";
+  "[<任务>|status|list|show|todos|auto-cascade on|off|approve|unlock [on|off]|exit]";
 
 /**
  * 斜杠列表短说明（不含参数；参数走 argumentHint）。
@@ -81,7 +81,7 @@ export type PlanSlashIntent =
   | { kind: "list" }
   | { kind: "show"; id?: string }
   | { kind: "todos"; id?: string }
-  | { kind: "yolo"; mode: "on" | "off" | "invalid"; understandAutoDispatch: boolean }
+  | { kind: "auto-cascade"; mode: "on" | "off" | "invalid"; understandAutoDispatch: boolean }
   | { kind: "approve"; ref?: string }
   | { kind: "unlock"; mode: "on" | "off" | "toggle" }
   | { kind: "exit" }
@@ -129,13 +129,13 @@ export function parsePlanSlashArgs(args: string): PlanSlashIntent {
       return { kind: "show", id: rest[0] };
     case "todos":
       return { kind: "todos", id: rest[0] };
-    case "yolo": {
+    case "auto-cascade": {
       const modeRaw = (rest[0] ?? "").toLowerCase();
       if (modeRaw !== "on" && modeRaw !== "off") {
-        return { kind: "yolo", mode: "invalid", understandAutoDispatch: false };
+        return { kind: "auto-cascade", mode: "invalid", understandAutoDispatch: false };
       }
       const understandAutoDispatch = rest.some((t) => t === "--i-understand-auto-dispatch");
-      return { kind: "yolo", mode: modeRaw, understandAutoDispatch };
+      return { kind: "auto-cascade", mode: modeRaw, understandAutoDispatch };
     }
     case "approve":
       return { kind: "approve", ref: rest[0] };
@@ -168,10 +168,11 @@ export function formatPlanHelp(): string {
     "list ← ls",
     "status ← st",
     "todos ← todo",
+    "auto-cascade ← cascade-auto / yolo",
   ].join(" · ");
 
   return [
-    "规划 — 编写（可多轮）→ Tasks 后 UI 批准分发 → 启动；YOLO 开则自动再批。/plan approve 为备份。",
+    "规划 — 编写（可多轮）→ Tasks 后 UI 批准分发 → 启动；自动级联分发开则自动再批。/plan approve 为备份。",
     "",
     "用法",
     body,
@@ -202,15 +203,15 @@ const UNLOCK_MODE_COMPLETIONS = [
   { mode: "off", description: "恢复限制" },
 ] as const;
 
-const YOLO_MODE_COMPLETIONS = [
-  { mode: "on", description: "开启（须 --i-understand-auto-dispatch 或 UI 确认）" },
+const AUTO_CASCADE_MODE_COMPLETIONS = [
+  { mode: "on", description: "开启自动级联分发（须 --i-understand-auto-dispatch 或 UI 确认）" },
   { mode: "off", description: "关闭" },
 ] as const;
 
 /**
  * `/plan` 参数分层补全。
  * - 空 / 首词前缀 → 规范子命令名（含 help）
- * - `unlock`/`permission` / `yolo` + 空格或第二词前缀 → on/off
+ * - `unlock`/`permission` / `auto-cascade`/`cascade-auto`/`yolo` + 空格或第二词前缀 → on/off
  * - 无匹配 → null（自由任务输入不强迫子命令）
  *
  * 宿主用 item.value **整段替换** argumentPrefix。
@@ -235,12 +236,18 @@ export function getPlanArgumentCompletions(
       );
       return items.length ? items : null;
     }
-    if (headLower === "yolo") {
+    if (
+      headLower === "auto-cascade" ||
+      headLower === "cascade-auto" ||
+      headLower === "yolo"
+    ) {
       const second = (rest.match(/^\S*/)?.[0] ?? "").toLowerCase();
-      const items = YOLO_MODE_COMPLETIONS.filter((m) => m.mode.startsWith(second)).map((m) => {
-        const value = `${head} ${m.mode}`;
-        return { value, label: value, description: m.description };
-      });
+      const items = AUTO_CASCADE_MODE_COMPLETIONS.filter((m) => m.mode.startsWith(second)).map(
+        (m) => {
+          const value = `${head} ${m.mode}`;
+          return { value, label: value, description: m.description };
+        },
+      );
       return items.length ? items : null;
     }
     return null;

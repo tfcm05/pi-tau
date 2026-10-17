@@ -245,7 +245,7 @@ export function advanceCurrent(cwd: string, planId: string): PlanTodoState {
 }
 
 /**
- * 直接写 yolo 位。开启路径须由面板确认或 slash `--i-understand-auto-dispatch` 先过门闩；
+ * 直接写 yolo 位（产品名：自动级联分发）。开启路径须由面板确认或 slash `--i-understand-auto-dispatch` 先过门闩；
  * 本函数不做确认（R-MF2 在调用方）。
  */
 export function setYolo(cwd: string, planId: string, yolo: boolean): PlanTodoState {
@@ -253,7 +253,7 @@ export function setYolo(cwd: string, planId: string, yolo: boolean): PlanTodoSta
   return saveTodos(cwd, { ...state, yolo });
 }
 
-/** COMPLETE / exit：强制关 yolo（不影响 HEADLESS env）。 */
+/** COMPLETE / exit：强制关自动级联分发（yolo 位；不影响 HEADLESS env）。 */
 export function clearYolo(cwd: string, planId: string): void {
   try {
     const state = loadTodos(cwd, planId);
@@ -281,7 +281,7 @@ export function formatTodosExport(state: PlanTodoState): string {
     ``,
     `planId: ${state.planId}`,
     `revAtSync: ${state.revAtSync}`,
-    `yolo: ${state.yolo === true}`,
+    `自动级联分发: ${state.yolo === true}`,
     `updatedAt: ${state.updatedAt}`,
     ``,
     formatTodosChecklistFromState(state),

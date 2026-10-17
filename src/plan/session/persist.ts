@@ -7,7 +7,7 @@ export const PLAN_SESSION_ENTRY = "plan-session";
 
 export interface PlanSessionState {
   task: string;
-  /** @deprecated 产品面已删；恒 false，勿升级为 YOLO。 */
+  /** @deprecated 产品面已删；恒 false，勿升级为自动级联分发。 */
   cascade: boolean;
   round: number;
   allowPermission: boolean;
@@ -63,7 +63,7 @@ function snapshotToState(data: PlanSessionSnapshot): PlanSessionState | null {
   const lastFailedRunId = optString(data.lastFailedRunId);
   return {
     task,
-    cascade: false, // 产品面已删；读忽略旧 true，禁止升级成 YOLO
+    cascade: false, // 产品面已删；读忽略旧 true，禁止升级成自动级联分发
     round: typeof data.round === "number" && Number.isFinite(data.round) ? Math.max(0, Math.floor(data.round)) : 0,
     allowPermission: Boolean(data.allowPermission),
     clarified: Boolean(data.clarified),

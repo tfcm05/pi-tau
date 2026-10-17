@@ -1,5 +1,5 @@
 /**
- * 编写与批准分发分阶段 + YOLO/续轮默认 + MF1–MF4。
+ * 编写与批准分发分阶段 + 自动级联分发/续轮默认 + MF1–MF4。
  */
 import assert from "node:assert/strict";
 import test from "node:test";

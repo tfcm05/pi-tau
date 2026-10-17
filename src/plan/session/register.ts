@@ -105,7 +105,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
     const clarifyFirst = needsClarification(task);
     session = {
       task,
-      cascade: false, // 产品面已删；忽略 initial.cascade，勿升级为 YOLO
+      cascade: false, // 产品面已删；忽略 initial.cascade，勿升级为自动级联分发
       round: initial?.round ?? 0,
       allowPermission: initial?.allowPermission ?? false,
       // 简单任务视为已澄清；复杂任务等 [PLAN ASK]/CHOOSE 回答后再 true
@@ -237,16 +237,16 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
       : "限制中（shell 只读 · 写入仅规划产物；/plan unlock on 仅放开规划主会话）";
     const run = s.activeRunId ? s.activeRunId : "无";
     const fail = s.lastFailedRunId ? s.lastFailedRunId : "无";
-    let yoloLine = "yolo：关";
+    let yoloLine = "自动级联分发：关";
     if (s.planId) {
       try {
         const meta = loadTodosWithMeta(getCwd(), s.planId);
         if (meta.clearedLegacyYolo) {
           /* status 只展示；迁移通知由面板/回合负责 */
         }
-        yoloLine = meta.state.yolo ? "yolo：开" : "yolo：关";
+        yoloLine = meta.state.yolo ? "自动级联分发：开" : "自动级联分发：关";
       } catch {
-        yoloLine = "yolo：（待办不可用）";
+        yoloLine = "自动级联分发：（待办不可用）";
       }
     }
     return [
@@ -447,22 +447,22 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
             await showTodosPanel(ctx.ui, getCwd(), id, uiPresent);
             return;
           }
-          case "yolo": {
+          case "auto-cascade": {
             if (intent.mode === "invalid") {
               ctx.ui.notify(
-                `用法：/plan yolo on|off [${YOLO_HEADLESS_FLAG}]。开启须确认或带旗。`,
+                `用法：/plan auto-cascade on|off [${YOLO_HEADLESS_FLAG}]（别名 cascade-auto / yolo）。开启须确认或带旗。`,
                 "warning",
               );
               return;
             }
             const id = session?.planId;
             if (!id) {
-              ctx.ui.notify("当前无绑定产物，无法切换 YOLO。", "warning");
+              ctx.ui.notify("当前无绑定产物，无法切换自动级联分发。", "warning");
               return;
             }
             if (intent.mode === "off") {
               setYolo(getCwd(), id, false);
-              ctx.ui.notify("已关 YOLO。", "info");
+              ctx.ui.notify("已关自动级联分发。", "info");
               return;
             }
             // on
@@ -475,13 +475,13 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
             if (!uiPresent) {
               if (!intent.understandAutoDispatch) {
                 ctx.ui.notify(
-                  `无 UI 开启 YOLO 须带 ${YOLO_HEADLESS_FLAG}（将跳过批准框并自动 materialize/start）。`,
+                  `无 UI 开启自动级联分发须带 ${YOLO_HEADLESS_FLAG}（将跳过批准框并自动 materialize/start）。`,
                   "warning",
                 );
                 return;
               }
               setYolo(getCwd(), id, true);
-              ctx.ui.notify("已开 YOLO（无头确认旗）。有新 Tasks 且设 HEADLESS env 才会自动批。", "warning");
+              ctx.ui.notify("已开自动级联分发（无头确认旗）。有新 Tasks 且设 HEADLESS env 才会自动批。", "warning");
               return;
             }
             // 有 UI：二次确认
@@ -498,18 +498,18 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
               ok = true;
             } else {
               ctx.ui.notify(
-                `开启 YOLO 须确认；无确认框时请带 ${YOLO_HEADLESS_FLAG}。`,
+                `开启自动级联分发须确认；无确认框时请带 ${YOLO_HEADLESS_FLAG}。`,
                 "warning",
               );
               return;
             }
             if (!ok) {
-              ctx.ui.notify("已取消，YOLO 仍关。", "info");
+              ctx.ui.notify("已取消，自动级联分发仍关。", "info");
               return;
             }
             setYolo(getCwd(), id, true);
             ctx.ui.notify(
-              "已开 YOLO：回传后推进；有新 Tasks 将自动批准分发（仍 ≠ 无头 env）。",
+              "已开自动级联分发：回传后推进；有新 Tasks 将自动批准分发（仍 ≠ 无头 env）。",
               "warning",
             );
             return;

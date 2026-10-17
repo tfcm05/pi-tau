@@ -1,7 +1,7 @@
 /**
  * agent_end 回合引擎：完成 / 澄清 / 同步产物。
- * 每次 sync 出可批准产物后：默认有 UI 再弹批准选择框；YOLO 开时自动再批（issuer yolo-auto）。
- * `/plan approve` 仅为无 UI / 模式外备份。YOLO ≠ HEADLESS：无 UI 仍须 env。
+ * 每次 sync 出可批准产物后：默认有 UI 再弹批准选择框；自动级联分发开时自动再批（issuer yolo-auto）。
+ * `/plan approve` 仅为无 UI / 模式外备份。自动级联分发 ≠ HEADLESS：无 UI 仍须 env。
  * [PLAN COMPLETE] = 结束规划阶段；[WORKFLOW COMPLETE] = 整段分发收工。
  *
  * plan 不另起运行时：批准只是把版本化产物交进管理器。
@@ -110,7 +110,7 @@ export function detectPlanModeExit(text: string): "workflow" | "plan" | null {
   return null;
 }
 
-/** YOLO 自动批门闩：有 UI 或 HEADLESS env；yolo 须为 true（已过 R-MF1）。 */
+/** 自动级联分发门闩：有 UI 或 HEADLESS env；store.yolo 须为 true（已过 R-MF1）。 */
 export function canYoloAutoDispatch(
   hasUI: boolean,
   yolo: boolean | undefined,
@@ -183,7 +183,7 @@ export async function runPlanTurn(
         session.activeRunId = undefined;
         persistSession();
       }
-      // YOLO：回传先推进 current；随后若 sync 出 Tasks → 自动批（本回合无 Tasks 则仅 refine）。
+      // 自动级联分发：回传先推进 current；随后若 sync 出 Tasks → 自动批（本回合无 Tasks 则仅 refine）。
       if (session.planId) {
         try {
           const meta = loadTodosWithMeta(deps.getCwd(), session.planId);
@@ -192,7 +192,7 @@ export async function runPlanTurn(
           }
           if (meta.state.yolo) {
             advanceCurrent(deps.getCwd(), session.planId);
-            ctx.ui.notify("YOLO：已推进；有新 Tasks 将自动批准分发", "info");
+            ctx.ui.notify("自动级联分发：已推进；有新 Tasks 将自动批准分发", "info");
           }
         } catch {
           /* 损坏 store：忽略，继续 refine */
@@ -283,10 +283,10 @@ export async function runPlanTurn(
     persistSession,
   };
 
-  // YOLO 自动批（有 UI，或无 UI + HEADLESS）；失败回落弹 select / notify（N1）。
+  // 自动级联分发自动批（有 UI，或无 UI + HEADLESS）；失败回落弹 select / notify（N1）。
   if (canYoloAutoDispatch(ctx.hasUI, yolo)) {
     ctx.ui.notify(
-      `YOLO：自动批准 ${artefact.planId}@${artefact.rev}`,
+      `自动级联分发：自动批准 ${artefact.planId}@${artefact.rev}`,
       ctx.hasUI ? "info" : "warning",
     );
     const outcome = await dispatchPinnedArtefact(deps, ctx, session, artefact, {
@@ -295,12 +295,12 @@ export async function runPlanTurn(
     });
     if (outcome === "dispatched" || outcome === "rev-drift") return;
     if (ctx.hasUI) {
-      ctx.ui.notify("YOLO 自动分发失败，请手批或留在规划。", "warning");
+      ctx.ui.notify("自动级联分发失败，请手批或留在规划。", "warning");
       await runExplicitApproveFlow(ctx, session, artefact, approveDeps);
       return;
     }
     ctx.ui.notify(
-      `YOLO 自动分发失败。请 /plan approve ${artefact.planId}@${artefact.rev}，或检查 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}。`,
+      `自动级联分发失败。请 /plan approve ${artefact.planId}@${artefact.rev}，或检查 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}。`,
       "error",
     );
     return;
@@ -311,7 +311,7 @@ export async function runPlanTurn(
     return;
   }
 
-  // 无头自动批准仅认独立 env（≠ YOLO）。YOLO + 无 UI + 无 env → fail-closed。
+  // 无头自动批准仅认独立 env（≠ 自动级联分发）。自动级联分发 + 无 UI + 无 env → fail-closed。
   if (resolveHeadlessDispatchChoice() === "dispatch") {
     ctx.ui.notify(
       `无 UI：已按 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}=1 批准 ${artefact.planId}@${artefact.rev}。`,
@@ -323,7 +323,7 @@ export async function runPlanTurn(
 
   if (yolo) {
     ctx.ui.notify(
-      `YOLO 已开但无 UI：不会静默批准。请 /plan approve ${artefact.planId}@${artefact.rev}，或设 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}=1。`,
+      `自动级联分发已开但无 UI：不会静默批准。请 /plan approve ${artefact.planId}@${artefact.rev}，或设 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}=1。`,
       "warning",
     );
     return;
@@ -354,7 +354,7 @@ export interface ExplicitApproveDeps {
 }
 
 /**
- * 批准选择框 + 分发。主路径：每次 Tasks/revise sync 后由 runPlanTurn 调用（YOLO 关时）。
+ * 批准选择框 + 分发。主路径：每次 Tasks/revise sync 后由 runPlanTurn 调用（自动级联分发关时）。
  * 备份：`/plan approve`（无 UI 或模式外）也走这里；无 UI 时直接按当前 rev 分发。
  * 瘦身：无「级联」「先核对待办」；待办看 show/status/todos 面板。
  */

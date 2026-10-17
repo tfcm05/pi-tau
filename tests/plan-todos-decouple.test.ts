@@ -1,4 +1,4 @@
-/** 待办解耦 + YOLO v1.2.1（自动再批）— AC / R-MF1 / R-MF2。 */
+/** 待办解耦 + 自动级联分发 v1.2.1 — AC / R-MF1 / R-MF2。 */
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -378,7 +378,7 @@ test("workflow-result + yolo → advanceCurrent；0× materialize（本回合无
     );
     assert.equal(materializeSpy.mock.callCount(), 0, "materializePlan must not run");
     assert.equal(startInBackground.mock.callCount(), 0, "startInBackground must not run");
-    assert.ok(notifies.some((n) => /YOLO：已推进/.test(n)), notifies.join("|"));
+    assert.ok(notifies.some((n) => /自动级联分发：已推进/.test(n)), notifies.join("|"));
     assert.notEqual(loadTodos(cwd, a.planId).currentIndex, beforeIdx);
     assert.equal(session.activeRunId, undefined);
   } finally {
@@ -453,7 +453,7 @@ test("AC3：经确认 yolo 开 + 有 UI + Tasks sync → 1× dispatch（不弹 s
           persistSession: () => {},
         },
       );
-      assert.equal(selects.length, 0, "YOLO must skip approve select");
+      assert.equal(selects.length, 0, "自动级联分发 must skip approve select");
       assert.equal(started.length, 1);
       assert.ok(materializeSpy.mock.callCount() >= 1);
       assert.equal(session.activeRunId, "yolo-run");
@@ -515,7 +515,7 @@ test("AC5：yolo 开 + 无 UI + 无 HEADLESS → 不自动批", async () => {
       },
     );
     assert.equal(started.length, 0);
-    assert.ok(notices.some((n) => /YOLO 已开但无 UI/.test(n)), notices.join("|"));
+    assert.ok(notices.some((n) => /自动级联分发已开但无 UI/.test(n)), notices.join("|"));
   } finally {
     if (prev === undefined) delete process.env.PI_PLAN_HEADLESS_AUTO_DISPATCH;
     else process.env.PI_PLAN_HEADLESS_AUTO_DISPATCH = prev;
@@ -627,7 +627,7 @@ test("R-MF1：yolo_legacy_true_cleared_on_upgrade_no_auto_dispatch", async () =>
       );
       assert.equal(selects.length, 1, "must still pop select after legacy clear");
       assert.equal(started.length, 0);
-      assert.ok(notices.some((n) => n.includes(YOLO_LEGACY_CLEARED_NOTIFY) || /YOLO 语义已变更/.test(n)));
+      assert.ok(notices.some((n) => n.includes(YOLO_LEGACY_CLEARED_NOTIFY) || /自动级联分发语义已变更/.test(n)));
     });
   } finally {
     rmSync(cwd, { recursive: true, force: true });
@@ -635,7 +635,7 @@ test("R-MF1：yolo_legacy_true_cleared_on_upgrade_no_auto_dispatch", async () =>
   }
 });
 
-test("R-MF2：无 UI /plan yolo on 无旗拒写；有旗写入 true", async () => {
+test("R-MF2：无 UI /plan auto-cascade on 无旗拒写；有旗写入 true", async () => {
   const cwd = tmp();
   const home = mkdtempSync(join(tmpdir(), "plan-yolo-handler-"));
   try {
@@ -704,15 +704,15 @@ test("R-MF2：无 UI /plan yolo on 无旗拒写；有旗写入 true", async () =
         ui: { notify: (m: string) => notified.push(m), setStatus: () => {} },
       } as unknown as ExtensionCommandContext;
 
-      await planCmd.handler("yolo on", ctx);
+      await planCmd.handler("auto-cascade on", ctx);
       assert.equal(loadTodos(cwd, a.planId).yolo, false);
       assert.ok(notifiesHasFlag(notified), notified.join("|"));
 
       notified.length = 0;
-      await planCmd.handler(`yolo on ${YOLO_HEADLESS_FLAG}`, ctx);
+      await planCmd.handler(`auto-cascade on ${YOLO_HEADLESS_FLAG}`, ctx);
       assert.equal(loadTodos(cwd, a.planId).yolo, true);
 
-      await planCmd.handler("yolo off", ctx);
+      await planCmd.handler("auto-cascade off", ctx);
       assert.equal(loadTodos(cwd, a.planId).yolo, false);
     });
   } finally {
@@ -787,7 +787,7 @@ test("旧 cascade=true 不升级为 yolo；仍弹 select", async () => {
   }
 });
 
-test("N1：YOLO 自动 materialize 失败 → 有 UI 弹回 select", async () => {
+test("N1：自动级联分发 materialize 失败 → 有 UI 弹回 select", async () => {
   const cwd = tmp();
   const realMaterialize = __dispatchTestHooks.materializePlan;
   __dispatchTestHooks.materializePlan = (() => {
@@ -838,7 +838,7 @@ test("N1：YOLO 自动 materialize 失败 → 有 UI 弹回 select", async () =>
       },
     );
     assert.equal(selects.length, 1, "must fall back to approve select");
-    assert.ok(notices.some((n) => /YOLO 自动分发失败/.test(n) || /物化计划失败/.test(n)), notices.join("|"));
+    assert.ok(notices.some((n) => /自动级联分发失败/.test(n) || /物化计划失败/.test(n)), notices.join("|"));
   } finally {
     __dispatchTestHooks.materializePlan = realMaterialize;
     rmSync(cwd, { recursive: true, force: true });
