@@ -281,7 +281,7 @@ export function formatTodosExport(state: PlanTodoState): string {
     ``,
     `planId: ${state.planId}`,
     `revAtSync: ${state.revAtSync}`,
-    `自动级联分发: ${state.yolo === true}`,
+    `自动级联分发：${state.yolo === true}`,
     `updatedAt: ${state.updatedAt}`,
     ``,
     formatTodosChecklistFromState(state),

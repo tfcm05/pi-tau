@@ -627,7 +627,7 @@ test("R-MF1：yolo_legacy_true_cleared_on_upgrade_no_auto_dispatch", async () =>
       );
       assert.equal(selects.length, 1, "must still pop select after legacy clear");
       assert.equal(started.length, 0);
-      assert.ok(notices.some((n) => n.includes(YOLO_LEGACY_CLEARED_NOTIFY) || /自动级联分发语义已变更/.test(n)));
+      assert.ok(notices.some((n) => n.includes(YOLO_LEGACY_CLEARED_NOTIFY) || /自动级联分发（原 YOLO）已升级/.test(n)));
     });
   } finally {
     rmSync(cwd, { recursive: true, force: true });

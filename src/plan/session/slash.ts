@@ -35,7 +35,7 @@ export const PLAN_SUBCOMMANDS: readonly PlanSubcommandSpec[] = [
   {
     name: "auto-cascade",
     aliases: ["cascade-auto", "yolo"],
-    summary: "开/关自动级联分发（回传可改下一步并自动再批；危险）",
+    summary: "开/关自动级联分发（回传后自动推进并再分发；危险）",
     usage: "on|off [--i-understand-auto-dispatch]",
   },
   {

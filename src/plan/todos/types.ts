@@ -34,7 +34,7 @@ export interface PlanTodoState {
 export const PLAN_TODO_STATE_V = 2 as const;
 
 export const YOLO_LEGACY_CLEARED_NOTIFY =
-  "自动级联分发语义已变更（现含自动批准分发），已关闭；若需要请重新打开（须确认）";
+  "自动级联分发（原 YOLO）已升级为含自动批准，已关闭；若需要请用 /plan auto-cascade 重新打开（须确认）";
 
 export const YOLO_ENABLE_CONFIRM_TITLE = "开启自动级联分发";
 
