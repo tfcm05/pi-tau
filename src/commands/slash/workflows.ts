@@ -158,7 +158,7 @@ export function registerWorkflowCommands(
 
   pi.registerCommand("workflows", {
     description:
-      "执行与运维层：无参数打开导航器；管控已有 run（status/stop/pause/resume/rerun*/reset-checkpoint/signal/rm）；save 入库；按名跑见 saved 斜杠。新开编排请用 /plan。docker-sandboxes [prune]｜capsules",
+      "执行与运维层：无参数打开导航器；管控已有 run（status/stop/pause/resume/rerun/rerun-failed/reset-checkpoint/signal/rm）；save 入库；按名跑见 saved 斜杠。新开编排请用 /plan。docker-sandboxes [prune]｜capsules",
     async handler(args: string, ctx: ExtensionCommandContext) {
       const manager = getManager();
       const parts = args.trim().split(/\s+/).filter(Boolean);
@@ -186,7 +186,7 @@ export function registerWorkflowCommands(
           }
           const runs = manager.listRuns();
           if (!runs.length) {
-            await print("还没有 workflow 运行。请用 /plan 编写并批准后分发，或 /workflows save 后按名 / 已有 saved 斜杠 / /deep-research 启动。");
+            await print("还没有 workflow 运行。请用 /plan 编写并批准后分发，或先 /workflows save 再按名启动；也可用已有 saved 斜杠或 /deep-research。");
             return;
           }
           await print(["workflow 运行：", ...runs.map(summarizeRun), "", USAGE].join("\n"));
