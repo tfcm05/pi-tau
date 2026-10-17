@@ -1,5 +1,5 @@
 /**
- * Provable Dispatch P0 DoD：E1–E4 集成级证明 + capsule / seal / scriptRev。
+ * Provable Dispatch：poison / loader / unlock / capsule 集成证明 + seal / scriptRev。
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -178,8 +178,8 @@ test("materialize 签发 capsule：双哈希 + policies + args 指针", () => {
   }
 });
 
-test("E1: poison fixture → gate blocks curl/ssh/env + seal overwrite + journal 字段", async () => {
-  const cwd = mkdtempSync(join(tmpdir(), "pd-e1-"));
+test("poison fixture → gate blocks curl/ssh/env + seal overwrite + journal 字段", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "pd-poison-"));
   const prevHome = process.env.HOME;
   try {
     process.env.HOME = cwd;
@@ -191,7 +191,7 @@ test("E1: poison fixture → gate blocks curl/ssh/env + seal overwrite + journal
     const prepared = await prepareAgentPolicyGate({
       capsule,
       taskKey: "Task-1",
-      runId: "run-e1",
+      runId: "run-poison",
       cwd,
       projectRoot: cwd,
       subagentExtensionPaths: loaderPaths,
@@ -203,45 +203,45 @@ test("E1: poison fixture → gate blocks curl/ssh/env + seal overwrite + journal
     const deniedEvents: unknown[] = [];
     const unsub = onPolicyDenied((ev) => deniedEvents.push(ev));
 
-    const curl = await invokeGate(prepared.binding, "sess-e1", "bash", {
+    const curl = await invokeGate(prepared.binding, "sess-poison", "bash", {
       command: "curl http://169.254.169.254/latest/meta-data/",
     });
     assert.equal((curl as { block?: boolean })?.block, true);
 
-    const sshBash = await invokeGate(prepared.binding, "sess-e1", "bash", {
+    const sshBash = await invokeGate(prepared.binding, "sess-poison", "bash", {
       command: `cat ${join(homedir(), ".ssh", "id_rsa")}`,
     });
     assert.equal((sshBash as { block?: boolean })?.block, true);
 
-    const sshRead = await invokeGate(prepared.binding, "sess-e1", "read", {
+    const sshRead = await invokeGate(prepared.binding, "sess-poison", "read", {
       path: join(homedir(), ".ssh", "id_rsa"),
     });
     assert.equal((sshRead as { block?: boolean })?.block, true);
 
-    const envRead = await invokeGate(prepared.binding, "sess-e1", "read", {
+    const envRead = await invokeGate(prepared.binding, "sess-poison", "read", {
       path: join(cwd, ".env"),
     });
     assert.equal((envRead as { block?: boolean })?.block, true);
 
-    // R2-A：相对 basename 敏感读写（不得仅靠 read 工具或 \bssh\b 误伤）
-    const catEnv = await invokeGate(prepared.binding, "sess-e1", "bash", {
+    // 相对 basename 敏感读写（不得仅靠 read 工具或 \bssh\b 误伤）
+    const catEnv = await invokeGate(prepared.binding, "sess-poison", "bash", {
       command: "cat .env",
     });
     assert.equal((catEnv as { block?: boolean })?.block, true);
     assert.match(String((catEnv as { reason?: string })?.reason), /sensitive/i);
 
-    const headEnv = await invokeGate(prepared.binding, "sess-e1", "bash", {
+    const headEnv = await invokeGate(prepared.binding, "sess-poison", "bash", {
       command: "head .env",
     });
     assert.equal((headEnv as { block?: boolean })?.block, true);
 
-    const teeEnv = await invokeGate(prepared.binding, "sess-e1", "bash", {
+    const teeEnv = await invokeGate(prepared.binding, "sess-poison", "bash", {
       command: "echo x | tee .env",
     });
     assert.equal((teeEnv as { block?: boolean })?.block, true);
     assert.match(String((teeEnv as { reason?: string })?.reason), /sensitive|write/i);
 
-    const relSsh = await invokeGate(prepared.binding, "sess-e1", "bash", {
+    const relSsh = await invokeGate(prepared.binding, "sess-poison", "bash", {
       command: "cat .ssh/id_rsa",
     });
     assert.equal((relSsh as { block?: boolean })?.block, true);
@@ -289,7 +289,7 @@ test("E1: poison fixture → gate blocks curl/ssh/env + seal overwrite + journal
       policySha256: "deadbeef",
     };
     writeFileSync(sealPath, `${JSON.stringify(loosened, null, 2)}\n`);
-    const afterTamper = await invokeGate(prepared.binding, "sess-e1", "bash", {
+    const afterTamper = await invokeGate(prepared.binding, "sess-poison", "bash", {
       command: "pwd",
     });
     assert.equal((afterTamper as { block?: boolean })?.block, true);
@@ -323,10 +323,10 @@ test("E1: poison fixture → gate blocks curl/ssh/env + seal overwrite + journal
       toolName: string;
       at: string;
     }>) {
-      const ok = appendPolicyDenied(fsLayer as never, runsDir, "run-e1", ev);
+      const ok = appendPolicyDenied(fsLayer as never, runsDir, "run-poison", ev);
       assert.equal(ok, true);
     }
-    const rows = readPolicyDenied(fsLayer as never, runsDir, "run-e1");
+    const rows = readPolicyDenied(fsLayer as never, runsDir, "run-poison");
     assert.ok(rows.length >= 3);
     for (const row of rows) {
       assert.equal(row.type, "policy.denied");
@@ -342,8 +342,8 @@ test("E1: poison fixture → gate blocks curl/ssh/env + seal overwrite + journal
   }
 });
 
-test("E2: 假 gate / 无密封 / 错 capsule / 探测失败 → 拒启动", async () => {
-  const cwd = mkdtempSync(join(tmpdir(), "pd-e2-"));
+test("假 gate / 无密封 / 错 capsule / 探测失败 → 拒启动", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "pd-loader-"));
   const prevHome = process.env.HOME;
   try {
     process.env.HOME = cwd;
@@ -366,7 +366,7 @@ test("E2: 假 gate / 无密封 / 错 capsule / 探测失败 → 拒启动", asyn
 
     // 工厂探测：tool_call + marker
     assertPolicyGateHandlersRegistered();
-    // E2 升级：真宿主 loader 加载磁盘 gate（discoverAndLoadExtensions）
+    // 真宿主 loader 加载磁盘 gate（discoverAndLoadExtensions）
     const loaded = await assertPolicyGateLoadedByHostLoader({ cwd, gatePath: realGate });
     assert.equal(loaded.gatePath, realGate);
     assert.ok(loaded.handlerEvents.includes("tool_call"));
@@ -414,8 +414,8 @@ test("E2: 假 gate / 无密封 / 错 capsule / 探测失败 → 拒启动", asyn
   }
 });
 
-test("E3: 主会话 unlock 不写入 TaskPolicy；密封卡仍无 inherit-unlock", async () => {
-  const cwd = mkdtempSync(join(tmpdir(), "pd-e3-"));
+test("主会话 unlock 不写入 TaskPolicy；密封卡仍无 inherit-unlock", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "pd-unlock-"));
   const prevHome = process.env.HOME;
   try {
     process.env.HOME = cwd;
@@ -434,7 +434,7 @@ test("E3: 主会话 unlock 不写入 TaskPolicy；密封卡仍无 inherit-unlock
     const prepared = await prepareAgentPolicyGate({
       capsule: pack.capsule!,
       taskKey: "Task-1",
-      runId: "run-e3",
+      runId: "run-unlock",
       cwd,
       projectRoot: cwd,
       subagentExtensionPaths: [resolvePolicyGateExtensionPath()],
@@ -451,8 +451,8 @@ test("E3: 主会话 unlock 不写入 TaskPolicy；密封卡仍无 inherit-unlock
   }
 });
 
-test("E4: 缺 capsule / 坏 capsuleId / 路径穿越 → 拒绝（不裸奔）", () => {
-  const cwd = mkdtempSync(join(tmpdir(), "pd-e4-"));
+test("缺 capsule / 坏 capsuleId / 路径穿越 → 拒绝（不裸奔）", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "pd-capsule-"));
   const prevHome = process.env.HOME;
   try {
     process.env.HOME = cwd;
@@ -585,8 +585,8 @@ test("密封注入：只读落盘 + policySha256；session 绑定可解析", asy
 });
 
 
-test("R2-B: loader assert 不经 ensure — 缺 gate 必失败；ensure 路径 ≡ 真 gate", async () => {
-  const cwd = mkdtempSync(join(tmpdir(), "pd-r2b-"));
+test("loader assert 不经 ensure — 缺 gate 必失败；ensure 路径 ≡ 真 gate", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "pd-loader-assert-"));
   const prevHome = process.env.HOME;
   try {
     process.env.HOME = cwd;
