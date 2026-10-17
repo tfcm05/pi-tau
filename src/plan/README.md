@@ -45,7 +45,7 @@ WorkflowManager.startInBackground(script, args, { tokenBudget, costBudget, maxAg
 
 - 持久指令：`sendMessage` 规划卡（`plan-mode-start` / refine / answer）。
 - 当次状态：`context` ephemeral（`plan-mode-state`）；勿用 `before_agent_start` 回传 message。
-- 退出两层：L1 剥规划 customType；L2 对 assistant/toolResult 规划格式 stub；再附 `[PLAN MODE OFF]`（不写盘）。
+- 退出两层：L1 剥掉规划卡（customType）；L2 对 assistant/toolResult 中的规划格式做 stub；再附 `[PLAN MODE OFF]`（不写盘）。
 
 ## 信任边界
 
