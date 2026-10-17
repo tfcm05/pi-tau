@@ -5,10 +5,9 @@ export type {
   PlanBudget,
   PlanDispatchPackage,
   PlanRef,
-  PlanTodo,
 } from "./types.js";
 export { needsClarification } from "./complexity.js";
-export { formatPlanArtefact } from "./format.js";
+export { formatPlanArtefact, stripTodoSection } from "./format.js";
 export {
   formatPlanRefId,
   parsePlanArtefact,
@@ -16,14 +15,23 @@ export {
 } from "./parse.js";
 export {
   ensurePlansDir,
+  flatPathRejectReason,
+  flatPlanMigrateMessage,
+  isFlatLegacyPlanPath,
   listPlanArtefacts,
+  listPlanArtefactsDetailed,
   loadPlanArtefact,
   planRelativePath,
   plansDir,
   savePlanArtefact,
   slugifyPlanId,
   syncArtefactFromDispatchPlan,
+  type ListPlanArtefactsResult,
 } from "./store.js";
+export {
+  planDirRelativePath,
+  workflowScriptRelativePath,
+} from "./paths.js";
 export {
   buildScriptFromArtefact,
   ensureTrailingNewline,
@@ -32,7 +40,6 @@ export {
   planRefFromArtefact,
   readWorkflowScript,
   savedNameForPlan,
-  workflowScriptRelativePath,
   writeWorkflowScript,
 } from "./materialize.js";
 export {

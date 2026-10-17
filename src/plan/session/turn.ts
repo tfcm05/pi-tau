@@ -16,14 +16,15 @@ import {
   DISPATCH_OPEN_TODOS,
   DISPATCH_RESUME_LAST,
   approveLabelFor,
+  flatPathRejectReason,
   formatApproveSummary,
-  formatTodosChecklist,
   loadPlanArtefact,
   matchesApprovedRef,
   needsClarification,
   syncArtefactFromDispatchPlan,
   type PlanArtefact,
 } from "../artefact/index.js";
+import { advanceCurrent, clearYolo, loadTodos, showTodosPanel, syncTodosFromTasks } from "../todos/index.js";
 import { bindArtefactToSession, startPlanDispatch } from "./dispatch.js";
 import { type PlanInteraction, showPlanInteraction } from "../ui.js";
 import {
@@ -144,7 +145,7 @@ export async function runPlanTurn(
       {
         customType: "plan-mode-answer",
         content:
-          `User's answer to the planning interaction request:\n${got || "(No answer provided: the user cancelled, or the current environment has no interactive UI — write \`.pi/plans/<planId>.md\` and output Tasks:/Agents:/Script: to continue, or keep asking.)"}`,
+          `User's answer to the planning interaction request:\n${got || "(No answer provided: the user cancelled, or the current environment has no interactive UI — write \`.pi/plans/<planId>/plan.md\` and output Tasks:/Agents:/Script: to continue, or keep asking.)"}`,
         display: false,
       },
       { triggerTurn: true },
@@ -158,12 +159,14 @@ export async function runPlanTurn(
   // 无 Tasks：[PLAN COMPLETE]=结束规划阶段；[WORKFLOW COMPLETE]=整段分发收工。
   if (!plan || plan.tasks.length === 0) {
     const exitKind = detectPlanModeExit(text);
-    if (exitKind === "workflow") {
-      exitPlan(ctx, "工作流目标已完成，已退出规划模式。");
-      return;
-    }
-    if (exitKind === "plan") {
-      exitPlan(ctx, "规划阶段结束，已退出规划模式。");
+    if (exitKind === "workflow" || exitKind === "plan") {
+      if (session.planId) clearYolo(deps.getCwd(), session.planId);
+      exitPlan(
+        ctx,
+        exitKind === "workflow"
+          ? "工作流目标已完成，已退出规划模式。"
+          : "规划阶段结束，已退出规划模式。",
+      );
       return;
     }
     const lastUser = lastUserMessage(event.messages);
@@ -172,6 +175,18 @@ export async function runPlanTurn(
         noteFailedRun(session, deps.getManager(), session.activeRunId);
         session.activeRunId = undefined;
         persistSession();
+      }
+      // MF2：yolo 仅推进 current + 规划提示；永不自动批准 / materialize。
+      if (session.planId) {
+        try {
+          const todos = loadTodos(deps.getCwd(), session.planId);
+          if (todos.yolo) {
+            advanceCurrent(deps.getCwd(), session.planId);
+            ctx.ui.notify("yolo：已推进到下一项待办（仍须批准分发，不会自动批）。", "info");
+          }
+        } catch {
+          /* 损坏 store：忽略，继续 refine */
+        }
       }
       pi.sendMessage(
         { customType: "plan-mode-refine", content: planRefinePrompt(), display: false },
@@ -214,6 +229,11 @@ export async function runPlanTurn(
   }
 
   // 聊天草稿 → 磁盘产物（唯一真相）；有 UI 时弹出批准选择框（可留在规划继续改）。
+  const flatReason = flatPathRejectReason(session.planPath);
+  if (flatReason) {
+    ctx.ui.notify(`同步失败（旧平铺路径）：${flatReason}`, "error");
+    return;
+  }
   const existing =
     (session.planId ? loadPlanArtefact(deps.getCwd(), session.planId) : undefined) ??
     (session.planPath ? loadPlanArtefact(deps.getCwd(), session.planPath) : undefined);
@@ -323,7 +343,7 @@ export async function runExplicitApproveFlow(
     ];
     if (session.lastFailedRunId) options.splice(1, 0, DISPATCH_RESUME_LAST);
     choice = await ctx.ui.select(
-      `${formatApproveSummary(artefact)}\n\n钉住当前 rev；改完会再弹。可选留在规划/修改。`,
+      `${formatApproveSummary(artefact, deps.getCwd())}\n\n钉住当前 rev；改完会再弹。可选留在规划/修改。`,
       options,
     );
   } else {
@@ -332,7 +352,35 @@ export async function runExplicitApproveFlow(
 
   const kind = classifyDispatchChoice(choice);
   if (kind === "todos") {
-    ctx.ui.notify(formatTodosChecklist(artefact), "info");
+    // MF3：关面板后必须再入批准 select；面板期 rev 漂移 → notify + 绑最新再弹；不自动 dispatch。
+    const enteredRev = artefact.rev;
+    const cwd = deps.getCwd();
+    await showTodosPanel(ctx.ui, cwd, artefact.planId, ctx.hasUI);
+    if (!ctx.hasUI) {
+      ctx.ui.notify(`无 UI：请用 /plan approve ${artefact.planId}@${artefact.rev}（不会自动批准）。`, "warning");
+      return;
+    }
+    const doc = loadPlanArtefact(cwd, artefact.planId);
+    if (!doc) {
+      ctx.ui.notify(`核对待办后无法加载计划 ${artefact.planId}。`, "error");
+      return;
+    }
+    if (doc.rev !== enteredRev) {
+      ctx.ui.notify(
+        `契约 rev 已变（${enteredRev}→${doc.rev}），已绑定最新。`,
+        "warning",
+      );
+      try {
+        syncTodosFromTasks(cwd, doc.planId, doc.rev, doc.tasks);
+      } catch {
+        ctx.ui.notify("待办相对契约对齐失败（摘要警告，不阻断批准）。", "warning");
+      }
+      bindArtefactToSession(session, doc);
+      persistSession();
+      await runExplicitApproveFlow(ctx, session, doc, deps);
+      return;
+    }
+    await runExplicitApproveFlow(ctx, session, doc, deps);
     return;
   }
   if (kind === "resume") {
@@ -346,7 +394,7 @@ export async function runExplicitApproveFlow(
   } else if (kind === "revise") {
     if (ctx.hasUI) {
       const refinement = await ctx.ui.editor(
-        "修改计划（作为补充指令发回；也可直接改 .pi/plans 文件）：",
+        "修改计划（作为补充指令发回；也可直接改 .pi/plans/<id>/plan.md）：",
         "",
       );
       if (refinement?.trim()) {

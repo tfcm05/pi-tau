@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   approveLabelFor,
   formatPlanArtefact,
@@ -76,14 +76,13 @@ test("materialize 产出 saved 名、脚本与 args.planRef，并落盘可审 .w
         budget: { tokenBudget: 12000, costBudget: 3.5, maxAgents: 8 },
         phases: [{ title: "Scan" }, { title: "Fix" }],
         design: "简",
-        todos: [{ text: "一步", done: false, fileRef: "src/a.ts" }],
         files: ["src/a.ts"],
         tasks: [{ description: "改 a", agentType: "Implement" }],
         agentsNote: "- Implement: 改代码",
         scriptTemplate: "plan",
-        path: ".pi/plans/demo-plan.md",
+        path: ".pi/plans/demo-plan/plan.md",
       }),
-      { path: ".pi/plans/demo-plan.md", planId: "demo-plan", task: "演示" },
+      { path: ".pi/plans/demo-plan/plan.md", planId: "demo-plan", task: "演示" },
     );
     const pack = materializePlan(doc, { projectRoot: cwd });
     assert.equal(pack.savedName, savedNameForPlan("demo-plan"));
@@ -115,12 +114,11 @@ test("materialize 优先使用人手改过的 .workflow.js", () => {
       budget: {},
       phases: [{ title: "Dispatch" }],
       design: "",
-      todos: [],
       files: [],
       tasks: [{ description: "a" }],
       agentsNote: "",
       scriptTemplate: "plan",
-      path: ".pi/plans/edited.md",
+      path: ".pi/plans/edited/plan.md",
     };
     const custom = `export const meta = { name: "custom-edited", description: "hand", phases: [{ title: "Hand" }] };
 return { ok: true };
@@ -145,12 +143,11 @@ test("批准文案必须钉住当前 planId@rev", () => {
     budget: {},
     phases: [],
     design: "",
-    todos: [],
     files: [],
     tasks: [{ description: "a" }],
     agentsNote: "",
     scriptTemplate: "plan",
-    path: ".pi/plans/x.md",
+    path: ".pi/plans/x/plan.md",
   };
   assert.equal(approveLabelFor(doc), "批准分发 x@2");
   assert.equal(matchesApprovedRef("批准分发 x@2", doc), true);
@@ -171,19 +168,18 @@ test("materialize：无尾 NL 人手脚本两次签发同 scriptSha256 且等于
       budget: {},
       phases: [{ title: "Dispatch" }],
       design: "",
-      todos: [],
       files: [],
       tasks: [{ description: "a" }],
       agentsNote: "",
       scriptTemplate: "plan",
-      path: ".pi/plans/nl-hash.md",
+      path: ".pi/plans/nl-hash/plan.md",
     };
     // 人手落盘：故意无尾换行，绕过 writeWorkflowScript
     const custom = `export const meta = { name: "nl-hand", description: "hand", phases: [{ title: "Hand" }] };
 return { ok: true };`;
     assert.equal(custom.endsWith("\n"), false);
     const abs = join(cwd, workflowScriptRelativePath("nl-hash"));
-    mkdirSync(join(cwd, ".pi/plans"), { recursive: true });
+    mkdirSync(dirname(abs), { recursive: true });
     writeFileSync(abs, custom, "utf8");
 
     const pack1 = materializePlan(doc, { projectRoot: cwd });
@@ -211,12 +207,11 @@ test("materialize：首次生成（无磁盘源）两次签发 scriptSha256 稳�
       budget: {},
       phases: [{ title: "Scan" }],
       design: "",
-      todos: [],
       files: [],
       tasks: [{ description: "a" }],
       agentsNote: "",
       scriptTemplate: "plan",
-      path: ".pi/plans/gen-nl.md",
+      path: ".pi/plans/gen-nl/plan.md",
     };
     const pack1 = materializePlan(doc, { projectRoot: cwd });
     const pack2 = materializePlan(doc, { projectRoot: cwd });
@@ -254,10 +249,12 @@ return 1;
   }
 });
 
-test("write 策略放行 .pi/plans/**/*.workflow.js（含嵌套）", () => {
+test("write 策略放行 plans 下 workflow.js / *.workflow.js / todos.json", () => {
   const cwd = "/tmp/plan-write-root";
+  assert.equal(isPlanningArtefactPath(".pi/plans/demo/workflow.js", cwd), true);
   assert.equal(isPlanningArtefactPath(".pi/plans/demo.workflow.js", cwd), true);
   assert.equal(isPlanningArtefactPath(".pi/plans/team/a.workflow.js", cwd), true);
+  assert.equal(isPlanningArtefactPath(".pi/plans/demo/todos.json", cwd), true);
   assert.equal(isPlanningArtefactPath(".pi/plans/demo.js", cwd), false);
   assert.equal(isPlanningArtefactPath("src/demo.workflow.js", cwd), false);
 });
@@ -272,21 +269,20 @@ test("frontmatter costBudget：parse/format/materialize 往返", () => {
     budget: { tokenBudget: 1000, costBudget: 2.25, maxAgents: 4 },
     phases: [],
     design: "",
-    todos: [],
     files: [],
     tasks: [{ description: "跑成本预算检查" }],
     agentsNote: "",
     scriptTemplate: "plan",
-    path: ".pi/plans/cost-fm.md",
+    path: ".pi/plans/cost-fm/plan.md",
   });
   assert.match(md, /costBudget: 2\.25/);
-  const doc = parsePlanArtefact(md, { path: ".pi/plans/cost-fm.md", planId: "cost-fm", task: "带成本" });
+  const doc = parsePlanArtefact(md, { path: ".pi/plans/cost-fm/plan.md", planId: "cost-fm", task: "带成本" });
   assert.equal(doc.budget.costBudget, 2.25);
   assert.equal(doc.budget.tokenBudget, 1000);
   const cwd = mkdtempSync(join(tmpdir(), "plan-cost-fm-"));
   try {
-    mkdirSync(join(cwd, ".pi/plans"), { recursive: true });
-    writeFileSync(join(cwd, ".pi/plans/cost-fm.md"), md, "utf8");
+    mkdirSync(join(cwd, ".pi/plans/cost-fm"), { recursive: true });
+    writeFileSync(join(cwd, ".pi/plans/cost-fm/plan.md"), md, "utf8");
     const pack = materializePlan(doc, { projectRoot: cwd });
     assert.equal(pack.costBudget, 2.25);
   } finally {

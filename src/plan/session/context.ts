@@ -98,7 +98,7 @@ export function planStateText(session: PlanSessionState): string {
   const planLine =
     session.planId && session.planRev != null
       ? `Active plan: ${session.planId}@${session.planRev}${session.planPath ? ` (${session.planPath})` : ""}${session.savedName ? ` → saved ${session.savedName}` : ""}`
-      : "Active plan: (none yet — write Tasks or .pi/plans/*.md)";
+      : "Active plan: (none yet — write Tasks or .pi/plans/<id>/plan.md)";
   return [
     "[CURRENT MODE — /plan authoring + approve]",
     perm,

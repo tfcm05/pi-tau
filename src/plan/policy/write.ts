@@ -1,6 +1,6 @@
 /** 规划模式写入路径策略：仅允许规划产物。 */
 
-import { resolve, isAbsolute, relative, extname } from "node:path";
+import { resolve, isAbsolute, relative, extname, basename } from "node:path";
 import { homedir } from "node:os";
 import { workflowProjectPaths, workflowUserSavedDir } from "../../infra/persistence/paths.js";
 
@@ -28,14 +28,21 @@ export function isPlanningArtefactPath(raw: string, cwd: string): boolean {
   if (typeof raw !== "string" || !raw.trim() || raw.includes("\0")) return false;
   const p = normalizeToolPath(raw, cwd);
   const ext = extname(p).toLowerCase();
+  const plansRoot = resolve(cwd, ".pi/plans");
   if (ext === ".md") {
-    return [resolve(cwd, ".pi/agents"), resolve(homedir(), ".pi/agent/agents"), resolve(cwd, ".pi/plans")].some((dir) => isInsideDir(dir, p));
+    return [resolve(cwd, ".pi/agents"), resolve(homedir(), ".pi/agent/agents"), plansRoot].some((dir) =>
+      isInsideDir(dir, p),
+    );
   }
-  // 可审分发脚本：.pi/plans/ 下任意深度 *.workflow.js（与 .md 同根）
-  if (ext === ".js" && p.endsWith(".workflow.js")) {
-    return isInsideDir(resolve(cwd, ".pi/plans"), p);
+  // 可审分发脚本：子目录 workflow.js，或旧式任意深度 *.workflow.js
+  if (ext === ".js") {
+    const base = basename(p);
+    if (base === "workflow.js" || p.endsWith(".workflow.js")) {
+      return isInsideDir(plansRoot, p);
+    }
   }
   if (ext === ".json") {
+    if (basename(p) === "todos.json" && isInsideDir(plansRoot, p)) return true;
     return [workflowProjectPaths(cwd).savedDir, workflowUserSavedDir()].some((dir) => isInsideDir(dir, p));
   }
   return false;

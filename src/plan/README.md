@@ -2,7 +2,7 @@
 
 `/plan` **不是**第二套工作流引擎。编写与批准分发是两阶段：
 
-1. **编写**（可多轮）：把任务写成版本化产物（`.pi/plans/<planId>.md`，含 todos / 文件 / 预算 / 分发草稿），并写出可审脚本 `.pi/plans/<planId>.workflow.js`；可反复 [PLAN ASK]/CHOOSE、改 Tasks、直接编辑计划文件。
+1. **编写**（可多轮）：把任务写成版本化产物（`.pi/plans/<planId>/plan.md`，含文件 / 预算 / 分发草稿），并写出可审脚本 `.pi/plans/<planId>/workflow.js`；待办在同目录 `todos.json`；可反复 [PLAN ASK]/CHOOSE、改 Tasks、直接编辑计划文件。
 2. **批准分发（主路径）**：每次 Tasks/revise sync 出可批准产物后，有 UI **再弹**选择框（可「批准分发」或「留在规划/修改」继续改；下次产物更新会再弹）。`/plan approve [id@rev]` 仅为无 UI / 模式外**备份**。批准后 `materialize` 优先用该磁盘脚本落成 saved 工作流 `plan--<planId>`，再交给 `WorkflowManager`
 
 子代理、journal、resume、预算上限全部仍走 `manager` / `workflow`——和 `/workflows`、工具入口是同一条执行链。
@@ -29,7 +29,7 @@ ui.ts                   交互弹窗
 /plan <任务>
   │  复杂任务先 [PLAN ASK]|[PLAN CHOOSE]
   ▼
-聊天输出 Tasks/Agents/Script  ──sync──▶  .pi/plans/<id>.md  +  <id>.workflow.js  (rev++)
+聊天输出 Tasks/Agents/Script  ──sync──▶  .pi/plans/<id>/plan.md  +  workflow.js  (rev++)；todos.json 顺带 upsert
   │  有 UI：选择框（批准 / 级联 / 留在规划 / 修改…）；选 stay/revise 可继续提问与改文件
   ▼ 用户批准「批准分发 id@rev」或 `/plan approve [id@rev]`
 materialize() ──▶ 优先用磁盘 .workflow.js（无则生成并落盘）→ saved plan--<id>  +  args.planRef

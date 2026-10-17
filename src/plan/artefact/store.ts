@@ -1,20 +1,33 @@
-/** `.pi/plans/` 读写：slug、落盘、按 planId 加载。 */
+/** `.pi/plans/<planId>/` 读写：slug、落盘、按 planId 加载。硬切：拒平铺。 */
 
 import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, readdirSync, writeFileSync, existsSync } from "node:fs";
+import {
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+  existsSync,
+  statSync,
+} from "node:fs";
 import { join, relative, resolve } from "node:path";
 import type { DispatchPlan } from "../parse/parse.js";
 import { formatPlanArtefact } from "./format.js";
 import { parsePlanArtefact } from "./parse.js";
-import type { PlanArtefact, PlanTodo } from "./types.js";
+import type { PlanArtefact } from "./types.js";
 import { buildScriptFromArtefact, writeWorkflowScript } from "./materialize.js";
+import {
+  flatPlanMigrateMessage,
+  isFlatLegacyPlanPath,
+  planDirRelativePath,
+  planRelativePath,
+  planIdFromSubdirPath,
+} from "./paths.js";
+import { syncTodosFromTasks } from "../todos/store.js";
+
+export { flatPlanMigrateMessage, isFlatLegacyPlanPath, planRelativePath } from "./paths.js";
 
 export function plansDir(cwd: string): string {
   return resolve(cwd, ".pi/plans");
-}
-
-export function planRelativePath(planId: string): string {
-  return `.pi/plans/${planId}.md`;
 }
 
 /** 稳定、可作文件名的 planId。 */
@@ -36,22 +49,48 @@ export function ensurePlansDir(cwd: string): string {
   return dir;
 }
 
+/**
+ * 仅读 `.pi/plans/<id>/plan.md`。
+ * 顶层 `<id>.md` 即使存在也不读 → undefined。
+ * 传入旧平铺 path → undefined（调用方应用 flatPlanMigrateMessage 提示）。
+ */
 export function loadPlanArtefact(cwd: string, planIdOrPath: string): PlanArtefact | undefined {
-  const abs = planIdOrPath.endsWith(".md")
-    ? resolve(cwd, planIdOrPath)
-    : resolve(cwd, planRelativePath(planIdOrPath));
+  const raw = planIdOrPath.split("\\").join("/");
+  if (raw.endsWith(".md") || raw.includes("/")) {
+    if (isFlatLegacyPlanPath(raw)) return undefined;
+    const abs = resolve(cwd, raw);
+    if (!existsSync(abs)) return undefined;
+    // 必须是 …/<planId>/plan.md
+    const rel = relative(cwd, abs).split("\\").join("/");
+    const id = planIdFromSubdirPath(rel) ?? planIdFromSubdirPath(raw);
+    if (!id) return undefined;
+    const md = readFileSync(abs, "utf8");
+    return parsePlanArtefact(md, { path: rel.startsWith(".pi/") ? rel : planRelativePath(id), planId: id });
+  }
+  const abs = resolve(cwd, planRelativePath(planIdOrPath));
   if (!existsSync(abs)) return undefined;
   const md = readFileSync(abs, "utf8");
-  const rel = relative(cwd, abs).split("\\").join("/");
-  return parsePlanArtefact(md, { path: rel, planId: planIdOrPath.replace(/\.md$/, "") });
+  return parsePlanArtefact(md, { path: planRelativePath(planIdOrPath), planId: planIdOrPath });
+}
+
+/** 若 path 为旧平铺，返回迁移提示；否则 undefined。 */
+export function flatPathRejectReason(planPath: string | undefined): string | undefined {
+  if (!planPath) return undefined;
+  if (isFlatLegacyPlanPath(planPath)) {
+    const tip = planPath.split("/").pop()?.replace(/\.md$/, "") ?? undefined;
+    return flatPlanMigrateMessage(tip);
+  }
+  return undefined;
 }
 
 export function savePlanArtefact(cwd: string, doc: PlanArtefact): PlanArtefact {
   ensurePlansDir(cwd);
-  const abs = resolve(cwd, doc.path || planRelativePath(doc.planId));
+  const rel = planRelativePath(doc.planId);
+  const abs = resolve(cwd, rel);
+  mkdirSync(resolve(cwd, planDirRelativePath(doc.planId)), { recursive: true });
   const next: PlanArtefact = {
     ...doc,
-    path: relative(cwd, abs).split("\\").join("/"),
+    path: rel,
     updatedAt: new Date().toISOString(),
   };
   writeFileSync(abs, formatPlanArtefact(next), "utf8");
@@ -62,17 +101,10 @@ function sameTasks(a: PlanArtefact["tasks"], b: PlanArtefact["tasks"]): boolean 
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-function todosFromTasks(tasks: PlanArtefact["tasks"]): PlanTodo[] {
-  return tasks.map((t) => ({
-    text: t.description,
-    done: false,
-  }));
-}
-
 /**
  * 用本轮解析出的分发草稿同步到磁盘产物。
  * 内容有变则 rev+1；首次创建 rev=1。
- * 这是聊天草稿 → 可批准产物的唯一收口，避免两套真相。
+ * 顺带 upsert todos store（不进 md / 不进 sha）。
  */
 export function syncArtefactFromDispatchPlan(
   cwd: string,
@@ -80,9 +112,13 @@ export function syncArtefactFromDispatchPlan(
   plan: DispatchPlan,
   existing?: PlanArtefact | null,
 ): PlanArtefact {
+  if (existing?.path) {
+    const reason = flatPathRejectReason(existing.path);
+    if (reason) throw new Error(reason);
+  }
   const now = new Date().toISOString();
   const planId = existing?.planId || slugifyPlanId(sessionTask);
-  const path = existing?.path || planRelativePath(planId);
+  const path = planRelativePath(planId);
   const scriptParsed = (() => {
     const line = plan.script?.trim() || "plan";
     const name = line.split(/\s+/)[0] || "plan";
@@ -112,24 +148,7 @@ export function syncArtefactFromDispatchPlan(
 
   const rev = !existing ? 1 : contentChanged ? existing.rev + 1 : existing.rev;
 
-  // 待办：已有且描述还能对上的保留勾选；否则按任务重建。
-  let todos: PlanTodo[];
-  if (existing?.todos.length && !contentChanged) {
-    todos = existing.todos;
-  } else if (existing?.todos.length) {
-    const byText = new Map(existing.todos.map((t) => [t.text, t]));
-    todos = tasks.map((t) => {
-      const prev = byText.get(t.description);
-      return prev ? { ...prev } : { text: t.description, done: false };
-    });
-  } else {
-    todos = todosFromTasks(tasks);
-  }
-
   const files = [...(existing?.files ?? [])];
-  for (const todo of todos) {
-    if (todo.fileRef && !files.includes(todo.fileRef)) files.push(todo.fileRef);
-  }
 
   const doc: PlanArtefact = {
     planId,
@@ -145,7 +164,6 @@ export function syncArtefactFromDispatchPlan(
           { title: "Summarize" },
         ],
     design,
-    todos,
     files,
     tasks,
     agentsNote,
@@ -154,24 +172,55 @@ export function syncArtefactFromDispatchPlan(
     path,
   };
   const saved = savePlanArtefact(cwd, doc);
-  // 产物有变（或首次）时重写可审脚本；无变则保留已改过的 `.workflow.js`。
   if (!existing || contentChanged) {
     writeWorkflowScript(cwd, saved.planId, buildScriptFromArtefact(saved));
+  }
+  // 运行态待办：与 Tasks 对齐；失败不阻断契约 sync
+  try {
+    syncTodosFromTasks(cwd, saved.planId, saved.rev, saved.tasks);
+  } catch {
+    // store 损坏时保留契约；面板侧 fail-closed
   }
   return saved;
 }
 
-/** 列出项目下全部规划产物（按 updated 倒序）。 */
+export interface ListPlanArtefactsResult {
+  plans: PlanArtefact[];
+  /** 每次 list 最多一条：发现顶层平铺残留。 */
+  flatWarning?: string;
+}
+
+/** 列出项目下全部规划产物（只认 <id>/plan.md；平铺 warning 不计列表）。 */
 export function listPlanArtefacts(cwd: string): PlanArtefact[] {
+  return listPlanArtefactsDetailed(cwd).plans;
+}
+
+export function listPlanArtefactsDetailed(cwd: string): ListPlanArtefactsResult {
   const dir = plansDir(cwd);
-  if (!existsSync(dir)) return [];
+  if (!existsSync(dir)) return { plans: [] };
   const out: PlanArtefact[] = [];
+  let flatWarning: string | undefined;
   for (const name of readdirSync(dir)) {
-    if (!name.endsWith(".md")) continue;
-    const loaded = loadPlanArtefact(cwd, name.replace(/\.md$/, ""));
-    if (loaded) out.push(loaded);
+    const abs = join(dir, name);
+    let st;
+    try {
+      st = statSync(abs);
+    } catch {
+      continue;
+    }
+    if (st.isDirectory()) {
+      const loaded = loadPlanArtefact(cwd, name);
+      if (loaded) out.push(loaded);
+      continue;
+    }
+    if (name.endsWith(".md")) {
+      flatWarning = `发现旧平铺 .pi/plans/${name}（已忽略）。${flatPlanMigrateMessage(name.replace(/\.md$/, ""))}`;
+    }
   }
-  return out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  return {
+    plans: out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    ...(flatWarning ? { flatWarning } : {}),
+  };
 }
 
 /** 测试用：短随机后缀，避免并行撞名。 */

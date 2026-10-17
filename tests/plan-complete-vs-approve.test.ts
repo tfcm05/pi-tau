@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { parsePlanRefId, syncArtefactFromDispatchPlan } from "../src/plan/artefact/index.js";
 import { registerPlanMode } from "../src/plan/session/register.js";
@@ -224,7 +224,7 @@ test("formatArtefactReadyNotify is headless backup hint", () => {
   const base = formatArtefactReadyNotify({
     planId: "demo",
     rev: 2,
-    path: ".pi/plans/demo.md",
+    path: ".pi/plans/demo/plan.md",
   } as never);
   assert.match(base, /产物已就绪 demo@2/);
   assert.match(base, /备份：/);
@@ -235,7 +235,7 @@ test("formatArtefactReadyNotify is headless backup hint", () => {
     {
       planId: "demo",
       rev: 2,
-      path: ".pi/plans/demo.md",
+      path: ".pi/plans/demo/plan.md",
     } as never,
     { headless: true },
   );

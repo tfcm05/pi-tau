@@ -10,11 +10,13 @@ import { isPlanningArtefactPath, isWriteTool } from "../policy/write.js";
 import { planningPrompt, planRefinePrompt } from "../parse/prompts.js";
 import { needsClarification } from "../artefact/complexity.js";
 import {
+  flatPathRejectReason,
   formatApproveSummary,
   loadPlanArtefact,
-  listPlanArtefacts,
+  listPlanArtefactsDetailed,
   parsePlanRefId,
 } from "../artefact/index.js";
+import { clearYolo } from "../todos/index.js";
 import {
   PLAN_SESSION_ENTRY,
   clearPermissionOnResume,
@@ -81,7 +83,8 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
     ctx: { ui: { setStatus(key: string, value: unknown): void; notify(message: string, type?: "info" | "warning" | "error"): void } },
     notify: string,
   ): void {
-    // COMPLETE / WORKFLOW COMPLETE / /plan exit：销毁会话即关 cascade。
+    // COMPLETE / WORKFLOW COMPLETE / /plan exit：销毁会话即关 cascade；关 yolo（≠ 清 HEADLESS）。
+    if (session?.planId) clearYolo(getCwd(), session.planId);
     session = null;
     persistSession();
     ctx.ui.setStatus("plan-mode", undefined);
@@ -220,7 +223,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
     const plan =
       s.planId && s.planRev != null
         ? `${s.planId}@${s.planRev}${s.planPath ? ` · ${s.planPath}` : ""}${s.savedName ? ` → saved ${s.savedName}` : ""}`
-        : "（尚未绑定 — 先写出 Tasks 或 .pi/plans）";
+        : "（尚未绑定 — 先写出 Tasks 或 .pi/plans/<id>/plan.md）";
     const perm = s.allowPermission
       ? "已放开（仅规划主会话；不影响子代理 TaskPolicy；/plan unlock off 可关）"
       : "限制中（shell 只读 · 写入仅规划产物；/plan unlock on 仅放开规划主会话）";
@@ -241,13 +244,17 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
   }
 
   function formatPlanList(cwd: string): string {
-    const listed = listPlanArtefacts(cwd);
-    if (!listed.length) return "还没有 .pi/plans 产物。\n\n" + formatPlanUsageLine();
+    const { plans: listed, flatWarning } = listPlanArtefactsDetailed(cwd);
+    if (!listed.length) {
+      const empty = "还没有 .pi/plans 产物（仅认 <id>/plan.md）。\n\n" + formatPlanUsageLine();
+      return flatWarning ? flatWarning + "\n\n" + empty : empty;
+    }
     const lines = listed.map((p) => {
       const task = p.task.length > 40 ? p.task.slice(0, 40) + "…" : p.task;
       return `· ${p.planId}@${p.rev}  ${p.path}  ${task}`;
     });
-    return ["计划产物：", ...lines, "", formatPlanUsageLine()].join("\n");
+    const head = flatWarning ? [flatWarning, "", "计划产物："] : ["计划产物："];
+    return [...head, ...lines, "", formatPlanUsageLine()].join("\n");
   }
 
   async function approveFromSlash(ctx: ExtensionCommandContext, refArg?: string): Promise<void> {
@@ -319,6 +326,11 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
         doc = loadPlanArtefact(cwd, refArg);
       }
     } else {
+      const flatReason = flatPathRejectReason(session.planPath);
+      if (flatReason) {
+        ctx.ui.notify(`批准失败（旧平铺路径）：${flatReason}`, "error");
+        return;
+      }
       const id = session.planId;
       if (!id) {
         ctx.ui.notify("还没有绑定产物。先让模型写出 Tasks，或 /plan list 后 /plan approve <id@rev>。", "warning");
@@ -398,7 +410,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
             }
             const doc = loadPlanArtefact(getCwd(), id);
             if (!doc) return ctx.ui.notify(`找不到计划 ${id}`, "warning");
-            await printPlan(formatApproveSummary(doc) + "\n\n" + formatPlanUsageLine());
+            await printPlan(formatApproveSummary(doc, getCwd()) + "\n\n" + formatPlanUsageLine());
             return;
           }
           case "approve":

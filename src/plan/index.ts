@@ -27,8 +27,8 @@ export type {
   PlanArtefact,
   PlanDispatchPackage,
   PlanRef,
-  PlanTodo,
 } from "./artefact/index.js";
+export type { PlanTodoItem, PlanTodoState } from "./todos/index.js";
 export {
   materializePlan,
   syncArtefactFromDispatchPlan,
