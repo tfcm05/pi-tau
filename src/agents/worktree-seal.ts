@@ -82,8 +82,8 @@ export interface RemoveSealedWorktreeOpts {
 export type RemoveSealedResult = { ok: true } | { ok: false; reason: string };
 
 /**
- * 删除当下重跑密封检查（M3）。
- * MF2：先 rename 到密封根内 tombstone（rename 不跟随 symlink），再删 tomb，堵住 lstat→rm TOCTOU。
+ * 删除当下重跑密封检查。
+ * 先 rename 到密封根内 tombstone（rename 不跟随 symlink），再删 tomb，堵住 lstat→rm TOCTOU。
  */
 export async function removeSealedWorktree(opts: RemoveSealedWorktreeOpts): Promise<RemoveSealedResult> {
   const seal = await resolveWorktreeSeal(opts.repoRoot);
@@ -140,7 +140,7 @@ export async function removeSealedWorktree(opts: RemoveSealedWorktreeOpts): Prom
     }
   }
 
-  // MF2：原子迁出词法路径 → 密封内 tomb（若竞态换成 symlink，rename 只搬走链接，兄弟树安全）
+  // 原子迁出词法路径 → 密封内 tomb（若竞态换成 symlink，rename 只搬走链接，兄弟树安全）
   const tomb = join(
     seal.sealReal,
     `.tomb-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`,

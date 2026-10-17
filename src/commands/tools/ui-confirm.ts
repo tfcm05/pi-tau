@@ -7,6 +7,7 @@
  */
 
 import type { CheckpointOptions } from "../../workflow/types.js";
+import { WorkflowError, WorkflowErrorCode } from "../../infra/runtime/errors.js";
 
 /** Pi 对话框三原语共用的可选参数（超时/中止）——不在此重抄一遍形状。 */
 export type UiDialogOptions = { timeout?: number; signal?: AbortSignal };
@@ -15,7 +16,8 @@ export type UiDialogOptions = { timeout?: number; signal?: AbortSignal };
 export interface CheckpointUiContext {
   hasUI?: boolean;
   ui?: {
-    confirm?(title: string, message: string, options?: UiDialogOptions): Promise<boolean>;
+    /** `undefined` = 取消/超时；`true`/`false` 是有效回答（false 不得被 default 顶掉）。 */
+    confirm?(title: string, message: string, options?: UiDialogOptions): Promise<boolean | undefined>;
     input?(title: string, placeholder?: string, options?: UiDialogOptions): Promise<string | undefined>;
     select?(title: string, options: string[], dialogOptions?: UiDialogOptions): Promise<string | undefined>;
   };
@@ -46,8 +48,10 @@ export function createCheckpointConfirm(
       : undefined;
     const useFallbackOrAbort = (why: string): unknown => {
       if (options.default !== undefined) return options.default;
-      throw new Error(
+      throw new WorkflowError(
         `checkpoint "${promptText}" ${why} and no explicit default (fail-closed)`,
+        WorkflowErrorCode.WORKFLOW_ABORTED,
+        { recoverable: false },
       );
     };
     // input/select 没有「正文」位置（标题 + placeholder/选项），所以提问文本只能占用标题；
@@ -70,7 +74,9 @@ export function createCheckpointConfirm(
       }
       default: {
         if (!ui.confirm) return useFallbackOrAbort("lacks ui.confirm");
-        return ui.confirm.call(ui, DIALOG_TITLE, promptText, dialogOptions);
+        const answered = await ui.confirm.call(ui, DIALOG_TITLE, promptText, dialogOptions);
+        // undefined = 取消/超时 → 与 input/select 同路径；boolean false 是有效拒绝。
+        return answered === undefined ? useFallbackOrAbort("was cancelled or timed out") : answered;
       }
     }
   };

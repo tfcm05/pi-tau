@@ -31,7 +31,7 @@ export interface WorktreeCleanupRow {
   deletable: boolean;
   reason?: string;
   selected: boolean;
-  /** 可并 = 可删旁证 + 合法 pi/wf 分支（M1） */
+  /** 可并 = 可删旁证 + 合法 pi/wf 分支 */
   mergeable: boolean;
   mergeBlockReason?: string;
 }
@@ -143,7 +143,7 @@ async function collectOccupiedPaths(
       const real = await normalizePath(kept.path);
       if (real && assertUnderWorktreeSeal(sealReal, real)) occupied.add(real);
     }
-    // L2-N1：他 run 的 persist worktrees[] 也算占用（尚未写 kept 日志的 live 树）
+    // 他 run 的 persist worktrees[] 也算占用（尚未写 kept 日志的 live 树）
     for (const wt of r.worktrees ?? []) {
       if (!wt || wt.kept === false || typeof wt.path !== "string") continue;
       const real = await normalizePath(wt.path);
@@ -280,7 +280,7 @@ export async function listRunWorktrees(ctx: ListRunWorktreesContext): Promise<Li
     );
   }
 
-  // 2) persist（完整阶段）；L2-N2：kept:false 不升 deletable
+  // 2) persist（完整阶段）；kept:false 不升 deletable
   for (const wt of ctx.persistedWorktrees ?? []) {
     if ((wt as { kept?: boolean }).kept === false) continue;
     const real = await normalizePath(wt.path);

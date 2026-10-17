@@ -803,7 +803,7 @@ test("真 AgentSession：customTools 未覆盖 bash/edit/write 时守卫摘除�
 // ---------------------------------------------------------------------------
 
 test("coveredToolNames：不信 baseToolsOverride 键；注册表未包装名剔除", async () => {
-  const root = tmpRoot("p3-m1a-");
+  const root = tmpRoot("p3-surface-a-");
   try {
     const binding = makeBinding(root, makePolicy(root));
     const wrappedRead = wrapToolWithTaskPolicy(fakeTool("read"), { pinnedBinding: binding });
@@ -832,7 +832,7 @@ test("真 session：customTools 无 bash 且 baseToolsOverride 有 bash → crea
     t.skip(`SDK not importable here: ${error instanceof Error ? error.message : error}`);
     return;
   }
-  const root = tmpRoot("p3-m1real-");
+  const root = tmpRoot("p3-surface-real-");
   try {
     const binding = makeBinding(root, makePolicy(root));
     const settingsManager = sdk.SettingsManager.inMemory();
@@ -939,7 +939,7 @@ test("真 session：同名 registerTool 不覆盖已包装 customTools", async (
 });
 
 test("容器根校验：冒号/逗号/过宽/HOME/.git symlink 全拒；.git/.husky 叠只读", () => {
-  const root = tmpRoot("p3-m2-");
+  const root = tmpRoot("p3-sandbox-");
   try {
     mkdirSync(join(root, ".git", "hooks"), { recursive: true });
     mkdirSync(join(root, ".husky"));
@@ -975,8 +975,8 @@ test("容器根校验：冒号/逗号/过宽/HOME/.git symlink 全拒；.git/.hu
 });
 
 test("容器模式：writeRoot 顶层 .git 为 symlink → 装配即拒", () => {
-  const root = tmpRoot("p3-m2-sym-");
-  const other = tmpRoot("p3-m2-sym-t-");
+  const root = tmpRoot("p3-sandbox-sym-");
+  const other = tmpRoot("p3-sandbox-sym-t-");
   try {
     symlinkSync(other, join(root, ".git"));
     const binding = makeBinding(root, makePolicy(root));
@@ -988,7 +988,7 @@ test("容器模式：writeRoot 顶层 .git 为 symlink → 装配即拒", () => 
 });
 
 test("subprocess bash：`cmd &` 攥着 stdout 也不挂 exec，且被清扫", async () => {
-  const root = tmpRoot("p3-m3-bg-");
+  const root = tmpRoot("p3-bg-");
   try {
     const ctx = subprocessCtx(root);
     const t0 = Date.now();
@@ -1009,7 +1009,7 @@ test("subprocess bash：`cmd &` 攥着 stdout 也不挂 exec，且被清扫", as
 });
 
 test("subprocess bash：setsid -f 脱离进程组的后台进程可存活，但 exec 不挂", async (t) => {
-  const root = tmpRoot("p3-m3-setsid-");
+  const root = tmpRoot("p3-setsid-");
   try {
     const have = await runBash(subprocessCtx(root), "command -v setsid >/dev/null && echo yes || echo no", root);
     if (have.out.trim() !== "yes") {
@@ -1036,7 +1036,7 @@ test("subprocess bash：setsid -f 脱离进程组的后台进程可存活，但 
 });
 
 test("subprocess bash：未给 timeout 时用有限默认上限", async () => {
-  const root = tmpRoot("p3-m3-deftimeout-");
+  const root = tmpRoot("p3-deftimeout-");
   try {
     const ctx = createToolSandboxContext({
       mode: "subprocess",

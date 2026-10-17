@@ -201,7 +201,7 @@ test(
 );
 
 test(
-  "T6/MF1：waiting 时任何 forceLive 拒绝",
+  "waiting 时任何 forceLive 拒绝",
   withTempCwd(async (cwd) => {
     const script = `
       export const meta = { name: "hitl", description: "t" };
@@ -338,8 +338,8 @@ test(
   }),
 );
 
-test("T7/MF3：父 forceLive ⇒ 子帧无 journal 重放", async () => {
-  const parentId = "force-mf3";
+test("父 forceLive ⇒ 子帧无 journal 重放", async () => {
+  const parentId = "force-child-no-replay";
   const childScript = `
     export const meta = { name: "child", description: "c" };
     return await agent("child-step");
@@ -376,7 +376,7 @@ test("T7/MF3：父 forceLive ⇒ 子帧无 journal 重放", async () => {
     forceLiveFromIndex: 0,
     forceLiveFromRunId: parentId,
   });
-  assert.ok(live.includes("child-step"), "child must re-run live under MF3-A");
+  assert.ok(live.includes("child-step"), "child must re-run live when parent is forceLive target");
   assert.ok(live.includes("parent-0"));
   assert.ok(live.includes("parent-1"));
 });

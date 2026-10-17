@@ -286,6 +286,60 @@ test("journal 回放命中：不重跑 hostGate", async () => {
   assert.equal(Number(readFileSync(counter, "utf8")), 1, "hostGate must not re-run on journal replay");
 });
 
+test("forceOnReplay：回放时门失败 → HOST_GATE_FAILED，不返回缓存结果", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "dw-hostgate-force-replay-"));
+  const gateFile = join(cwd, "gate-mode.txt");
+  writeFileSync(gateFile, "ok");
+  // 首次成功；回放时改为失败，验证 forceOnReplay 真拦缓存返回
+  const gateCmd = `test "$(cat gate-mode.txt)" = "ok"`;
+  const script = `
+    export const meta = { name: "hg-force-replay", description: "ok" };
+    return await agent("go", {
+      hostGate: { command: ${JSON.stringify(gateCmd)}, forceOnReplay: true },
+      label: "a",
+    });
+  `;
+  const journal = new Map<string, { index: number; runId: string; hash: string; result: unknown }>();
+  const runId = "hostgate-force-replay-run";
+  const first = await runWorkflow(script, {
+    agent: stubAgent("cached-payload"),
+    cwd,
+    persistLogs: false,
+    runId,
+    onAgentJournal: (entry) => {
+      const id = entry.runId ?? runId;
+      journal.set(`${id}:${entry.index}`, {
+        index: entry.index,
+        runId: id,
+        hash: entry.hash,
+        result: entry.result,
+      });
+    },
+  });
+  assert.equal(first.result, "cached-payload");
+  assert.ok(journal.size >= 1);
+
+  writeFileSync(gateFile, "deny");
+  await assert.rejects(
+    () =>
+      runWorkflow(script, {
+        agent: {
+          async run() {
+            throw new Error("runner must not run on journal hit");
+          },
+        },
+        cwd,
+        persistLogs: false,
+        runId,
+        resumeJournal: journal,
+      }),
+    (err: unknown) =>
+      err instanceof WorkflowError &&
+      err.code === WorkflowErrorCode.HOST_GATE_FAILED &&
+      err.recoverable === false,
+  );
+});
+
 test("costBudget 耗尽：COST_BUDGET_EXHAUSTED，第二呼不通", async () => {
   let ran = 0;
   const agent = {

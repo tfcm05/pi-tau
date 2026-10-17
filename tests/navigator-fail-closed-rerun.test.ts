@@ -1,7 +1,7 @@
 /**
- * M6 失败闭环三件套：Studio 滚到失败行；fork 无 confirm fail-closed；
+ * 失败闭环：Studio 滚到失败行；fork 无 confirm fail-closed；
  * /workflows rerun-failed 复用 R 锚点与确认流。
- * 运行：npm run test:unit -- tests/navigator-m6-fail-closed.test.ts
+ * 运行：npm run test:unit -- tests/navigator-fail-closed-rerun.test.ts
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -37,7 +37,7 @@ function entries(): TimelineEntry[] {
   ];
 }
 
-test("M6-1：indexOfFirstFailedAgent 取第一条 error；callId 优先", () => {
+test("indexOfFirstFailedAgent 取第一条 error；callId 优先", () => {
   const tl = entries();
   assert.equal(indexOfFirstFailedAgent(tl), 3);
   assert.equal(indexOfFirstFailedAgent([{ kind: "log", label: "x" }]), -1);
@@ -49,14 +49,14 @@ test("M6-1：indexOfFirstFailedAgent 取第一条 error；callId 优先", () => 
   assert.equal(indexOfFailedTimelineTarget(tl, "runA:999"), 3);
 });
 
-test("M6-2：timelineBodyOffset 计入 denied 双行", () => {
+test("timelineBodyOffset 计入 denied 双行", () => {
   const tl = entries();
   // 0 phase=1, 1 agent=1, 2 denied+cardId=2 → offset to idx 3 = 4
   assert.equal(timelineBodyOffset(tl, 3), 4);
   assert.equal(timelineBodyOffset(tl, 0), 0);
 });
 
-test("M6-3：enterTimeline 可落到失败行 cursor/scroll", () => {
+test("enterTimeline 可落到失败行 cursor/scroll", () => {
   const state = new NavigatorState();
   const tl = entries();
   const idx = indexOfFailedTimelineTarget(tl, "runA:2");
@@ -68,13 +68,13 @@ test("M6-3：enterTimeline 可落到失败行 cursor/scroll", () => {
   assert.equal(state.scroll, 4);
 });
 
-test("M6-4：f 仍映射 forkJournal；与 R 并存", () => {
+test("f 仍映射 forkJournal；与 R 并存", () => {
   assert.deepEqual(keyToAction("f", "runs", "run"), { type: "forkJournal" });
   assert.deepEqual(keyToAction("f", "timeline", "run"), { type: "forkJournal" });
   assert.deepEqual(keyToAction("R", "runs", "run"), { type: "rerunFromFailed" });
 });
 
-test("M6-5：/workflows rerun-failed 无 confirm → 不 resume（fail-closed）", async () => {
+test("/workflows rerun-failed 无 confirm → 不 resume（fail-closed）", async () => {
   let resumed = 0;
   const manager = {
     listRuns: () => [
@@ -115,7 +115,7 @@ test("M6-5：/workflows rerun-failed 无 confirm → 不 resume（fail-closed）
   assert.ok(notifies.some((n) => /无法确认重跑|确认框/.test(n)));
 });
 
-test("M6-6：/workflows rerun-failed aborted → 短路文案，不 resume", async () => {
+test("/workflows rerun-failed aborted → 短路文案，不 resume", async () => {
   let resumed = 0;
   const manager = {
     listRuns: () => [{ runId: "run-ab", status: "aborted", agents: [] }],
@@ -149,7 +149,7 @@ test("M6-6：/workflows rerun-failed aborted → 短路文案，不 resume", asy
   assert.ok(notifies.some((n) => n.includes(ABORTED_RERUN_NOTIFY) || /已中止/.test(n)));
 });
 
-test("M6-7：/workflows rerun-failed + confirm 同意 → resume(forceLiveFrom)", async () => {
+test("/workflows rerun-failed + confirm 同意 → resume(forceLiveFrom)", async () => {
   const calls: unknown[] = [];
   const manager = {
     listRuns: () => [

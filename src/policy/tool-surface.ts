@@ -131,7 +131,7 @@ function surfaceDeniedToolResult(reason: string) {
 export interface SealedSurfaceReport {
   /** 已从 active 列表摘除的工具名（守卫仍是硬闸）。 */
   deactivated: string[];
-  /** 未能做注册表复核的 covered 名（会话无 getToolDefinition，或该名字未注册）；退回按 customTools 名字信任。 */
+  /** 未能做注册表复核的 covered 名（会话无 getToolDefinition，或该名字未注册）；装守卫前会因此抛错。 */
   registryUnconfirmed: string[];
   /** 是否已挂钩 session._beforeToolCall（嵌套 ctx.executeTool）。 */
   nestedHooked: boolean;

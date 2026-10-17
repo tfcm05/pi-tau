@@ -56,7 +56,7 @@ await checkpoint("Branch name?", { kind: "input", default: "" }); // explicit de
 await checkpoint("Target?", { kind: "select", choices: ["staging", "prod"], default: "staging" });
 ```
 
-- `kind` picks the dialog: `confirm` (default), `input` (free text), `select` (one of `choices`). Headless default is `"abort"`; cancel / timeout / missing primitive / empty `choices` use explicit `default` or abort — never silent `true`. Prefer setting `default` when a headless or dismissible path must continue.
+- `kind` picks the dialog: `confirm` (default), `input` (free text), `select` (one of `choices`). Headless default is `"abort"`; cancel / timeout / missing primitive / empty `choices` use explicit `default` or abort — never silent `true`. For `confirm`, `false` is a real decline (not cancel); dismiss/timeout without `default` aborts. Prefer setting `default` when a headless or dismissible path must continue.
 - Consumes one agent slot and no tokens
 
 ### Durable checkpoints (controller-attached responses)

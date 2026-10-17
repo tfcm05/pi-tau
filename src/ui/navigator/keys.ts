@@ -129,7 +129,7 @@ export function keyToAction(keyId: string | undefined, kind: ViewKind, itemKind?
       return { type: "openSealedPolicy" };
     case "H":
     case "shift+h":
-      // M8：清除未结算 HITL（≠ R forceLive / ≠ r 重启）；门闩在 open.ts
+      // 清除未结算 HITL（≠ R forceLive / ≠ r 重启）；门闩在 open.ts
       if (kind === "savedDetail" || itemKind === "saved") return { type: "none" };
       if (kind === "runs" || kind === "phases" || kind === "agents" || kind === "detail" || kind === "timeline") {
         return { type: "resetCheckpoint" };

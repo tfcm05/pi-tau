@@ -1,5 +1,5 @@
 /**
- * M1 worktree 轻量合并面板（设计 v1.1.2 §5 + §8 T14–T18）
+ * worktree 轻量合并面板（设计 v1.1.2 §5 + §8 T14–T18）
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -31,7 +31,7 @@ function git(repo: string, ...args: string[]) {
 }
 
 function initRepo(): string {
-  const repo = mkdtempSync(join(tmpdir(), "pi-m1-"));
+  const repo = mkdtempSync(join(tmpdir(), "pi-wt-merge-"));
   git(repo, "init", "-q");
   git(repo, "config", "user.email", "t@t.t");
   git(repo, "config", "user.name", "t");
