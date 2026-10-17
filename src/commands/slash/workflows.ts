@@ -1,6 +1,7 @@
 /**
- * `/workflows` 斜杠命令：列出、查看和控制后台 workflow 运行。
- * 与扩展里唯一的 WorkflowManager 共用，后台运行可在这里查看和操作。
+ * `/workflows` 斜杠命令：执行与运维层——列出、查看和控制已有 workflow 运行；
+ * save / 按名跑走 saved 路径。新开编排请用 `/plan`（不提供内联开跑旁路）。
+ * 与扩展里唯一的 WorkflowManager 共用。
  */
 
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
@@ -157,7 +158,7 @@ export function registerWorkflowCommands(
 
   pi.registerCommand("workflows", {
     description:
-      "管理工作流运行：无参数打开导航器；status/stop/pause/resume/rerun-failed <id>｜reset-checkpoint <id> <checkpointId>｜rm <id>｜save <name> [runId]｜docker-sandboxes [prune]（列表只读；prune 需确认）｜capsules",
+      "执行与运维层：无参数打开导航器；管控已有 run（status/stop/pause/resume/rerun*/reset-checkpoint/signal/rm）；save 入库；按名跑见 saved 斜杠。新开编排请用 /plan。docker-sandboxes [prune]｜capsules",
     async handler(args: string, ctx: ExtensionCommandContext) {
       const manager = getManager();
       const parts = args.trim().split(/\s+/).filter(Boolean);
@@ -185,7 +186,7 @@ export function registerWorkflowCommands(
           }
           const runs = manager.listRuns();
           if (!runs.length) {
-            await print("还没有 workflow 运行。可用 /deep-research、/plan 批准后的分发，或 workflow 工具（background: true）启动。");
+            await print("还没有 workflow 运行。请用 /plan 编写并批准后分发，或 /workflows save 后按名 / 已有 saved 斜杠 / /deep-research 启动。");
             return;
           }
           await print(["workflow 运行：", ...runs.map(summarizeRun), "", USAGE].join("\n"));

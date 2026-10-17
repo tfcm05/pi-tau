@@ -7,7 +7,7 @@ metadata:
 
 # workflow patterns
 
-Set the `workflow` tool's `name` and pass `args` (omit `script`). The same names are slash commands: `/deep-research` and `/plan <task>`.
+Set the `workflow` tool's `name` and pass `args` (omit `script`). The same names are slash commands: `/deep-research` and `/plan <task>`. Layers: `/plan` authors; `workflow` executes (by name / resume / approved dispatch); saved is the named path. With UI, inline `script` on the tool is rejected — use `/plan` or save then `name`.
 
 A saved workflow wins over a built-in with the same name. Lookup order is project, then user:
 

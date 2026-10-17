@@ -12,7 +12,9 @@
 
 主会话只允许写规划产物（agentType、saved 脚本、`.pi/plans`）；源码改动由分发后的子代理完成。多轮级联仍留在规划模式内；`[PLAN COMPLETE]` 结束规划阶段，整段收工用 `[WORKFLOW COMPLETE]`。
 
-进入用 `/plan <任务>`；直接敲 `/plan` 看子命令（`status` / `list` / `show` / `approve` / `unlock` / `exit`）。`unlock` 仅放开**规划主会话**的 bash/写入限制（不传给分发子代理）。正文里出现 plan 不会进入。`/deep-research` 与 `workflow` 工具是另外的入口。
+进入用 `/plan <任务>`；直接敲 `/plan` 看子命令（`status` / `list` / `show` / `approve` / `unlock` / `exit`）。`unlock` 仅放开**规划主会话**的 bash/写入限制（不传给分发子代理）。正文里出现 plan 不会进入。
+
+**三层：** `/plan` = 编写与修改；`workflow`（批准后分发 / 按名 / resume）= 执行层；`saved`（`/workflows save`、按名斜杠、builtin）= 另径。有 UI 时不可经 `workflow` tool 内联 `script` 直跑——先 `/plan` 批准，或先 save 再按名。`/workflows` 只管执行与运维，新开编排用 `/plan`。`/deep-research` 仍是 builtin 斜杠。
 
 ## 工作原理
 
@@ -83,7 +85,7 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    A["workflow 工具<br/>（script / saved 名 / 内置名）"] --> B["parseWorkflowScript<br/>静态解析 meta 与调用"]
+    A["workflow 执行层<br/>（name / resume；内联仅无头）"] --> B["parseWorkflowScript<br/>静态解析 meta 与调用"]
     B --> M["WorkflowManager<br/>生命周期 · 预算 · 租约 · 暂停/恢复"]
     M --> C["runWorkflow<br/>vm 沙箱"]
     C -->|"agent()"| E["WorkflowAgent<br/>隔离子会话 + 模型路由"]
@@ -175,7 +177,7 @@ Pi 可以直接用 `workflow_control` 工具管理后台运行，而不必让你
 
 | 命令 | 用途 |
 | --- | --- |
-| `/workflows` | 打开运行导航器 |
+| `/workflows` | 执行/运维导航器（新开编排用 `/plan`） |
 | `/workflows status <id>` | 观察一次运行，完成时打印其结果 |
 | `/workflows pause\|resume\|stop\|rm <id>` | 控制一次运行 |
 | `/workflows signal <id> <name> [json]` | 向运行中/暂停的 run 投递 DW 进程内信号（唤醒 `waitForSignal`；**不是** Pi `waitForEvent`） |

@@ -5,6 +5,9 @@
 进 `/workflows` 导航器与任务面板，结果由 `installResultDelivery` 回传对话；在处理器里
 `await` 一次完整运行会阻塞整个会话，这是本目录的第一纪律。
 
+`/workflows` 定位为**执行与运维层**（已有 run / saved / builtin）；新开编排脚本走 `/plan`，
+不提供内联正文开跑子命令。
+
 ## 文件分工
 
 | 文件 | 职责 |
