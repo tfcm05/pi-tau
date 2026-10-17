@@ -99,18 +99,17 @@ function contentOf(message: { content?: unknown }): string {
     .join("\n");
 }
 
-/** idle 上下文不得再含可执行规划格式（OFF 中和卡除外）。 */
+/** 与 context PLAN_FORMAT_RE 同形（sectionOf / NEXT_SECTION）；OFF 卡除外。 */
+const IDLE_PLAN_FORMAT_RE =
+  /(?:^|\n)\s*(?:\[PLAN(?!\s+MODE\s+OFF)\b|\*{0,2}(?:Tasks|Agents|Script|Design):\*{0,2}|Plan mode:)/i;
+
 function assertIdleFreeOfPlanContracts(idle: Array<{ role: string; customType?: string; content?: unknown }>) {
   for (const message of idle) {
     const text = contentOf(message);
     if (message.role === "custom" && message.customType === "plan-mode-end" && /PLAN MODE OFF/.test(text)) {
       continue;
     }
-    assert.doesNotMatch(text, /(?:^|\n)\s*Tasks:/);
-    assert.doesNotMatch(text, /(?:^|\n)\s*Agents:/);
-    assert.doesNotMatch(text, /(?:^|\n)\s*Script:/);
-    assert.doesNotMatch(text, /(?:^|\n)\s*Plan mode:/);
-    assert.doesNotMatch(text, /(?:^|\n)\s*\[PLAN(?!\s+MODE\s+OFF)\b/);
+    assert.doesNotMatch(text, IDLE_PLAN_FORMAT_RE);
   }
 }
 
@@ -171,6 +170,27 @@ test("不在规划时仅正文残留也 stub 并附 OFF", () => {
   assert.equal(idle[3]?.role, "custom");
   assert.equal("customType" in idle[3]! ? idle[3].customType : undefined, "plan-mode-end");
   assertIdleFreeOfPlanContracts(idle);
+});
+
+
+test("idle stub 覆盖 **Tasks:** / tasks: / *Agents:* 等 sectionOf 形", () => {
+  const fixtures = [
+    "**Tasks:**\n1. bold",
+    "tasks:\n1. lower",
+    "*Agents:*\n- note",
+    "**Script:** plan",
+    "DESIGN:\napproach",
+    "Plan mode: writes limited",
+    "plan mode: shell restricted",
+  ];
+  for (const body of fixtures) {
+    const idle = shapePlanContext([{ role: "assistant", content: body }], null);
+    assert.equal(idle.length, 2, body);
+    assert.match(contentOf(idle[0]!), /redacted/, body);
+    assert.doesNotMatch(contentOf(idle[0]!), IDLE_PLAN_FORMAT_RE, body);
+    assert.equal("customType" in idle[1]! ? idle[1].customType : undefined, "plan-mode-end", body);
+    assertIdleFreeOfPlanContracts(idle);
+  }
 });
 
 test("从未进过规划时不附中和卡", () => {

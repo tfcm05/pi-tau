@@ -36,9 +36,9 @@ const STALE_WHILE_ACTIVE = new Set([
   "plan-mode-confirm",
 ]);
 
-/** 行首规划格式契约；`[PLAN MODE OFF]` 故意不命中。 */
+/** 与 parse.ts sectionOf / NEXT_SECTION 对齐：*{0,2} 标题、大小写不敏感；`[PLAN MODE OFF]` 不命中。 */
 const PLAN_FORMAT_RE =
-  /(?:^|\n)\s*(?:\[PLAN(?!\s+MODE\s+OFF)\b|Tasks:|Agents:|Script:|Plan mode:)/;
+  /(?:^|\n)\s*(?:\[PLAN(?!\s+MODE\s+OFF)\b|\*{0,2}(?:Tasks|Agents|Script|Design):\*{0,2}|Plan mode:)/i;
 
 const PLAN_REDACTED = "[redacted: prior /plan turn — no longer in effect]";
 
