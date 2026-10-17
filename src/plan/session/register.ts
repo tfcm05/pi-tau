@@ -1,5 +1,5 @@
 /**
- * 规划模式注册：会话生命周期、命令、tool hook、分发触发。
+ * 规划模式注册：会话生命周期、命令、tool hook、批准后的分发触发。
  */
 
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -25,7 +25,7 @@ import {
 } from "./persist.js";
 import { shapePlanContext } from "./context.js";
 import { startPlanDispatch } from "./dispatch.js";
-import { runPlanTurn } from "./turn.js";
+import { runExplicitApproveFlow, runPlanTurn } from "./turn.js";
 import {
   PLAN_COMMAND_ARGUMENT_HINT,
   planSlashListDescription,
@@ -42,9 +42,10 @@ export interface PlanModeOptions {
   getStorage: () => WorkflowStorage | undefined;
 }
 
-// 计划会话是持续的规划-分发循环：/plan <任务> 进入，子命令见 slash.ts；
-// 逐轮分发工作流并根据回传结果继续规划，直至模型输出 [PLAN COMPLETE]
-// 或 /plan exit 退出。状态经 plan-session custom entry 持久化，session_start 时恢复。
+// 计划会话：编写 与 批准分发 分阶段。/plan <任务> 进入，子命令见 slash.ts；
+// 每次 Tasks/revise sync 后有 UI 再弹批准框（主路径；可 stay/revise 继续多轮）。
+// /plan approve 仅为备份。 [PLAN COMPLETE]=结束规划阶段；[WORKFLOW COMPLETE]=整段收工（均须无待批 Tasks）。
+// 状态经 plan-session custom entry 持久化，session_start 时恢复。
 type PlanSession = PlanSessionState;
 
 export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): void {
@@ -80,6 +81,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
     ctx: { ui: { setStatus(key: string, value: unknown): void; notify(message: string, type?: "info" | "warning" | "error"): void } },
     notify: string,
   ): void {
+    // COMPLETE / WORKFLOW COMPLETE / /plan exit：销毁会话即关 cascade。
     session = null;
     persistSession();
     ctx.ui.setStatus("plan-mode", undefined);
@@ -230,7 +232,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
       `  产物：${plan}`,
       `  澄清：${s.clarified ? "是" : "否（复杂任务请先 ASK/CHOOSE）"}`,
       `  权限：${perm}`,
-      `  轮次：${s.round}${s.cascade ? " · 级联分发开" : ""}`,
+      `  轮次：${s.round}${s.cascade ? " · 级联开（再弹批准）" : ""}`,
       `  进行中：${run}`,
       `  可重跑：${fail}`,
       "",
@@ -249,12 +251,58 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
   }
 
   async function approveFromSlash(ctx: ExtensionCommandContext, refArg?: string): Promise<void> {
+    const cwd = getCwd();
+
+    // MF4：模式外强制显式 id@rev；不进规划、不 persist。
     if (!session) {
-      ctx.ui.notify("当前不在规划模式。先 /plan <任务>，或看 /plan help。", "warning");
+      const parsed = refArg ? parsePlanRefId(refArg) : undefined;
+      if (!parsed) {
+        ctx.ui.notify(
+          "当前不在规划模式。批准须带显式引用：/plan approve <id@rev>。",
+          "warning",
+        );
+        return;
+      }
+      const doc = loadPlanArtefact(cwd, parsed.planId);
+      if (!doc) {
+        ctx.ui.notify(`找不到计划 ${parsed.planId}`, "warning");
+        return;
+      }
+      if (doc.rev !== parsed.rev) {
+        ctx.ui.notify(
+          `磁盘上是 ${doc.planId}@${doc.rev}，不是你指定的 @${parsed.rev}。请按当前 rev 再批。`,
+          "warning",
+        );
+        return;
+      }
+      const ephemeral: PlanSession = {
+        task: doc.task || doc.planId,
+        cascade: false,
+        round: 0,
+        allowPermission: false,
+        clarified: true,
+        planId: doc.planId,
+        planPath: doc.path,
+        planRev: doc.rev,
+      };
+      await startPlanDispatch(
+        {
+          getManager,
+          getCwd,
+          getStorage: options.getStorage,
+          persistSession: () => {
+            /* 模式外瞬时会话：不落 plan-session */
+          },
+        },
+        ctx,
+        ephemeral,
+        doc,
+        { issuer: "user-approve" },
+      );
       return;
     }
-    const active = session;
-    const cwd = getCwd();
+
+    // 模式内备份：可无 ref（用绑定）或显式 id@rev。
     let doc = undefined as ReturnType<typeof loadPlanArtefact>;
     if (refArg) {
       const parsed = parsePlanRefId(refArg);
@@ -271,7 +319,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
         doc = loadPlanArtefact(cwd, refArg);
       }
     } else {
-      const id = active.planId;
+      const id = session.planId;
       if (!id) {
         ctx.ui.notify("还没有绑定产物。先让模型写出 Tasks，或 /plan list 后 /plan approve <id@rev>。", "warning");
         return;
@@ -282,9 +330,10 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
       ctx.ui.notify(refArg ? `找不到计划 ${refArg}` : "找不到当前绑定的计划文件。", "warning");
       return;
     }
-    if (active.activeRunId) {
+
+    if (session.activeRunId) {
       const manager = getManager();
-      const runId = active.activeRunId;
+      const runId = session.activeRunId;
       const status =
         manager.getRun(runId)?.status ??
         manager.listRuns().find((run) => run.runId === runId)?.status;
@@ -293,12 +342,14 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
         return;
       }
     }
-    await startPlanDispatch(
-      { getManager, getCwd, getStorage: options.getStorage, persistSession },
-      ctx,
-      active,
-      doc,
-    );
+
+    await runExplicitApproveFlow(ctx, session, doc, {
+      pi,
+      getManager,
+      getCwd,
+      getStorage: options.getStorage,
+      persistSession,
+    });
   }
 
   // argumentHint：pi-tui SlashCommand / 内置命令官方字段；扩展 RegisteredCommand 类型未声明，
@@ -393,7 +444,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
       if (!isSafeCommand(command)) {
         return {
           block: true,
-          reason: `Plan mode: shell is restricted to read-only commands (this command was blocked). Output Tasks/Agents/Script for dispatch, or output [PLAN COMPLETE] to end planning.\nCommand: ${command}`,
+          reason: `Plan mode: shell read-only — blocked. See /plan help.\nCommand: ${command}`,
         };
       }
       return;
@@ -403,7 +454,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
       if (!isPlanningArtefactPath(path, getCwd())) {
         return {
           block: true,
-          reason: `Plan mode: writes are limited to planning artefacts (.pi/agents/*.md, ~/.pi/agent/agents/*.md, saved scripts *.json, .pi/plans/*.md, .pi/plans/**/*.workflow.js). Source-code changes are done by sub-agents at dispatch time.\nPath: ${path}`,
+          reason: `Plan mode: writes limited to planning artefacts — blocked. See /plan help.\nPath: ${path}`,
         };
       }
     }
