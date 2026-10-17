@@ -70,7 +70,7 @@ test("选择框取消留在规划模式", () => {
   assert.equal(classifyDispatchChoice(undefined), "stay");
   assert.equal(classifyDispatchChoice("留在规划模式"), "stay");
   assert.equal(classifyDispatchChoice("立即分发（本轮）"), "dispatch");
-  assert.equal(classifyDispatchChoice("自动级联分发（后续轮次直接分发）"), "cascade");
+  assert.equal(classifyDispatchChoice("级联（结果回传后继续规划并再弹批准）"), "cascade");
   assert.equal(classifyDispatchChoice("修改计划"), "revise");
 });
 
@@ -155,7 +155,7 @@ test("不在规划时仅正文残留也 stub 并附 OFF", () => {
       content: [
         {
           type: "text",
-          text: "Plan mode: shell is restricted. Output Tasks/Agents/Script for dispatch.",
+          text: "Plan mode: shell is restricted. Output Tasks/Agents/Script to author the plan (approve later to dispatch).",
         },
       ],
     },

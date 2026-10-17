@@ -57,7 +57,9 @@ test("non-reserved first word starts planning with the full task string", () => 
 
 test("catalog is the single source for help rows", () => {
   const help = formatPlanHelp();
-  assert.match(help, /规划分发/);
+  assert.match(help, /规划 —/);
+  assert.match(help, /\/plan approve 为备份/);
+  assert.doesNotMatch(help, /每次产物更新后/);
   assert.match(help, /\/plan <任务>/);
   for (const spec of PLAN_SUBCOMMANDS) {
     if (spec.name === "help") continue;
@@ -72,8 +74,8 @@ test("catalog is the single source for help rows", () => {
 test("slash list uses concise description + official argumentHint shape", () => {
   assert.match(PLAN_COMMAND_ARGUMENT_HINT, /unlock \[on\|off\]/);
   assert.match(PLAN_COMMAND_ARGUMENT_HINT, /<任务>/);
-  assert.equal(PLAN_COMMAND_DESCRIPTION, "规划分发");
-  assert.equal(planSlashListDescription(), `规划分发 ${PLAN_COMMAND_ARGUMENT_HINT}`);
+  assert.equal(PLAN_COMMAND_DESCRIPTION, "规划");
+  assert.equal(planSlashListDescription(), `规划 ${PLAN_COMMAND_ARGUMENT_HINT}`);
   // 一行速查复用同一 hint，避免与输入时说明两套文案
   assert.match(formatPlanUsageLine(), /unlock \[on\|off\]/);
   assert.ok(!formatPlanUsageLine().includes("无参数看子命令"));

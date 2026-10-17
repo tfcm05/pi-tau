@@ -79,6 +79,16 @@ test("planStateText mentions handoff and session-only permission", () => {
   assert.match(text, /materialize saved/i);
   assert.match(text, /this session only/i);
   assert.match(text, /authoring \+ approve/i);
+  assert.match(text, /never after first authoring/i);
+  assert.match(text, /stay\/revise/i);
+  assert.match(text, /UI approve each Tasks sync/i);
+  assert.match(text, /backup/i);
+  assert.match(text, /WORKFLOW COMPLETE/);
+  assert.match(text, /planning stage/i);
+  assert.match(text, /outside plan mode/i);
+  assert.match(text, /Help: \/plan/);
+  // 短卡：不复述 /plan help 长合同
+  assert.doesNotMatch(text, /Inspect: \/plan status/);
 });
 
 test("classifyDispatchChoice recognizes approve planId@rev", () => {

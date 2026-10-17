@@ -8,7 +8,7 @@
 | 文件 | 职责 |
 |---|---|
 | `parse.ts` | `sectionOf` 按 `*Header:*` 取段，段尾停在 Tasks/Agents/Script/Design；`extractTasks` 抽出 `[agentType:]` / `[constraints:]`；`extractDispatchPlan` 取 `Agents:` / `Script:`（`agentsNote` 随共享上下文下发）；`extractPlanInteraction` 取独占行 `[PLAN ASK]` / `[PLAN CHOOSE]` |
-| `prompts.ts` | `planningPrompt(task)` 规划提示词（约定 Tasks / Agents / Script 与 `[PLAN ASK\|CHOOSE\|COMPLETE]`）；`planRefinePrompt()` 分发结果回传后的继续规划提示 |
+| `prompts.ts` | `planningPrompt(task)` 规划提示词（约定 Tasks / Agents / Script 与 `[PLAN ASK\|CHOOSE\|COMPLETE]` / `[WORKFLOW COMPLETE]`）；`planRefinePrompt()` 分发结果回传后的继续规划提示 |
 | `dispatch.ts` | `parseScriptLine` 解析 `Script: name {json}`（JSON 无效则回退无参）；`buildDispatchArgs` 先按脚本名给默认（`deep-research` 取 `{ question }`，其余取 `{ tasks, context }`），显式 JSON 只覆盖同名键 |
 
 ## 解析流程

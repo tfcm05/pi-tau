@@ -211,7 +211,7 @@ export function formatPlanRefId(planId: string, rev: number): string {
 }
 
 export function parsePlanRefId(label: string): { planId: string; rev: number } | undefined {
-  const m = label.trim().match(/^([A-Za-z0-9][A-Za-z0-9._-]*)@(\d+)$/);
+  const m = label.trim().match(/^([\p{L}\p{N}][\p{L}\p{N}._-]*)@(\d+)$/u);
   if (!m) return undefined;
   return { planId: m[1], rev: Number(m[2]) };
 }
