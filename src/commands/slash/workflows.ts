@@ -24,7 +24,7 @@ import {
   resolveFailedForceLiveTarget,
   rerunFromFailedGate,
 } from "../../ui/navigator/fail-target.js";
-import { listDockerSandboxContainers } from "../../policy/docker-diagnose.js";
+import { listDockerSandboxContainers, pruneDockerSandboxContainers } from "../../policy/docker-diagnose.js";
 import { findOrphanCapsuleIds } from "../../policy/capsule.js";
 import { capsulesDir } from "../../policy/paths.js";
 
@@ -38,7 +38,7 @@ const STATUS_ICON: Record<string, string> = {
 };
 
 const USAGE =
-  "用法：/workflows [list] | status <id> | watch <id> | stop <id> | pause <id> | resume <id> | rerun <id> <callId|checkpoint:<id>> | rerun-failed <id> | reset-checkpoint <id> <checkpointId> | signal <id> <name> [json] | rm <id> | save <name> [runId] | docker-sandboxes | capsules";
+  "用法：/workflows [list] | status <id> | watch <id> | stop <id> | pause <id> | resume <id> | rerun <id> <callId|checkpoint:<id>> | rerun-failed <id> | reset-checkpoint <id> <checkpointId> | signal <id> <name> [json] | rm <id> | save <name> [runId] | docker-sandboxes [prune] | capsules";
 
 
 function summarizeRun(run: PersistedRunState): string {
@@ -157,7 +157,7 @@ export function registerWorkflowCommands(
 
   pi.registerCommand("workflows", {
     description:
-      "管理工作流运行：无参数打开导航器；status/stop/pause/resume/rerun-failed <id>｜reset-checkpoint <id> <checkpointId>｜rm <id>｜save <name> [runId]｜docker-sandboxes｜capsules（均只读）",
+      "管理工作流运行：无参数打开导航器；status/stop/pause/resume/rerun-failed <id>｜reset-checkpoint <id> <checkpointId>｜rm <id>｜save <name> [runId]｜docker-sandboxes [prune]｜capsules（列表只读；prune 需确认）",
     async handler(args: string, ctx: ExtensionCommandContext) {
       const manager = getManager();
       const parts = args.trim().split(/\s+/).filter(Boolean);
@@ -465,7 +465,40 @@ export function registerWorkflowCommands(
         }
 
         case "docker-sandboxes": {
-          // L-M4：只读列 dw-tool-sandbox；零删除键
+          // L-M4：默认只读；`prune` 须 ui.confirm，无 UI → fail-closed
+          if (id === "prune") {
+            if (typeof ctx.ui.confirm !== "function") {
+              ctx.ui.notify("docker-sandboxes prune 需要可交互确认（无 UI 不删）", "warning");
+              return;
+            }
+            const ok = Boolean(
+              await ctx.ui.confirm(
+                "清理 docker sandbox",
+                "删除所有带 label=dw-tool-sandbox 的容器？不可恢复。",
+              ),
+            );
+            if (!ok) {
+              ctx.ui.notify("已取消 prune", "info");
+              return;
+            }
+            const pruned = await pruneDockerSandboxContainers({ confirmed: true });
+            if (!pruned.ok) {
+              ctx.ui.notify(`prune 失败（${pruned.reason}）：${pruned.detail}`, "warning");
+              return;
+            }
+            await print(
+              [
+                `已删除 ${pruned.removed.length} 个容器` +
+                  (pruned.skipped.length ? ` · 跳过 ${pruned.skipped.length}` : ""),
+                ...(pruned.removed.length ? ["已删：", ...pruned.removed.map((n) => `  ${n}`)] : []),
+                ...(pruned.skipped.length ? ["跳过：", ...pruned.skipped.map((n) => `  ${n}`)] : []),
+                pruned.detail && !pruned.removed.length ? pruned.detail : "",
+              ]
+                .filter(Boolean)
+                .join("\n"),
+            );
+            return;
+          }
           const result = await listDockerSandboxContainers();
           if (!result.ok) {
             const hint =
@@ -478,8 +511,8 @@ export function registerWorkflowCommands(
             return;
           }
           const header = result.empty
-            ? "无带 label=dw-tool-sandbox 的容器（只读诊断；正常清理仍按容器名）"
-            : "dw-tool-sandbox 容器（只读；勿按 label 批量 rm）：";
+            ? "无带 label=dw-tool-sandbox 的容器（只读；清理：/workflows docker-sandboxes prune）"
+            : "dw-tool-sandbox 容器（只读列表；清理：/workflows docker-sandboxes prune）：";
           await print([header, result.output].join("\n"));
           return;
         }

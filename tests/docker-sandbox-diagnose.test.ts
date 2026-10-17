@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EventEmitter } from "node:events";
-import { listDockerSandboxContainers } from "../src/policy/docker-diagnose.js";
+import { listDockerSandboxContainers, pruneDockerSandboxContainers } from "../src/policy/docker-diagnose.js";
 
 function fakeSpawn(opts: { code?: number; stdout?: string; stderr?: string; error?: Error }) {
   return ((_cmd: string, _args: string[]) => {
@@ -54,4 +54,18 @@ test("docker unavailable → ok:false (no throw)", async () => {
   });
   assert.equal(result.ok, false);
   if (!result.ok) assert.equal(result.reason, "docker-unavailable");
+});
+
+test("pruneDockerSandboxContainers：未 confirmed → fail-closed，不调 docker", async () => {
+  let spawned = 0;
+  const result = await pruneDockerSandboxContainers({
+    confirmed: false,
+    spawnFn: ((..._args: unknown[]) => {
+      spawned++;
+      throw new Error("should not spawn");
+    }) as typeof import("node:child_process").spawn,
+  });
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.reason, "not-confirmed");
+  assert.equal(spawned, 0);
 });

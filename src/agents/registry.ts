@@ -171,8 +171,14 @@ function readDefsFromDir(dir: string, source: "project" | "user"): AgentDefiniti
     try {
       const def = parseAgentDefinition(readFileSync(join(dir, file), "utf-8"), source, file);
       if (def) defs.push(def);
-    } catch {
+      else {
+        console.warn(`[workflow] agentType 跳过无效定义：${join(dir, file)}（${source}）`);
+      }
+    } catch (error) {
       // 跳过不可读/无效的文件，绝不让单个坏文件破坏注册表。
+      console.warn(
+        `[workflow] agentType 加载失败：${join(dir, file)}（${source}）：${error instanceof Error ? error.message : error}`,
+      );
     }
   }
   return defs;
