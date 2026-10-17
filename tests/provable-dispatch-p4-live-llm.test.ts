@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join , dirname} from "node:path";
 import test from "node:test";
 import { WorkflowAgent } from "../src/agents/agent/index.js";
 import { ensureFallbackRegistry, listAvailableModels } from "../src/infra/models/registry.js";
@@ -42,8 +42,8 @@ function envSaysLive(): boolean {
 }
 
 function materializeReadProbe(cwd: string) {
-  const path = ".pi/plans/p4-live.md";
-  mkdirSync(join(cwd, ".pi/plans"), { recursive: true });
+  const path = ".pi/plans/p4-live/plan.md";
+  mkdirSync(dirname(join(cwd, path)), { recursive: true });
   const doc = parsePlanArtefact(
     formatPlanArtefact({
       planId: "p4-live",
@@ -54,7 +54,6 @@ function materializeReadProbe(cwd: string) {
       budget: {},
       phases: [],
       design: "live llm deny+allow",
-      todos: [],
       files: [],
       tasks: [{ description: "read ok.txt only", label: "Task-1" }],
       agentsNote: "",

@@ -12,7 +12,7 @@
 | 文件 | 职责 |
 |---|---|
 | `bash.ts` | `isSafeCommand` 默认拒绝：先剥包装，再拆分段；每段须不匹配破坏性模式且命中 SAFE。`curl`/`wget` 额外走 `planNetworkFetchAllowed`：目标须为公网 `http`/`https` 字面量（与 `infra/net/public-url` 对齐），拒绝 `file://`、localhost、私网/链路本地/CGNAT/ULA 字面 IP；**不做 DNS**（钩子是同步的）。`isBashLikeTool` 识别 bash 类工具名 |
-| `write.ts` | `isWriteTool` 识别写类工具；`isPlanningArtefactPath` 只放行规划产物：`.pi/agents/*.md`、`~/.pi/agent/agents/*.md`、已存脚本 `*.json`、`.pi/plans/*.md`、`.pi/plans/**/*.workflow.js` |
+| `write.ts` | `isWriteTool` 识别写类工具；`isPlanningArtefactPath` 只放行规划产物：`.pi/agents/*.md`、`~/.pi/agent/agents/*.md`、已存脚本 `*.json`、`.pi/plans/<id>/plan.md` / `workflow.js` / `todos.json`（拒平铺） |
 
 ## 判定流程
 
@@ -25,7 +25,7 @@ tool_call 钩子（session/register.ts；allowPermission 时整体跳过）
    │
    └─ 写类工具？──▶ isPlanningArtefactPath
          仅放行 .pi/agents/*.md、~/.pi/agent/agents/*.md、
-         已存脚本 *.json、.pi/plans/*.md、.pi/plans/**/*.workflow.js ──▶ 否则阻断
+         已存脚本 *.json、.pi/plans/<id>/plan.md|workflow.js|todos.json ──▶ 否则阻断
 ```
 
 `DESTRUCTIVE_PATTERNS` 的后半段是「SAFE 会放行、但选项会写盘或执行」的补丁：
