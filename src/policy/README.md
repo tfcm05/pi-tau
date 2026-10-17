@@ -44,7 +44,7 @@ P3/P4：工具面守卫（顶层 `beforeToolCall`、嵌套 `_beforeToolCall`、�
 | 形态 | 说明 |
 | --- | --- |
 | shell **别名** | 例如把危险命令起别名后再 `-c`；静态闸看不到别名展开 |
-| 名单外的解释器 | 如 `mksh` / `yash`（未列入 `bash|sh|zsh|dash|ash|ksh`） |
+| 名单外的解释器 | 未列入 `bash|sh|zsh|dash|ash|ksh|mksh|yash` 的壳（如 `fish`） |
 | 无空格粘连 | 常见空格分隔的 `command bash -c` 已命中；`commandbash` 这类粘连仍属静态闸上限 |
 | 纯 glob / 编码替身未落进已抽 token | 例如复杂 printf 编码，视具体串而定 |
 
