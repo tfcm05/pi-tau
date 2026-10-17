@@ -3,7 +3,7 @@
 import { needsClarification } from "../artefact/complexity.js";
 
 /**
- * 分发结果回传后：还有任务就继续写 Tasks（级联下可再自动批）；
+ * 分发结果回传后：还有任务就继续写 Tasks（级联=再弹批准，不静默自动批）；
  * 整段目标收工用 [WORKFLOW COMPLETE]；仅结束规划阶段用 [PLAN COMPLETE]。
  */
 export function planRefinePrompt(): string {

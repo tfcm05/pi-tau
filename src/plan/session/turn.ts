@@ -273,7 +273,7 @@ export function formatArtefactReadyNotify(
   if (opts?.headless) {
     return (
       base +
-      ` 无 UI 默认不分发；要自动批准并分发请设 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}=1。`
+      ` 无 UI 默认不分发；要自动批准并分发，请设 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}=1。`
     );
   }
   return base;

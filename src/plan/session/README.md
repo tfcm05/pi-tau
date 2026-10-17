@@ -22,7 +22,7 @@ agent_end ──▶ turn.ts runPlanTurn 判定顺序：
    2. 有 Tasks ──▶ 澄清闸门 ──▶ sync 到 `.pi/plans` ──▶ 有 UI 则 runExplicitApproveFlow（选择框）
       · 选 stay/revise → 留在规划，可继续提问与修改
       · 选批准/级联 → materialize → startInBackground
-      · 已开级联或无头自动 env → 直接分发
+      · 无头自动 env → 直接分发；级联开仍弹 UI（再弹批准，不静默批）
       · 同轮带 [PLAN COMPLETE]/[WORKFLOW COMPLETE] 忽略退出（先弹批准）
    3. 无 Tasks 且 [PLAN COMPLETE] ──▶ 结束规划阶段并退出
       无 Tasks 且 [WORKFLOW COMPLETE] ──▶ 整段分发收工并退出
