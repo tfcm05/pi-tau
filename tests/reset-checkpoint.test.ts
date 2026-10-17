@@ -1,6 +1,6 @@
 /**
- * M8 HITL resetCheckpoint：设计 v1.1.2 §6 / §9 核心测例。
- * 运行：npm run test:unit -- tests/reset-checkpoint-m8.test.ts
+ * HITL resetCheckpoint：设计 v1.1.2 §6 / §9 核心测例。
+ * 运行：npm run test:unit -- tests/reset-checkpoint.test.ts
  */
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -16,7 +16,7 @@ import { registerWorkflowCommands } from "../src/commands/slash/workflows.js";
 import { makeCommandRegistryPi } from "./helpers/mock-pi.js";
 
 const HITL = `
-  export const meta = { name: "hitl-m8", description: "t" };
+  export const meta = { name: "hitl-reset", description: "t" };
   const a = await agent("before");
   const ans = await checkpoint({ kind: "input", checkpointId: "ask-1", payload: { q: "?" } });
   const b = await agent("after:" + ans);
@@ -25,7 +25,7 @@ const HITL = `
 
 function withTempCwd(fn: (cwd: string) => Promise<void>) {
   return async () => {
-    const cwd = mkdtempSync(join(tmpdir(), "dw-m8-"));
+    const cwd = mkdtempSync(join(tmpdir(), "dw-reset-cp-"));
     try {
       await fn(cwd);
     } finally {
@@ -68,7 +68,7 @@ async function startHitl(cwd: string) {
   return { manager, runId };
 }
 
-test("M8-keys：H 映射 resetCheckpoint；与 R/r 分家", () => {
+test("H 映射 resetCheckpoint；与 R/r 分家", () => {
   assert.deepEqual(keyToAction("H", "runs", "run"), { type: "resetCheckpoint" });
   assert.deepEqual(keyToAction("shift+h", "detail", "run"), { type: "resetCheckpoint" });
   assert.deepEqual(keyToAction("H", "timeline", "run"), { type: "resetCheckpoint" });

@@ -1,5 +1,5 @@
 /**
- * Docker tool-sandbox 诊断（L-M4）+ 可选确认清理。
+ * Docker tool-sandbox 诊断 + 可选确认清理。
  * 列表默认只读；prune 须调用方 confirmed:true（fail-closed）。
  */
 
@@ -105,7 +105,11 @@ export type DockerSandboxPruneResult =
 export function pruneDockerSandboxContainers(opts: {
   /** 已获人类确认 */
   confirmed: boolean;
-  /** 限定容器名（须已带 sandbox label）；省略 = 当前 label 下全部 */
+  /**
+   * 限定容器名（须已带 sandbox label）。
+   * - 省略 / `undefined`：当前 label 下全部（slash 确认后走此路径）
+   * - 显式 `[]` 或仅 falsy：no-op，不删任何容器（fail-closed）
+   */
   names?: string[];
   timeoutMs?: number;
   spawnFn?: typeof spawn;
@@ -115,6 +119,15 @@ export function pruneDockerSandboxContainers(opts: {
       ok: false,
       reason: "not-confirmed",
       detail: "prune requires confirmed:true (fail-closed)",
+    });
+  }
+  // 显式空名单：no-op，不碰 docker（与省略 names=删全部 labeled 区分）
+  if (opts.names !== undefined && opts.names.filter(Boolean).length === 0) {
+    return Promise.resolve({
+      ok: true,
+      removed: [],
+      skipped: [],
+      detail: "names is empty; nothing to prune",
     });
   }
   const timeoutMs = opts.timeoutMs ?? 30_000;
@@ -192,11 +205,12 @@ export function pruneDockerSandboxContainers(opts: {
         .map((l) => l.trim())
         .filter(Boolean),
     );
-    const requested = opts.names?.filter(Boolean) ?? [];
+    const namesProvided = opts.names !== undefined;
+    const requested = (opts.names ?? []).filter(Boolean);
     const removed: string[] = [];
     const skipped: string[] = [];
     let targets: string[];
-    if (!requested.length) {
+    if (!namesProvided) {
       targets = [...labeled];
     } else {
       targets = [];

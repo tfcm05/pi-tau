@@ -480,7 +480,7 @@ export async function runWorkflow<T = unknown>(
             sharedRuntime: shared,
             // 传递父级的 store，让嵌套 agent 共享同一键值空间。
             sharedStore: store,
-            // MF3-A：本帧是 forceLive 目标 ⇒ 子帧禁止 journal 重放（forceLive 不 noteMiss，不能靠 prefixIntact）
+            // 本帧是 forceLive 目标 ⇒ 子帧禁止 journal 重放（forceLive 不 noteMiss，不能靠 prefixIntact）
             resumeJournal:
               prefixIntact &&
               !(state.forceLiveFromRunId === runId && state.forceLiveFromIndex !== undefined)

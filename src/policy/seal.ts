@@ -51,7 +51,7 @@ export function writeSealedPolicy(options: {
     policy: options.policy,
     sealedAt: new Date().toISOString(),
   };
-  // MF1：同 stem 不同 taskKey → fail-closed，禁止覆盖密封卡
+  // 同 stem 不同 taskKey → fail-closed，禁止覆盖密封卡
   if (existsSync(path)) {
     try {
       const existing = readSealedPolicy(path);

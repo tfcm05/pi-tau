@@ -25,7 +25,7 @@ interface DialogCall {
 /** 假宿主：三种原语都记录调用，并按需返回固定值或走自定义实现。 */
 function fakeCtx(
   replies: {
-    confirm?: boolean | (() => Promise<boolean>);
+    confirm?: boolean | undefined | (() => Promise<boolean | undefined>);
     input?: string | undefined | (() => Promise<string | undefined>);
     select?: string | undefined | (() => Promise<string | undefined>);
   } = {},
@@ -36,7 +36,7 @@ function fakeCtx(
   if (!drop.includes("confirm")) {
     ui.confirm = async (title, message, options) => {
       calls.push({ primitive: "confirm", title, body: message, options });
-      return typeof replies.confirm === "function" ? await replies.confirm() : (replies.confirm ?? true);
+      return typeof replies.confirm === "function" ? await replies.confirm() : replies.confirm;
     };
   }
   if (!drop.includes("input")) {
@@ -105,7 +105,7 @@ test("kind select 无 choices 时：有 default 用之，否则 abort；不弹�
   assert.deepEqual(missing.calls, []);
 });
 
-test("宿主缺对应原语时退回 default，而不是抛错", async () => {
+test("宿主缺对应原语时：有显式 default 用之，否则 abort", async () => {
   const noSelect = fakeCtx({ select: "A" }, ["select"]);
   assert.equal(
     await createCheckpointConfirm(noSelect.ctx)!("选一个", { kind: "select", choices: ["A"], default: "D" }),
@@ -115,6 +115,10 @@ test("宿主缺对应原语时退回 default，而不是抛错", async () => {
   assert.equal(await createCheckpointConfirm(noInput.ctx)!("输入", { kind: "input", default: "D" }), "D");
   const noConfirm = fakeCtx({}, ["confirm"]);
   assert.equal(await createCheckpointConfirm(noConfirm.ctx)!("确认", { default: false }), false);
+  await assert.rejects(
+    () => createCheckpointConfirm(noConfirm.ctx)!("确认", {}),
+    (err: unknown) => err instanceof Error && /no explicit default/.test(err.message),
+  );
 });
 
 test("取消/超时：有显式 default 用之，否则 fail-closed abort", async () => {
@@ -133,6 +137,22 @@ test("取消/超时：有显式 default 用之，否则 fail-closed abort", asyn
   await assert.rejects(
     () => createCheckpointConfirm(noDefault.ctx)!("输入", { kind: "input" }),
     /no explicit default/,
+  );
+});
+
+test("confirm 取消/超时（undefined）：有显式 default 用之，否则 fail-closed abort", async () => {
+  const cancelled = fakeCtx({ confirm: undefined });
+  assert.equal(
+    await createCheckpointConfirm(cancelled.ctx)!("确认？", { kind: "confirm", default: true }),
+    true,
+  );
+  const noDefault = fakeCtx({ confirm: undefined });
+  await assert.rejects(
+    () => createCheckpointConfirm(noDefault.ctx)!("确认？", { kind: "confirm" }),
+    (err: unknown) =>
+      err instanceof Error &&
+      err.name === "WorkflowError" &&
+      /no explicit default/.test(err.message),
   );
 });
 

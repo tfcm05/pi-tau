@@ -61,7 +61,7 @@ test("C16 parseWorktreeKeptLogLine matches impl format (no outer parens on path)
   assert.equal(parseWorktreeKeptLogLine("other"), undefined);
 });
 
-test("MF1 assertUnderWorktreeSeal is strict child (rejects equality)", () => {
+test("assertUnderWorktreeSeal is strict child (rejects equality)", () => {
   const seal = "/repo/.pi/worktrees";
   assert.equal(assertUnderWorktreeSeal(seal, seal), false);
   assert.equal(assertUnderWorktreeSeal(seal, "/repo/.pi/worktrees/child"), true);
@@ -337,7 +337,7 @@ test("C12 log without branch still deletable; cleanup removes tree", async () =>
     if (listed.ok) {
       const row = listed.rows.find((r) => r.deletable);
       assert.ok(row);
-      // 日志无 branch 时 source 仍为 log 可删；git-list 可补 pi/wf 分支（M2 允许）
+      // 日志无 branch 时 source 仍为 log 可删；git-list 可补 pi/wf 分支
       assert.equal(row!.source === "log" || row!.deletable, true);
     }
     const cleaned = await cleanupRunWorktrees(

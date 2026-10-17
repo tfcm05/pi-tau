@@ -1,4 +1,4 @@
-/** forceLiveFrom 解析：MF1 / H1 / 互斥 / callId。 */
+/** forceLiveFrom 解析：未结算 HITL / H1 / 互斥 / callId。 */
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -54,7 +54,7 @@ test("H1：空 journal 拒绝；越界拒绝；合法通过", () => {
   );
 });
 
-test("MF1：未结算 HITL 拒绝一切 forceLive", () => {
+test("未结算 HITL 拒绝一切 forceLive", () => {
   const top = "top-run";
   const journal = [{ index: 0, runId: top }];
   assert.throws(

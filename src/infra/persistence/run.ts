@@ -104,7 +104,7 @@ export interface PersistedJournalEntry {
 }
 
 
-/** 完整阶段：该 run 保留的 worktree 旁证（L-M2）；缺省 = 旧 run 仅靠 log。 */
+/** 完整阶段：该 run 保留的 worktree 旁证；缺省 = 旧 run 仅靠 log。 */
 export interface PersistedWorktreeEntry {
   callId: string;
   callIndex?: number;

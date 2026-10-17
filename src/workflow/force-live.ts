@@ -1,7 +1,7 @@
 /**
  * 从指定点强制 live：解析 callId / checkpointId / 顶层 callIndex →
  * (forceLiveFromRunId, forceLiveFromIndex)。与 resumeMode 正交；不改 hash。
- * 合同：设计 v1.1 MF1-A / MF2 / H1；H2 解析期无 journal 窗元数据时不硬拒。
+ * 合同：设计 v1.1；未结算 HITL 一律拒绝 forceLive；H2 解析期无 journal 窗元数据时不硬拒。
  */
 
 export type ForceLiveFromInput = {
@@ -95,7 +95,7 @@ function assertInBounds(runId: string, F: number, maxIndexByRunId: ReadonlyMap<s
 
 /**
  * 解析用户意图。失败抛 Error（fail-closed）。
- * MF1-A：未结算 HITL → 一律拒绝。
+ * 未结算 HITL → 一律拒绝 forceLive。
  * H1：0 <= F <= maxObservedIndex。
  * H2：MVP 无持久化窗元数据 → 不在此硬拒（确认卡警告）。
  */
@@ -174,7 +174,7 @@ export function resolveForceLiveFrom(
 export const FORCE_LIVE_PARALLEL_WARNING =
   "并行步中途重跑可能导致共享 store 与原扇出不一致；建议从该扇出的第一步重跑。";
 
-/** 确认卡 MF3 句。 */
+/** 确认卡：父 forceLive 时子帧禁 journal 重放。 */
 export const FORCE_LIVE_NESTED_WARNING =
   "嵌套子工作流将全部重新执行（不重放其子 journal）。";
 

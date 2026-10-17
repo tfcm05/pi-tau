@@ -49,7 +49,7 @@ test("lists referenced vs orphan; corrupt counted; no throw", () => {
   }
 });
 
-test("L3-N2: skips non-UUID names, subdirs, and symlinks", () => {
+test("skips non-UUID names, subdirs, and symlinks", () => {
   const dir = scratch();
   try {
     writeFileSync(join(dir, "not-a-uuid.json"), "{}");
