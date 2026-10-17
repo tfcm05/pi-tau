@@ -21,7 +21,7 @@ Do NOT output Tasks:/Agents:/Script: in this turn. After the user answers, write
 
 Plan mode only authors and approves; dispatch materializes the plan into a saved workflow (plan--<planId>) and starts it in WorkflowManager. Sub-agents are not under plan bash/write hooks.
 
-When finished, one exclusive line: [PLAN COMPLETE]`;
+When authoring is finished (not the same as dispatch), one exclusive line: [PLAN COMPLETE]`;
 }
 
 export function planningPrompt(task: string, opts?: { clarifyFirst?: boolean }): string {
@@ -50,7 +50,7 @@ Script: plan
 - Optional front matter on the plan file: tokenBudget, costBudget, maxAgents, phases
 
 Before Tasks, [PLAN ASK] plus the question, or [PLAN CHOOSE] plus "A. …" / "B. …", occupies the round.
-When finished, one exclusive line: [PLAN COMPLETE]`;
+When authoring is finished (not the same as dispatch), one exclusive line: [PLAN COMPLETE]`;
 }
 
 /** 模型跳过澄清就抛 Tasks 时的纠偏。 */

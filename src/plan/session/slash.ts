@@ -59,7 +59,7 @@ export const PLAN_COMMAND_ARGUMENT_HINT =
  * 注册时用 `planSlashListDescription()` 把 hint 拼进 description，输入 `/` 时才能看见；
  * 宿主以后透传 argumentHint 时改回只传短 description 即可。
  */
-export const PLAN_COMMAND_DESCRIPTION = "规划分发";
+export const PLAN_COMMAND_DESCRIPTION = "规划";
 
 /** 当前宿主下斜杠列表实际展示的 description（短说明 + 参数提示）。 */
 export function planSlashListDescription(): string {
@@ -149,7 +149,7 @@ export function formatPlanHelp(): string {
   ].join(" · ");
 
   return [
-    "规划分发 — 编写产物，按 planId@rev 批准后启动工作流",
+    "规划 — 编写产物 → /plan approve 批准 → 分发（启动工作流）",
     "",
     "用法",
     body,

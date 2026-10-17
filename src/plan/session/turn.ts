@@ -35,7 +35,7 @@ import { planClarifyRequiredPrompt, planRefinePrompt } from "../parse/prompts.js
 import type { PlanSessionState } from "./persist.js";
 
 export const DISPATCH_NOW = "立即分发（本轮）"; // 兼容旧测试文案；有 UI 时不再展示
-export const DISPATCH_CASCADE = "自动级联分发（后续轮次直接分发）";
+export const DISPATCH_CASCADE = "自动级联（后续轮次自动批准并分发）";
 export const DISPATCH_STAY = "留在规划模式";
 export const DISPATCH_REVISE = "修改计划";
 
@@ -108,7 +108,7 @@ export async function runPlanTurn(
   const text = getTextContent(lastAssistant.content);
 
   if (/^\s*\[PLAN COMPLETE\]\s*$/m.test(text)) {
-    exitPlan(ctx, "规划分发完成，已退出规划模式。");
+    exitPlan(ctx, "规划完成，已退出规划模式。");
     return;
   }
 
@@ -259,7 +259,7 @@ export async function runPlanTurn(
     if (kind === "cascade") {
       session.cascade = true;
       persistSession();
-      // 级联：本轮也按当前 rev 分发一次。
+      // 级联：本轮也按当前 rev 批准并分发一次。
     } else if (kind === "revise") {
       if (ctx.hasUI) {
         const refinement = await ctx.ui.editor("修改计划（作为补充指令发回；也可直接改 .pi/plans 文件）：", "");

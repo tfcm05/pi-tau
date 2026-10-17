@@ -1,5 +1,5 @@
 /**
- * 规划模式注册：会话生命周期、命令、tool hook、分发触发。
+ * 规划模式注册：会话生命周期、命令、tool hook、批准后的分发触发。
  */
 
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -393,7 +393,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
       if (!isSafeCommand(command)) {
         return {
           block: true,
-          reason: `Plan mode: shell is restricted to read-only commands (this command was blocked). Output Tasks/Agents/Script for dispatch, or output [PLAN COMPLETE] to end planning.\nCommand: ${command}`,
+          reason: `Plan mode: shell is restricted to read-only commands (this command was blocked). Output Tasks/Agents/Script to author the plan (approve later to dispatch), or [PLAN COMPLETE] to end planning.\nCommand: ${command}`,
         };
       }
       return;
@@ -403,7 +403,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
       if (!isPlanningArtefactPath(path, getCwd())) {
         return {
           block: true,
-          reason: `Plan mode: writes are limited to planning artefacts (.pi/agents/*.md, ~/.pi/agent/agents/*.md, saved scripts *.json, .pi/plans/*.md, .pi/plans/**/*.workflow.js). Source-code changes are done by sub-agents at dispatch time.\nPath: ${path}`,
+          reason: `Plan mode: writes are limited to planning artefacts (.pi/agents/*.md, ~/.pi/agent/agents/*.md, saved scripts *.json, .pi/plans/*.md, .pi/plans/**/*.workflow.js). Source-code changes are done by sub-agents after approve/dispatch.\nPath: ${path}`,
         };
       }
     }
