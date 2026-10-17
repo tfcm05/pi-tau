@@ -52,11 +52,11 @@ Ask the user for confirmation, free text, or a single choice (foreground runs):
 
 ```js
 await checkpoint("Continue?", { default: true, kind: "confirm" });
-await checkpoint("Branch name?", { kind: "input" });
-await checkpoint("Target?", { kind: "select", choices: ["staging", "prod"] });
+await checkpoint("Branch name?", { kind: "input", default: "" }); // explicit default required if cancel/timeout must not abort
+await checkpoint("Target?", { kind: "select", choices: ["staging", "prod"], default: "staging" });
 ```
 
-- `kind` picks the dialog: `confirm` (default), `input` (free text), `select` (one of `choices`); `timeoutMs` is handed to the dialog itself, and a cancelled or timed-out dialog falls back to `default` exactly like a headless run
+- `kind` picks the dialog: `confirm` (default), `input` (free text), `select` (one of `choices`). Headless default is `"abort"`; cancel / timeout / missing primitive / empty `choices` use explicit `default` or abort — never silent `true`. Prefer setting `default` when a headless or dismissible path must continue.
 - Consumes one agent slot and no tokens
 
 ### Durable checkpoints (controller-attached responses)

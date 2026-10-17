@@ -98,13 +98,14 @@ export type DockerSandboxPruneResult =
   | { ok: false; reason: "docker-unavailable" | "timeout" | "failed" | "not-confirmed"; detail: string };
 
 /**
- * 按名删除带 label=dw-tool-sandbox 的容器。
- * **调用方必须先 confirm**；本函数不弹 UI。ids 为空则先 list 再删全部匹配名。
+ * 删除带 label=dw-tool-sandbox 的容器。
+ * **调用方必须先 confirm**；本函数不弹 UI。
+ * 始终先按 label 列举；`names` 只做交集过滤——外来名跳过，绝不 `rm -f`。
  */
 export function pruneDockerSandboxContainers(opts: {
   /** 已获人类确认 */
   confirmed: boolean;
-  /** 限定容器名；省略 = 当前 label 下全部 */
+  /** 限定容器名（须已带 sandbox label）；省略 = 当前 label 下全部 */
   names?: string[];
   timeoutMs?: number;
   spawnFn?: typeof spawn;
@@ -163,40 +164,56 @@ export function pruneDockerSandboxContainers(opts: {
     });
 
   return (async () => {
-    let names = opts.names?.filter(Boolean) ?? [];
-    if (!names.length) {
-      const listed = await run([
-        "ps",
-        "-a",
-        "--filter",
-        DOCKER_SANDBOX_LABEL_FILTER,
-        "--format",
-        "{{.Names}}",
-      ]);
-      if (listed.code === 127) {
-        return { ok: false, reason: "docker-unavailable", detail: listed.stderr || listed.stdout };
-      }
-      if (listed.code === 124) {
-        return { ok: false, reason: "timeout", detail: listed.stderr || listed.stdout };
-      }
-      if (listed.code !== 0) {
-        return {
-          ok: false,
-          reason: "failed",
-          detail: (listed.stderr || listed.stdout || `exit ${listed.code}`).trim().slice(0, 500),
-        };
-      }
-      names = listed.stdout
+    // 始终先按 label 列名；names 仅作交集过滤，绝不 rm 无 label 的外来容器。
+    const listed = await run([
+      "ps",
+      "-a",
+      "--filter",
+      DOCKER_SANDBOX_LABEL_FILTER,
+      "--format",
+      "{{.Names}}",
+    ]);
+    if (listed.code === 127) {
+      return { ok: false, reason: "docker-unavailable", detail: listed.stderr || listed.stdout };
+    }
+    if (listed.code === 124) {
+      return { ok: false, reason: "timeout", detail: listed.stderr || listed.stdout };
+    }
+    if (listed.code !== 0) {
+      return {
+        ok: false,
+        reason: "failed",
+        detail: (listed.stderr || listed.stdout || `exit ${listed.code}`).trim().slice(0, 500),
+      };
+    }
+    const labeled = new Set(
+      listed.stdout
         .split("\n")
         .map((l) => l.trim())
-        .filter(Boolean);
-    }
-    if (!names.length) {
-      return { ok: true, removed: [], skipped: [], detail: "no matching containers" };
-    }
+        .filter(Boolean),
+    );
+    const requested = opts.names?.filter(Boolean) ?? [];
     const removed: string[] = [];
     const skipped: string[] = [];
-    for (const name of names) {
+    let targets: string[];
+    if (!requested.length) {
+      targets = [...labeled];
+    } else {
+      targets = [];
+      for (const name of requested) {
+        if (labeled.has(name)) targets.push(name);
+        else skipped.push(`${name}: not labeled ${DOCKER_SANDBOX_LABEL_FILTER} (refused)`);
+      }
+    }
+    if (!targets.length) {
+      return {
+        ok: true,
+        removed: [],
+        skipped,
+        detail: skipped.length ? "no labeled targets among requested names" : "no matching containers",
+      };
+    }
+    for (const name of targets) {
       const r = await run(["rm", "-f", name]);
       if (r.code === 0) removed.push(name);
       else skipped.push(`${name}: ${(r.stderr || r.stdout || `exit ${r.code}`).trim().slice(0, 120)}`);
