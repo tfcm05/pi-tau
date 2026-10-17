@@ -462,21 +462,24 @@ export interface AgentOptions<TSchemaDef extends TSchema | undefined = TSchema |
   /**
    * 宿主命令门：子代理成功返回后、写入 journal 前，在宿主执行该 shell 命令
    * （`/bin/sh -c`）。与质量助手 `gate()`（thunk+validator）不同。
-   * 可传字符串，或 `{ command, timeoutMs?, cwd?, env? }`（timeoutMs 单位毫秒，省略则 120000）。
+   * 可传字符串，或 `{ command, timeoutMs?, cwd?, env?, forceOnReplay? }`（timeoutMs 单位毫秒，省略则 120000）。
    * `cwd` 须为密封根（运行 baseCwd）内的绝对目录；省略则用 agent 有效 cwd（显式 cwd > worktree > baseCwd）。
    * `env` 为覆盖宿主 process.env 的字符串表；拒绝敏感键名；省略则继承 process.env。
    * 非零退出 / 超时 / 管道超限 / 启动失败 → `HOST_GATE_FAILED`（不可恢复，不重试 agent）。
-   * 省略则跳过；空串/仅空白在准备阶段拒绝。journal 回放命中不重跑。
-   * 无显式 timeout/cwd/env 时身份为命令字符串（对齐 #22）；任一显式字段以对象入哈希。
+   * 省略则跳过；空串/仅空白在准备阶段拒绝。journal 回放命中默认不重跑；对象可设 `forceOnReplay: true` 强制再跑。
+   * 无显式 timeout/cwd/env/forceOnReplay 时身份为命令字符串（对齐 #22）；任一显式字段以对象入哈希。
    */
-  hostGate?: string | { command: string; timeoutMs?: number; cwd?: string; env?: Record<string, string> };
+  hostGate?: string | { command: string; timeoutMs?: number; cwd?: string; env?: Record<string, string>; forceOnReplay?: boolean };
 }
 
 /** 人工 checkpoint() 的选项——一个确定性、可记录、可重放的门。 */
 export interface CheckpointOptions {
-  /** 没有 UI 可用（无头/后台）且 headless != "abort" 时使用的回复。 */
+  /** 无头 / 取消 / 超时时的显式回复。省略则 fail-closed（abort），不再静默 true。 */
   default?: unknown;
-  /** 无头行为："default"（取 `default`/true）或 "abort"（抛出）。默认 "default"。 */
+  /**
+   * 无头行为。默认 `"abort"`（无人值则抛错）。
+   * `"default"` 仅在同时给出显式 `default` 时使用该值；缺 `default` 仍 abort。
+   */
   headless?: "default" | "abort";
   /** 确认 | 自由文本输入 | 单选。影响哈希与 UI 部件。 */
   kind?: "confirm" | "input" | "select";

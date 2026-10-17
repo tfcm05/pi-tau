@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EventEmitter } from "node:events";
-import { listDockerSandboxContainers } from "../src/policy/docker-diagnose.js";
+import { listDockerSandboxContainers, pruneDockerSandboxContainers } from "../src/policy/docker-diagnose.js";
 
 function fakeSpawn(opts: { code?: number; stdout?: string; stderr?: string; error?: Error }) {
   return ((_cmd: string, _args: string[]) => {
@@ -54,4 +54,98 @@ test("docker unavailable → ok:false (no throw)", async () => {
   });
   assert.equal(result.ok, false);
   if (!result.ok) assert.equal(result.reason, "docker-unavailable");
+});
+
+test("pruneDockerSandboxContainers：未 confirmed → fail-closed，不调 docker", async () => {
+  let spawned = 0;
+  const result = await pruneDockerSandboxContainers({
+    confirmed: false,
+    spawnFn: ((..._args: unknown[]) => {
+      spawned++;
+      throw new Error("should not spawn");
+    }) as typeof import("node:child_process").spawn,
+  });
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.reason, "not-confirmed");
+  assert.equal(spawned, 0);
+});
+
+test("prune：confirmed + 外来名 → 跳过且不 rm", async () => {
+  const calls: string[][] = [];
+  const spawnFn = ((cmd: string, args: string[]) => {
+    calls.push([cmd, ...args]);
+    const child = new EventEmitter() as EventEmitter & {
+      stdout: EventEmitter;
+      stderr: EventEmitter;
+      kill: () => void;
+    };
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.kill = () => {};
+    setImmediate(() => {
+      if (args[0] === "ps") {
+        // 仅 label 下的合法名
+        child.stdout.emit("data", "dw-labeled-ok\n");
+        child.emit("close", 0);
+        return;
+      }
+      if (args[0] === "rm" && args.includes("foreign-container")) {
+        child.stderr.emit("data", "foreign must not be rm'd");
+        child.emit("close", 1);
+        return;
+      }
+      // 合法 labeled 名允许 rm 成功
+      child.emit("close", 0);
+    });
+    return child;
+  }) as typeof import("node:child_process").spawn;
+
+  const result = await pruneDockerSandboxContainers({
+    confirmed: true,
+    names: ["foreign-container", "dw-labeled-ok"],
+    spawnFn,
+  });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.deepEqual(result.removed, ["dw-labeled-ok"]);
+  assert.ok(result.skipped.some((s) => /foreign-container/.test(s) && /refused|not labeled/.test(s)));
+  const rmCalls = calls.filter((c) => c[1] === "rm");
+  assert.equal(rmCalls.length, 1, `rm calls: ${JSON.stringify(rmCalls)}`);
+  assert.deepEqual(rmCalls[0], ["docker", "rm", "-f", "dw-labeled-ok"]);
+  assert.ok(!rmCalls.some((c) => c.includes("foreign-container")));
+});
+
+test("prune：仅外来名 → 不 rm，removed 空", async () => {
+  const rmArgs: string[][] = [];
+  const spawnFn = ((cmd: string, args: string[]) => {
+    const child = new EventEmitter() as EventEmitter & {
+      stdout: EventEmitter;
+      stderr: EventEmitter;
+      kill: () => void;
+    };
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.kill = () => {};
+    setImmediate(() => {
+      if (args[0] === "ps") {
+        child.stdout.emit("data", "only-sandbox\n");
+        child.emit("close", 0);
+        return;
+      }
+      rmArgs.push(args);
+      child.emit("close", 0);
+    });
+    return child;
+  }) as typeof import("node:child_process").spawn;
+
+  const result = await pruneDockerSandboxContainers({
+    confirmed: true,
+    names: ["totally-foreign"],
+    spawnFn,
+  });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.deepEqual(result.removed, []);
+  assert.equal(rmArgs.length, 0);
+  assert.ok(result.skipped.some((s) => /totally-foreign/.test(s)));
 });

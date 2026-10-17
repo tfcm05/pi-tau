@@ -89,11 +89,17 @@ test("kind select 落到 ui.select，choices 作为选项、选中值返回", as
   assert.equal(calls[0]!.title, "Workflow checkpoint: 选一个", "select 同样没有正文位置");
 });
 
-test("kind select 无 choices 时退回 default，不弹空对话框", async () => {
+test("kind select 无 choices 时：有 default 用之，否则 abort；不弹空对话框", async () => {
   const empty = fakeCtx({ select: "A" });
-  assert.equal(await createCheckpointConfirm(empty.ctx)!("选一个", { kind: "select", choices: [] }), true);
+  await assert.rejects(
+    () => createCheckpointConfirm(empty.ctx)!("选一个", { kind: "select", choices: [] }),
+    /no explicit default/,
+  );
   const missing = fakeCtx({ select: "A" });
-  assert.equal(await createCheckpointConfirm(missing.ctx)!("选一个", { kind: "select" }), true);
+  await assert.rejects(
+    () => createCheckpointConfirm(missing.ctx)!("选一个", { kind: "select" }),
+    /no explicit default/,
+  );
   assert.equal(await createCheckpointConfirm(missing.ctx)!("选一个", { kind: "select", default: "D" }), "D");
   assert.deepEqual(empty.calls, [], "没有可选项就不该打扰人类");
   assert.deepEqual(missing.calls, []);
@@ -111,7 +117,7 @@ test("宿主缺对应原语时退回 default，而不是抛错", async () => {
   assert.equal(await createCheckpointConfirm(noConfirm.ctx)!("确认", { default: false }), false);
 });
 
-test("取消/超时（input、select 返回 undefined）与无头同一出口：取 default", async () => {
+test("取消/超时：有显式 default 用之，否则 fail-closed abort", async () => {
   const cancelled = fakeCtx({ input: undefined });
   assert.equal(
     await createCheckpointConfirm(cancelled.ctx)!("输入", { kind: "input", default: "fallback" }),
@@ -122,9 +128,12 @@ test("取消/超时（input、select 返回 undefined）与无头同一出口：
     await createCheckpointConfirm(timedOut.ctx)!("选一个", { kind: "select", choices: ["A"], default: "A" }),
     "A",
   );
-  // 未声明 default 时与无头一致取 true。
+  // 未声明 default → abort（不再静默 true）
   const noDefault = fakeCtx({ input: undefined });
-  assert.equal(await createCheckpointConfirm(noDefault.ctx)!("输入", { kind: "input" }), true);
+  await assert.rejects(
+    () => createCheckpointConfirm(noDefault.ctx)!("输入", { kind: "input" }),
+    /no explicit default/,
+  );
 });
 
 test("confirm 的 false 是回答而非缺席，不得被 default 顶掉", async () => {

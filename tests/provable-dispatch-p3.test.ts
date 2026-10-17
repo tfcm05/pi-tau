@@ -155,15 +155,20 @@ test("baseToolsOverride：包装 + 按 record key 钉名（key=bash / name=noop 
   }
 });
 
-function fakeSession(active: string[]) {
+function fakeSession(active: string[], registry?: Record<string, unknown>) {
   const agent: { beforeToolCall?: (c: unknown, s?: AbortSignal) => Promise<unknown> } = {};
   let activeNames = [...active];
+  // 默认给 active 名挂包装标记，满足 fail-closed 注册表复核；测试可覆盖 registry。
+  const reg =
+    registry ??
+    Object.fromEntries(active.map((n) => [n, { name: n, __dwPathBWrapped: true }]));
   return {
     agent,
     getActiveToolNames: () => [...activeNames],
     setActiveToolsByName: (n: string[]) => {
       activeNames = [...n];
     },
+    getToolDefinition: (n: string) => reg[n],
     _active: () => activeNames,
   };
 }
@@ -730,7 +735,13 @@ test("真 Agent：安装工具面守卫后 accessor 生效，Agent 读到的是�
     const binding = makeBinding(root, makePolicy(root));
     const agent = new AgentCtor({ initialState: { systemPrompt: "", tools: [], messages: [] } } as never);
     agent.beforeToolCall = async () => undefined;
-    const session = { agent, getActiveToolNames: () => [], setActiveToolsByName: () => {} };
+    const session = {
+      agent,
+      getActiveToolNames: () => [],
+      setActiveToolsByName: () => {},
+      getToolDefinition: (n: string) =>
+        n === "read" ? { name: "read", __dwPathBWrapped: true } : undefined,
+    };
     installSealedToolSurfaceGuard(session, { binding, covered: new Set(["read"]) });
     const r = (await agent.beforeToolCall!(callCtx("mcp__x__y") as never)) as { block?: boolean };
     assert.equal(r.block, true);
@@ -1083,32 +1094,28 @@ test("fs ops：FIFO 读/写被拒且不挂起", async () => {
 // 注册表复核告警 / timeout 钳制 / docker 客户端 env / 沙箱键冲突
 // ---------------------------------------------------------------------------
 
-test("工具面守卫：会话缺 getToolDefinition 或名字未注册 → warn + registryUnconfirmed", () => {
+test("工具面守卫：缺 getToolDefinition 或名字未注册 → fail-closed 抛错", () => {
   const root = tmpRoot("p3-n3-");
-  const warns: string[] = [];
-  const origWarn = console.warn;
-  console.warn = (...a: unknown[]) => void warns.push(a.join(" "));
   try {
     const binding = makeBinding(root, makePolicy(root));
-    const noMethod = fakeSession(["read"]);
-    const r1 = installSealedToolSurfaceGuard(noMethod, { binding, covered: new Set(["read"]) });
-    assert.deepEqual(r1.registryUnconfirmed, ["read"]);
-    assert.equal(warns.length, 1);
-    assert.match(warns[0]!, /无法用会话注册表复核 read/);
+    const noMethod: any = fakeSession(["read"]);
+    delete noMethod.getToolDefinition;
+    assert.throws(
+      () => installSealedToolSurfaceGuard(noMethod, { binding, covered: new Set(["read"]) }),
+      /requires session.getToolDefinition/,
+    );
+
+    const unregistered = { ...fakeSession(["read"]), getToolDefinition: () => undefined };
+    assert.throws(
+      () => installSealedToolSurfaceGuard(unregistered, { binding, covered: new Set(["read"]) }),
+      /cannot confirm registry tools/,
+    );
 
     const wrapped = wrapToolWithTaskPolicy(fakeTool("read"), { pinnedBinding: binding });
-    const unregistered = { ...fakeSession(["read"]), getToolDefinition: () => undefined };
-    const r2 = installSealedToolSurfaceGuard(unregistered, { binding, covered: new Set(["read"]) });
-    assert.deepEqual(r2.registryUnconfirmed, ["read"]);
-    assert.equal(warns.length, 2);
-
-    // 已注册且已包装 → 不告警
     const confirmed = { ...fakeSession(["read"]), getToolDefinition: () => wrapped };
     const r3 = installSealedToolSurfaceGuard(confirmed, { binding, covered: new Set(["read"]) });
     assert.deepEqual(r3.registryUnconfirmed, []);
-    assert.equal(warns.length, 2);
   } finally {
-    console.warn = origWarn;
     rmSync(root, { recursive: true, force: true });
   }
 });

@@ -591,7 +591,7 @@ export function createAgentImpl(ctx: AgentCallerContext): (
             }
 
             // 宿主命令门：成功结果落 journal 前在宿主校验。失败不可恢复、不重试 agent。
-            // journal 回放路径不经过此处。cwd：hostGate.cwd > 显式 cwd > worktree > baseCwd。
+            // journal 回放默认跳过；forceOnReplay 在 agentImpl 回放分支另跑。cwd：hostGate.cwd > 显式 cwd > worktree > baseCwd。
             if (prep.hostGate) {
               const gateCwd = prep.hostGate.cwd ?? runCwd ?? baseCwd;
               const gateOutcome = await runHostGateCommand({
@@ -733,9 +733,10 @@ export function createAgentImpl(ctx: AgentCallerContext): (
             }
 
             if (workflowError.recoverable) {
-              log(
-                `agent "${label}" exhausted ${maxAttempts} attempt${maxAttempts === 1 ? "" : "s"}: ${workflowError.code} ${workflowError.message}`,
-              );
+              const msg =
+                `agent "${label}" exhausted ${maxAttempts} attempt${maxAttempts === 1 ? "" : "s"}: ${workflowError.code} ${workflowError.message} — returning null (soft-fail; check onAgentEnd error/errorCode)`;
+              log(msg);
+              console.warn(`[workflow] ${msg}`);
               return null;
             }
             throw workflowError;
@@ -755,13 +756,17 @@ export function createAgentImpl(ctx: AgentCallerContext): (
             }
           }
         }
+        const fallthrough =
+          `agent "${label}" ended with null after retry loop (soft-fail; check onAgentEnd error/errorCode)`;
+        log(fallthrough);
+        console.warn(`[workflow] ${fallthrough}`);
         return null;
       } finally {
         if (worktree?.isolated) {
           if (agentOptions.keepWorktree === false) {
             await removeWorktree(worktree);
           } else {
-            log(`worktree kept: ${worktree.cwd}${worktree.branch ? ` (${worktree.branch})` : ""}`);
+            log(`worktree kept: ${worktree.cwd}${worktree.branch ? ` (${worktree.branch})` : ""} — 清理：导航器 w 或 /workflows；长跑可设 keepWorktree:false`);
           }
         }
       }
@@ -771,7 +776,41 @@ export function createAgentImpl(ctx: AgentCallerContext): (
   const agentImpl = async (prompt: string, agentOptions: AgentOptions = {}) => {
     const prep = prepareCall(prompt, agentOptions);
     const replay = replayFromJournal(prep, agentOptions);
-    if (replay.replayed) return replay.result;
+    if (replay.replayed) {
+      // 默认回放跳过 hostGate；forceOnReplay 时对缓存结果再跑门（依赖/环境可能已变）。
+      if (prep.hostGate?.forceOnReplay) {
+        const gateCwd = prep.hostGate.cwd ?? prep.requestedCwd ?? baseCwd;
+        const gateOutcome = await runHostGateCommand({
+          command: prep.hostGate.command,
+          cwd: gateCwd,
+          timeoutMs: prep.hostGate.timeoutMs,
+          env: prep.hostGate.env,
+        });
+        if (!gateOutcome.ok) {
+          throw new WorkflowError(
+            formatHostGateFailure(prep.hostGate.command, gateOutcome),
+            WorkflowErrorCode.HOST_GATE_FAILED,
+            {
+              recoverable: false,
+              agentLabel: prep.label,
+              details: {
+                command: prep.hostGate.command,
+                timeoutMs: prep.hostGate.timeoutMs,
+                cwd: gateCwd,
+                forceOnReplay: true,
+                status: gateOutcome.status,
+                timedOut: gateOutcome.timedOut ?? false,
+                maxBufferExceeded: gateOutcome.maxBufferExceeded ?? false,
+                stdout: gateOutcome.stdout,
+                stderr: gateOutcome.stderr,
+              },
+            },
+          );
+        }
+        log(`hostGate forceOnReplay ok for "${prep.label}": ${prep.hostGate.command}`);
+      }
+      return replay.result;
+    }
     return runLiveCall(prep, agentOptions);
   };
 
