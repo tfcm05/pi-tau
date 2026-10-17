@@ -58,7 +58,7 @@ HMAC 与 Studio 红条：**本地同权**防手滑/无钥篡改，**不是**跨�
 | `derive.ts` | 从计划产物推导 TaskPolicy |
 | `seal.ts` / `bind.ts` | 密封写盘；bySession 绑定 |
 | `prepare-agent.ts` | `agent()` 前：断言 gate、密封、哈希复核；async 串联真 loader |
-| `loader-probe.ts` | E2：宿主 `discoverAndLoadExtensions` 加载真 gate，要求 `tool_call` |
+| `loader-probe.ts` | 宿主 `discoverAndLoadExtensions` 加载真 gate，要求 `tool_call` |
 | `enforce.ts` | 纯判定：工具名 / 路径 / bash / 网络 |
 | `gate-extension.ts` | 子会话 `tool_call` 钩子 |
 | `journal.ts` / `hmac.ts` | denied sidecar；本地 HMAC 签验 |
@@ -124,7 +124,7 @@ createCodingTools 的 read/bash/…、options.tools、systemTools、structured_o
 - 沙箱模式下保留的宿主构造期基础工具：`grep`/`find`/`ls` 直接拒绝；其它名字（非 `read`/`bash`/`write`/`edit`）仍在宿主进程内执行，只经 Path B 词法判定，symlink 可越根。
 - 宿主持有的原始工具引用不在工具面守卫范围；`isSensitivePath` 是词法名单，名单外的凭据文件不拦（同第一条限制）。
 
-## E2 — 真 host loader
+## 真 host loader
 
 `prepareAgentPolicyGate`（async）在工厂 `assertPolicyGateHandlersRegistered` **之后**，仍
 `await assertPolicyGateLoadedByHostLoader`：用宿主 `discoverAndLoadExtensions` 加载磁盘上的
@@ -132,10 +132,10 @@ createCodingTools 的 read/bash/…、options.tools、systemTools、structured_o
 无匹配扩展 / 无 `tool_call` → `WorkflowError` fail-closed。
 
 **已覆盖：** 受管 `agent()` 路径上「gate 文件可被宿主 loader 加载且注册 handler」。  
-**未覆盖：** 带真 LLM 的完整 `agent()` 回合 / 全会话 E2E；loader 探针过关 ≠ 磁盘上的 gate 源码完整可信；工厂 mock 仍作快检，**不等于**「子会话已加载」。
+**未覆盖：** 带真 LLM 的完整 `agent()` 回合 / 全会话端到端；loader 探针过关 ≠ 磁盘上的 gate 源码完整可信；工厂 mock 仍作快检，**不等于**「子会话已加载」。
 
 ## 依赖
 
-- → `infra/persistence`（runs 目录）、`infra/net/public-url`、`infra/runtime/errors`；E2 → `@mariozechner/pi-coding-agent` loader
+- → `infra/persistence`（runs 目录）、`infra/net/public-url`、`infra/runtime/errors`；真 host loader → `@mariozechner/pi-coding-agent` loader
 - ← `workflow/agent-call`（prepare）、`plan/artefact`（签发）、`ui/navigator/studio`（只读 sidecar）
 - **不**与 `plan/policy` 共用判定函数

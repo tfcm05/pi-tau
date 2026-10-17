@@ -335,7 +335,7 @@ docker ps -a --filter label=dw-tool-sandbox --format 'table {{.ID}}\t{{.Names}}\
 - 读写类工具只做 realpath 限根，**不是**在子进程里执行；realpath 检查与 open 之间有目录级竞态；读不拒硬链接（硬链接可能读到同盘根外文件的内容）。沙箱模式下注入 `grep`/`find`/`ls` 会被拒（它们在宿主上执行、没法做 realpath 约束）；其它保留的宿主构造期基础工具不受 realpath 约束。
 - `isSensitivePath` 是词法名单：已覆盖 `.env*`、`.ssh`、`.gnupg`、`.git/config`、`.git/hooks`、`.npmrc`、`.netrc`、`.git-credentials`、`id_rsa` / `id_dsa` / `id_ecdsa` / `id_ed25519` 开头的文件名（任意后缀，如 `id_ed25519_github`、`id_rsa2`；只放行 `.pub` 公钥，不按源码扩展名放行，所以 `id_rsa_test.go` 之类也会被拒）、`.aws/credentials`；名单外的凭据文件（如 `~/.config/gh/hosts.yml`、云厂商 CLI 的其它 token 文件）不算敏感。这份名单对所有密封运行生效（含默认的非沙箱 Path A/B），不只是工具沙箱。
 
-**E2 loader：** `prepareAgentPolicyGate` 在工厂断言之后仍经宿主 `discoverAndLoadExtensions` 加载真 gate，并要求注册 `tool_call`；缺路径 / 无 handler → fail-closed。工厂 mock **不等于**「子会话已加载」；也不覆盖带真 LLM 的完整 `agent()` 回合。
+**真 host loader：** `prepareAgentPolicyGate` 在工厂断言之后仍经宿主 `discoverAndLoadExtensions` 加载真 gate，并要求注册 `tool_call`；缺路径 / 无 handler → fail-closed。工厂 mock **不等于**「子会话已加载」；也不覆盖带真 LLM 的完整 `agent()` 回合。
 
 **P2.1 编排沙箱：** 环境变量 `DW_ORCHESTRATOR_SANDBOX`（`worker`｜`subprocess`｜`container`）在 `runWorkflow` 入口断言后，选定传输方式。
 

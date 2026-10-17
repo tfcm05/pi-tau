@@ -101,7 +101,7 @@ export function pathUnderRoots(filePath: string, roots: string[], cwd: string): 
   return false;
 }
 
-/** 敏感路径：即使在 readRoot 内也拒（E1 读向量）。 */
+/** 敏感路径：即使在 readRoot 内也拒（防密钥/元数据读穿）。 */
 export function isSensitivePath(filePath: string, cwd: string): boolean {
   if (!filePath) return false;
   // git blob 风格：HEAD:.env / origin/main:path/.env —— 评估冒号右侧
