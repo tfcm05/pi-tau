@@ -24,6 +24,7 @@ import {
   type PlanSessionState,
 } from "./persist.js";
 import { shapePlanContext } from "./context.js";
+import { startPlanDispatch } from "./dispatch.js";
 import { runExplicitApproveFlow, runPlanTurn } from "./turn.js";
 import {
   PLAN_COMMAND_ARGUMENT_HINT,
@@ -80,6 +81,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
     ctx: { ui: { setStatus(key: string, value: unknown): void; notify(message: string, type?: "info" | "warning" | "error"): void } },
     notify: string,
   ): void {
+    // COMPLETE / WORKFLOW COMPLETE / /plan exit：销毁会话即关 cascade。
     session = null;
     persistSession();
     ctx.ui.setStatus("plan-mode", undefined);
@@ -230,7 +232,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
       `  产物：${plan}`,
       `  澄清：${s.clarified ? "是" : "否（复杂任务请先 ASK/CHOOSE）"}`,
       `  权限：${perm}`,
-      `  轮次：${s.round}${s.cascade ? " · 级联分发开" : ""}`,
+      `  轮次：${s.round}${s.cascade ? " · 级联开（再弹批准）" : ""}`,
       `  进行中：${run}`,
       `  可重跑：${fail}`,
       "",
@@ -250,6 +252,57 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
 
   async function approveFromSlash(ctx: ExtensionCommandContext, refArg?: string): Promise<void> {
     const cwd = getCwd();
+
+    // MF4：模式外强制显式 id@rev；不进规划、不 persist。
+    if (!session) {
+      const parsed = refArg ? parsePlanRefId(refArg) : undefined;
+      if (!parsed) {
+        ctx.ui.notify(
+          "当前不在规划模式。批准须带显式引用：/plan approve <id@rev>。",
+          "warning",
+        );
+        return;
+      }
+      const doc = loadPlanArtefact(cwd, parsed.planId);
+      if (!doc) {
+        ctx.ui.notify(`找不到计划 ${parsed.planId}`, "warning");
+        return;
+      }
+      if (doc.rev !== parsed.rev) {
+        ctx.ui.notify(
+          `磁盘上是 ${doc.planId}@${doc.rev}，不是你指定的 @${parsed.rev}。请按当前 rev 再批。`,
+          "warning",
+        );
+        return;
+      }
+      const ephemeral: PlanSession = {
+        task: doc.task || doc.planId,
+        cascade: false,
+        round: 0,
+        allowPermission: false,
+        clarified: true,
+        planId: doc.planId,
+        planPath: doc.path,
+        planRev: doc.rev,
+      };
+      await startPlanDispatch(
+        {
+          getManager,
+          getCwd,
+          getStorage: options.getStorage,
+          persistSession: () => {
+            /* 模式外瞬时会话：不落 plan-session */
+          },
+        },
+        ctx,
+        ephemeral,
+        doc,
+        { issuer: "user-approve" },
+      );
+      return;
+    }
+
+    // 模式内备份：可无 ref（用绑定）或显式 id@rev。
     let doc = undefined as ReturnType<typeof loadPlanArtefact>;
     if (refArg) {
       const parsed = parsePlanRefId(refArg);
@@ -265,40 +318,20 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
       } else {
         doc = loadPlanArtefact(cwd, refArg);
       }
-    } else if (session) {
+    } else {
       const id = session.planId;
       if (!id) {
         ctx.ui.notify("还没有绑定产物。先让模型写出 Tasks，或 /plan list 后 /plan approve <id@rev>。", "warning");
         return;
       }
       doc = loadPlanArtefact(cwd, id);
-    } else {
-      ctx.ui.notify(
-        "当前不在规划模式。先 /plan <任务>，或带显式引用：/plan approve <id@rev>。",
-        "warning",
-      );
-      return;
     }
     if (!doc) {
       ctx.ui.notify(refArg ? `找不到计划 ${refArg}` : "找不到当前绑定的计划文件。", "warning");
       return;
     }
 
-    // 模式外带 id@rev：用瞬时会话走同一分发入口，不进入规划模式（不写 session）。
-    const active: PlanSession =
-      session ??
-      ({
-        task: doc.task || doc.planId,
-        cascade: false,
-        round: 0,
-        allowPermission: false,
-        clarified: true,
-        planId: doc.planId,
-        planPath: doc.path,
-        planRev: doc.rev,
-      } satisfies PlanSession);
-
-    if (session?.activeRunId) {
+    if (session.activeRunId) {
       const manager = getManager();
       const runId = session.activeRunId;
       const status =
@@ -310,18 +343,12 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
       }
     }
 
-    const persist =
-      session != null
-        ? persistSession
-        : () => {
-            /* 瞬时会话：不落 plan-session */
-          };
-    await runExplicitApproveFlow(ctx, active, doc, {
+    await runExplicitApproveFlow(ctx, session, doc, {
       pi,
       getManager,
       getCwd,
       getStorage: options.getStorage,
-      persistSession: persist,
+      persistSession,
     });
   }
 

@@ -3,6 +3,7 @@
  * 每次 sync 出可批准产物后：有 UI 再弹批准选择框（主路径）；选 stay/revise 可继续改，
  * 下一轮产物更新会再弹。`/plan approve` 仅为无 UI / 模式外备份，与选择框同套分发。
  * [PLAN COMPLETE] = 结束规划阶段；[WORKFLOW COMPLETE] = 整段分发收工。有 Tasks 同轮优先 sync+UI。
+ * 级联(A)：回传后继续规划并再弹批准——不因 cascade 静默自动批；rev 漂移不豁免。
  *
  * plan 不另起运行时：批准只是把版本化产物交进管理器。
  */
@@ -37,7 +38,7 @@ import { planClarifyRequiredPrompt, planRefinePrompt } from "../parse/prompts.js
 import type { PlanSessionState } from "./persist.js";
 
 export const DISPATCH_NOW = "立即分发（本轮）"; // 兼容旧测试文案；有 UI 时不再展示
-export const DISPATCH_CASCADE = "自动级联（结果回传后继续规划并自动批准分发）";
+export const DISPATCH_CASCADE = "级联（结果回传后继续规划并再弹批准）";
 export const DISPATCH_STAY = "留在规划模式";
 export const DISPATCH_REVISE = "修改计划";
 
@@ -226,13 +227,8 @@ export async function runPlanTurn(
   bindArtefactToSession(session, artefact);
   persistSession();
 
-  // 级联：用户曾选过自动级联——结果回传后模型可再写 Tasks，本路径自动批准分发。
-  if (session.cascade) {
-    await dispatchPinnedArtefact(deps, ctx, session, artefact);
-    return;
-  }
-
-  // 主路径：每次产物就绪都弹批准框。stay/revise → 留在规划；下次 Tasks/revise sync 再弹。
+  // 级联(A)：不静默自动批——与无级联一样弹 UI / 走 headless env / 通知。
+  // cascade 只表示回传后仍留在规划并期待再弹批准。
   if (ctx.hasUI) {
     await runExplicitApproveFlow(ctx, session, artefact, {
       pi,
@@ -244,13 +240,21 @@ export async function runPlanTurn(
     return;
   }
 
-  // 无头：env 自动批准，否则只通知就绪。
+  // 无头自动批准仅认独立 env（≠ cascade）。cascade + 无 UI + 无 env → fail-closed。
   if (resolveHeadlessDispatchChoice() === "dispatch") {
     ctx.ui.notify(
       `无 UI：已按 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}=1 批准 ${artefact.planId}@${artefact.rev}。`,
       "warning",
     );
     await dispatchPinnedArtefact(deps, ctx, session, artefact, { issuer: "headless-auto" });
+    return;
+  }
+
+  if (session.cascade) {
+    ctx.ui.notify(
+      `级联已开但无交互 UI：不自动批准（级联=再弹批准，不是静默批）。产物 ${artefact.planId}@${artefact.rev}。请 /plan approve ${artefact.planId}@${artefact.rev}，或设 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}=1。`,
+      "warning",
+    );
     return;
   }
 
@@ -341,6 +345,7 @@ export async function runExplicitApproveFlow(
     return;
   }
   if (kind === "cascade") {
+    // A：打开级联并批准本轮；后续轮次再弹 UI，不静默批。
     session.cascade = true;
     persistSession();
   } else if (kind === "revise") {
@@ -366,11 +371,19 @@ export async function runExplicitApproveFlow(
     return;
   }
 
-  await dispatchPinnedArtefact(deps, ctx, session, artefact);
+  await dispatchPinnedArtefact(
+    { ...deps, pi: deps.pi },
+    ctx,
+    session,
+    artefact,
+    { issuer: "user-approve", repopOnDrift: true },
+  );
 }
 
+/** @returns dispatched | rev-drift（已绑定最新、未分发） */
 async function dispatchPinnedArtefact(
   deps: {
+    pi?: ExtensionAPI;
     getManager(): WorkflowManager;
     getCwd(): string;
     getStorage(): WorkflowStorage | undefined;
@@ -379,19 +392,30 @@ async function dispatchPinnedArtefact(
   ctx: Pick<ExtensionContext, "ui" | "hasUI">,
   session: PlanSessionState,
   artefact: PlanArtefact,
-  options?: { issuer?: "user-approve" | "headless-auto" | "cascade" },
-): Promise<void> {
+  options?: { issuer?: "user-approve" | "headless-auto" | "cascade"; repopOnDrift?: boolean },
+): Promise<"dispatched" | "rev-drift" | "failed"> {
   const latest = loadPlanArtefact(deps.getCwd(), artefact.planId) ?? artefact;
-  if (!session.cascade && ctx.hasUI && latest.rev !== artefact.rev) {
+  // 级联亦不豁免 rev：漂移则拒绝静默批，改弹 UI 重批。
+  if (latest.rev !== artefact.rev) {
     ctx.ui.notify(
       `计划已变为 ${latest.planId}@${latest.rev}（批准时是 @${artefact.rev}）。请再批准一次。`,
       "warning",
     );
     bindArtefactToSession(session, latest);
     deps.persistSession();
-    return;
+    if (options?.repopOnDrift !== false && ctx.hasUI && deps.pi) {
+      await runExplicitApproveFlow(ctx, session, latest, {
+        pi: deps.pi,
+        getManager: deps.getManager,
+        getCwd: deps.getCwd,
+        getStorage: deps.getStorage,
+        persistSession: deps.persistSession,
+      });
+    }
+    return "rev-drift";
   }
-  await startPlanDispatch(deps, ctx, session, latest, options);
+  const runId = await startPlanDispatch(deps, ctx, session, latest, options);
+  return runId ? "dispatched" : "failed";
 }
 
 function lastUserMessage(messages: unknown[]): { customType?: string } | undefined {
