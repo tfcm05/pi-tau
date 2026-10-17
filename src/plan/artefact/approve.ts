@@ -11,7 +11,7 @@ import {
 
 export const APPROVE_PREFIX = "批准分发 ";
 export const DISPATCH_RESUME_LAST = "重跑上一轮（resume，沿用 journal）";
-export const DISPATCH_OPEN_TODOS = "先核对待办（打开摘要）";
+export const DISPATCH_OPEN_TODOS = "先核对待办";
 
 export function approveLabelFor(doc: PlanArtefact): string {
   return `${APPROVE_PREFIX}${formatPlanRefId(doc.planId, doc.rev)}`;

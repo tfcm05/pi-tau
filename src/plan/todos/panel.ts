@@ -47,7 +47,7 @@ export async function showTodosPanel(
         : error instanceof Error
           ? error.message
           : String(error);
-    ui.notify(`待办拒载：${msg}。请修复或显式重置 todos.json。`, "error");
+    ui.notify(`待办拒载：${msg}。请修复该文件，或删后由下次 Tasks sync 重建。`, "error");
     return { state: null, closed: true, error: msg };
   }
 
