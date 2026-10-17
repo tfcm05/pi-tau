@@ -1,11 +1,11 @@
 /**
- * 编写与批准分发分阶段 + 级联(A) + MF1–MF4。
+ * 编写与批准分发分阶段 + 自动级联分发/续轮默认 + MF1–MF4。
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { parsePlanRefId, syncArtefactFromDispatchPlan } from "../src/plan/artefact/index.js";
 import { registerPlanMode } from "../src/plan/session/register.js";
@@ -16,7 +16,6 @@ import {
   detectPlanModeExit,
   formatArtefactReadyNotify,
   DISPATCH_STAY,
-  DISPATCH_CASCADE,
   runExplicitApproveFlow,
 } from "../src/plan/session/turn.js";
 import type { PlanSessionState } from "../src/plan/session/persist.js";
@@ -224,7 +223,7 @@ test("formatArtefactReadyNotify is headless backup hint", () => {
   const base = formatArtefactReadyNotify({
     planId: "demo",
     rev: 2,
-    path: ".pi/plans/demo.md",
+    path: ".pi/plans/demo/plan.md",
   } as never);
   assert.match(base, /产物已就绪 demo@2/);
   assert.match(base, /备份：/);
@@ -235,7 +234,7 @@ test("formatArtefactReadyNotify is headless backup hint", () => {
     {
       planId: "demo",
       rev: 2,
-      path: ".pi/plans/demo.md",
+      path: ".pi/plans/demo/plan.md",
     } as never,
     { headless: true },
   );
@@ -303,12 +302,6 @@ test("runPlanTurn: [WORKFLOW COMPLETE] alone exits with workflow message", async
   );
   assert.equal(exits.length, 1);
   assert.match(exits[0]!, /工作流目标已完成/);
-});
-
-test("DISPATCH_CASCADE label is cascade-A (re-prompt, not auto-approve)", () => {
-  assert.match(DISPATCH_CASCADE, /结果回传/);
-  assert.match(DISPATCH_CASCADE, /再弹批准/);
-  assert.doesNotMatch(DISPATCH_CASCADE, /自动批准/);
 });
 
 test("/plan approve id@rev outside plan mode still dispatches", async () => {
@@ -392,7 +385,7 @@ test("/plan approve id@rev outside plan mode still dispatches", async () => {
   }
 });
 
-test("cascade-A: cascade=true still pops approve UI (no silent dispatch)", async () => {
+test("default re-prompt: cascade field ignored; still pops approve UI (no silent)", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "plan-cascade-a-"));
   const selects: number[] = [];
   const started: string[] = [];
@@ -437,24 +430,23 @@ test("cascade-A: cascade=true still pops approve UI (no silent dispatch)", async
         persistSession: () => {},
       },
     );
-    assert.equal(selects.length, 1, "cascade-A must re-prompt UI");
+    assert.equal(selects.length, 1, "must re-prompt UI");
     assert.equal(started.length, 0, "stay must not dispatch");
-    assert.equal(session.cascade, true);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
 });
 
-test("cascade-A: choosing cascade sets flag and dispatches this round only", async () => {
-  const cwd = mkdtempSync(join(tmpdir(), "plan-cascade-pick-"));
-  const home = mkdtempSync(join(tmpdir(), "plan-cascade-home-"));
+test("approve select has no 级联/核对待办; 批准分发 dispatches", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "plan-slim-approve-"));
+  const home = mkdtempSync(join(tmpdir(), "plan-slim-home-"));
   try {
     await withFakeHomeAsync(home, async () => {
       const art = syncArtefactFromDispatchPlan(
         cwd,
-        "级联选项",
+        "瘦身批准",
         {
-          task: "级联选项",
+          task: "瘦身批准",
           tasks: [{ description: "一步" }],
           script: "plan",
           agentsNote: "",
@@ -463,7 +455,7 @@ test("cascade-A: choosing cascade sets flag and dispatches this round only", asy
         null,
       );
       const session: PlanSessionState = {
-        task: "级联选项",
+        task: "瘦身批准",
         cascade: false,
         round: 0,
         allowPermission: false,
@@ -479,11 +471,11 @@ test("cascade-A: choosing cascade sets flag and dispatches this round only", asy
           hasUI: true,
           ui: {
             select: async (_p: string, options: string[]) => {
-              assert.ok(
-                options.includes(DISPATCH_CASCADE),
-                `missing cascade opt: ${options.join("|")}`,
-              );
-              return DISPATCH_CASCADE;
+              assert.ok(!options.some((o) => /级联/.test(o)), options.join("|"));
+              assert.ok(!options.some((o) => /核对待办/.test(o)), options.join("|"));
+              const approve = options.find((o) => o.startsWith("批准分发"));
+              assert.ok(approve);
+              return approve!;
             },
             notify: (m: string) => notices.push(m),
             setStatus: () => {},
@@ -500,7 +492,7 @@ test("cascade-A: choosing cascade sets flag and dispatches this round only", asy
               listRuns: () => [],
               startInBackground: () => {
                 started.push("yes");
-                return { runId: "r-cas" };
+                return { runId: "r-ok" };
               },
             }) as never,
           getCwd: () => cwd,
@@ -508,7 +500,6 @@ test("cascade-A: choosing cascade sets flag and dispatches this round only", asy
           persistSession: () => {},
         },
       );
-      assert.equal(session.cascade, true, notices.join(" | "));
       assert.equal(started.length, 1, notices.join(" | "));
     });
   } finally {
@@ -723,7 +714,7 @@ test("MF4: out-of-mode wrong rev rejected; correct id@rev dispatches without per
   }
 });
 
-test("cascade + headless without env: no silent auto-approve", async () => {
+test("legacy cascade + headless without env: no silent auto-approve", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "plan-cascade-headless-"));
   const notices: string[] = [];
   const started: string[] = [];
@@ -766,7 +757,10 @@ test("cascade + headless without env: no silent auto-approve", async () => {
       },
     );
     assert.equal(started.length, 0);
-    assert.ok(notices.some((m) => /不会静默批准/.test(m) && /\/plan approve/.test(m)), notices.join("|"));
+    assert.ok(
+      notices.some((m) => /无 UI 默认不分发/.test(m) || (/不会静默批准/.test(m) && /\/plan approve/.test(m))),
+      notices.join("|"),
+    );
   } finally {
     if (prev === undefined) delete process.env.PI_PLAN_HEADLESS_AUTO_DISPATCH;
     else process.env.PI_PLAN_HEADLESS_AUTO_DISPATCH = prev;

@@ -8,6 +8,8 @@ export type PlanSubcommandName =
   | "status"
   | "list"
   | "show"
+  | "todos"
+  | "auto-cascade"
   | "approve"
   | "unlock"
   | "exit";
@@ -29,6 +31,13 @@ export const PLAN_SUBCOMMANDS: readonly PlanSubcommandSpec[] = [
   { name: "status", aliases: ["st"], summary: "当前会话与绑定产物", usage: "" },
   { name: "list", aliases: ["ls"], summary: "列出 .pi/plans", usage: "" },
   { name: "show", aliases: [], summary: "查看产物摘要（默认当前绑定）", usage: "[id]" },
+  { name: "todos", aliases: ["todo"], summary: "打开待办面板", usage: "[id]" },
+  {
+    name: "auto-cascade",
+    aliases: ["cascade-auto", "yolo"],
+    summary: "开/关自动级联分发（回传后自动推进并再分发；危险）",
+    usage: "on|off [--i-understand-auto-dispatch]",
+  },
   {
     name: "approve",
     aliases: [],
@@ -49,7 +58,7 @@ export const PLAN_SUBCOMMANDS: readonly PlanSubcommandSpec[] = [
  * 约定与官方 prompt-template 一致：`<>` 必填、`[]` 可选。
  */
 export const PLAN_COMMAND_ARGUMENT_HINT =
-  "[<任务>|status|list|show|approve|unlock [on|off]|exit]";
+  "[<任务>|status|list|show|todos|auto-cascade on|off|approve|unlock [on|off]|exit]";
 
 /**
  * 斜杠列表短说明（不含参数；参数走 argumentHint）。
@@ -71,6 +80,8 @@ export type PlanSlashIntent =
   | { kind: "status" }
   | { kind: "list" }
   | { kind: "show"; id?: string }
+  | { kind: "todos"; id?: string }
+  | { kind: "auto-cascade"; mode: "on" | "off" | "invalid"; understandAutoDispatch: boolean }
   | { kind: "approve"; ref?: string }
   | { kind: "unlock"; mode: "on" | "off" | "toggle" }
   | { kind: "exit" }
@@ -116,6 +127,16 @@ export function parsePlanSlashArgs(args: string): PlanSlashIntent {
       return { kind: "list" };
     case "show":
       return { kind: "show", id: rest[0] };
+    case "todos":
+      return { kind: "todos", id: rest[0] };
+    case "auto-cascade": {
+      const modeRaw = (rest[0] ?? "").toLowerCase();
+      if (modeRaw !== "on" && modeRaw !== "off") {
+        return { kind: "auto-cascade", mode: "invalid", understandAutoDispatch: false };
+      }
+      const understandAutoDispatch = rest.some((t) => t === "--i-understand-auto-dispatch");
+      return { kind: "auto-cascade", mode: modeRaw, understandAutoDispatch };
+    }
     case "approve":
       return { kind: "approve", ref: rest[0] };
     case "unlock": {
@@ -146,10 +167,12 @@ export function formatPlanHelp(): string {
     "exit ← off / quit",
     "list ← ls",
     "status ← st",
+    "todos ← todo",
+    "auto-cascade ← cascade-auto / yolo",
   ].join(" · ");
 
   return [
-    "规划 — 编写（可多轮）→ Tasks 后 UI 批准分发 → 启动；/plan approve 为备份。",
+    "规划 — 编写（可多轮）→ Tasks 后 UI 批准分发 → 启动；自动级联分发开则自动再批。/plan approve 为备份。",
     "",
     "用法",
     body,
@@ -180,10 +203,15 @@ const UNLOCK_MODE_COMPLETIONS = [
   { mode: "off", description: "恢复限制" },
 ] as const;
 
+const AUTO_CASCADE_MODE_COMPLETIONS = [
+  { mode: "on", description: "开启自动级联分发（须 --i-understand-auto-dispatch 或 UI 确认）" },
+  { mode: "off", description: "关闭" },
+] as const;
+
 /**
  * `/plan` 参数分层补全。
  * - 空 / 首词前缀 → 规范子命令名（含 help）
- * - `unlock`/`permission` + 空格或第二词前缀 → on/off（value 为整段参数）
+ * - `unlock`/`permission` / `auto-cascade`/`cascade-auto`/`yolo` + 空格或第二词前缀 → on/off
  * - 无匹配 → null（自由任务输入不强迫子命令）
  *
  * 宿主用 item.value **整段替换** argumentPrefix。
@@ -201,6 +229,20 @@ export function getPlanArgumentCompletions(
     if (headLower === "unlock" || headLower === "permission") {
       const second = (rest.match(/^\S*/)?.[0] ?? "").toLowerCase();
       const items = UNLOCK_MODE_COMPLETIONS.filter((m) => m.mode.startsWith(second)).map(
+        (m) => {
+          const value = `${head} ${m.mode}`;
+          return { value, label: value, description: m.description };
+        },
+      );
+      return items.length ? items : null;
+    }
+    if (
+      headLower === "auto-cascade" ||
+      headLower === "cascade-auto" ||
+      headLower === "yolo"
+    ) {
+      const second = (rest.match(/^\S*/)?.[0] ?? "").toLowerCase();
+      const items = AUTO_CASCADE_MODE_COMPLETIONS.filter((m) => m.mode.startsWith(second)).map(
         (m) => {
           const value = `${head} ${m.mode}`;
           return { value, label: value, description: m.description };

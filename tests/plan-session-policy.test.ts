@@ -48,7 +48,7 @@ test("restored snapshot with allowPermission true is cleared by helper", () => {
   const { state, clearedPermission } = clearPermissionOnResume(restored!);
   assert.equal(clearedPermission, true);
   assert.equal(state.allowPermission, false);
-  assert.equal(state.cascade, true);
+  assert.equal(state.cascade, false); // 产品面已删；读忽略旧 true
   assert.equal(state.activeRunId, "run-9");
 });
 

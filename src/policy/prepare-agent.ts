@@ -18,6 +18,7 @@ import { ensurePolicyGateOnPaths, resolvePolicyGateExtensionPath } from "./paths
 import type { PolicySealBinding } from "./bind.js";
 import { workflowProjectPaths } from "../infra/persistence/paths.js";
 import { sha256Json, sha256Text } from "./hash.js";
+import { stripTodoSection } from "../plan/artefact/format.js";
 
 export async function prepareAgentPolicyGate(options: {
   capsule: DispatchCapsule;
@@ -49,7 +50,7 @@ export async function prepareAgentPolicyGate(options: {
         { recoverable: false },
       );
     }
-    const content = readFileSync(abs, "utf8");
+    const content = stripTodoSection(readFileSync(abs, "utf8"));
     if (sha256Text(content) !== options.capsule.planRef.contentSha256) {
       throw new WorkflowError(
         `provable dispatch: plan contentSha256 drift (fail-closed)`,
