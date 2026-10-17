@@ -96,7 +96,7 @@ function tmpRoot(prefix: string): string {
 // Path B 旁路
 // ---------------------------------------------------------------------------
 
-test("钉死 binding：ALS 之外、无 ctx 也 deny（不再掉到「无 binding 放行」）", async () => {
+test("钉死 binding：ALS 之外、无 ctx 也 deny", async () => {
   const root = tmpRoot("p3-pin-");
   try {
     const binding = makeBinding(root, makePolicy(root, { tools: { allow: [], deny: ["bash"] } }));
@@ -717,7 +717,7 @@ test("真 SDK createCodingTools + 沙箱 ops + Path B：策略先拦，放行的
   }
 });
 
-test("守卫装在真 pi-agent-core Agent 实例上：accessor 生效且 Agent 读到的是守卫", async (t) => {
+test("真 Agent：安装工具面守卫后 accessor 生效，Agent 读到的是守卫", async (t) => {
   let AgentCtor: typeof import("@earendil-works/pi-agent-core").Agent;
   try {
     ({ Agent: AgentCtor } = await import("@earendil-works/pi-agent-core"));
@@ -742,7 +742,7 @@ test("守卫装在真 pi-agent-core Agent 实例上：accessor 生效且 Agent �
   }
 });
 
-test("真 AgentSession：customTools 缺项时基础内置 bash/edit/write 仍 active——守卫摘除并 block", async (t) => {
+test("真 AgentSession：customTools 未覆盖 bash/edit/write 时守卫摘除并 block", async (t) => {
   let sdk: typeof import("@earendil-works/pi-coding-agent");
   try {
     sdk = await import("@earendil-works/pi-coding-agent");
@@ -788,10 +788,10 @@ test("真 AgentSession：customTools 缺项时基础内置 bash/edit/write 仍 a
 });
 
 // ---------------------------------------------------------------------------
-// 审查 #13 修复回归（M1 / M2 / M3 / Lows）
+// covered 集合 / 真 session / 容器根与后台进程 / 特殊文件
 // ---------------------------------------------------------------------------
 
-test("M1：coveredToolNames 不信 baseToolsOverride 键；注册表里未包装的名字被剔除", async () => {
+test("coveredToolNames：不信 baseToolsOverride 键；注册表未包装名剔除", async () => {
   const root = tmpRoot("p3-m1a-");
   try {
     const binding = makeBinding(root, makePolicy(root));
@@ -813,7 +813,7 @@ test("M1：coveredToolNames 不信 baseToolsOverride 键；注册表里未包装
   }
 });
 
-test("M1 真 session：customTools 无 bash + baseToolsOverride:{bash} → SDK 不转发，守卫仍拒 bash", async (t) => {
+test("真 session：customTools 无 bash 且 baseToolsOverride 有 bash → createAgentSession 不转发，守卫仍拒", async (t) => {
   let sdk: typeof import("@earendil-works/pi-coding-agent");
   try {
     sdk = await import("@earendil-works/pi-coding-agent");
@@ -859,7 +859,7 @@ test("M1 真 session：customTools 无 bash + baseToolsOverride:{bash} → SDK �
   }
 });
 
-test("钉住 SDK 优先级：同名 registerTool 不覆盖已包装 customTools（SDK 升级回归）", async (t) => {
+test("真 session：同名 registerTool 不覆盖已包装 customTools", async (t) => {
   let sdk: typeof import("@earendil-works/pi-coding-agent");
   try {
     sdk = await import("@earendil-works/pi-coding-agent");
@@ -927,7 +927,7 @@ test("钉住 SDK 优先级：同名 registerTool 不覆盖已包装 customTools�
   }
 });
 
-test("M2：容器根校验（冒号/逗号/过宽/含 HOME/.git symlink 全拒）；.git/.husky 叠只读", () => {
+test("容器根校验：冒号/逗号/过宽/HOME/.git symlink 全拒；.git/.husky 叠只读", () => {
   const root = tmpRoot("p3-m2-");
   try {
     mkdirSync(join(root, ".git", "hooks"), { recursive: true });
@@ -963,7 +963,7 @@ test("M2：容器根校验（冒号/逗号/过宽/含 HOME/.git symlink 全拒�
   }
 });
 
-test("M2：.git 是 symlink → 容器模式装配即拒", () => {
+test("容器模式：writeRoot 顶层 .git 为 symlink → 装配即拒", () => {
   const root = tmpRoot("p3-m2-sym-");
   const other = tmpRoot("p3-m2-sym-t-");
   try {
@@ -976,7 +976,7 @@ test("M2：.git 是 symlink → 容器模式装配即拒", () => {
   }
 });
 
-test("M3：`cmd &` 攥着 stdout 也不挂 exec，且被清扫", async () => {
+test("subprocess bash：`cmd &` 攥着 stdout 也不挂 exec，且被清扫", async () => {
   const root = tmpRoot("p3-m3-bg-");
   try {
     const ctx = subprocessCtx(root);
@@ -997,7 +997,7 @@ test("M3：`cmd &` 攥着 stdout 也不挂 exec，且被清扫", async () => {
   }
 });
 
-test("M3：setsid -f 脱离进程组的后台进程存活（诚实上限），但 exec 不挂", async (t) => {
+test("subprocess bash：setsid -f 脱离进程组的后台进程可存活，但 exec 不挂", async (t) => {
   const root = tmpRoot("p3-m3-setsid-");
   try {
     const have = await runBash(subprocessCtx(root), "command -v setsid >/dev/null && echo yes || echo no", root);
@@ -1024,7 +1024,7 @@ test("M3：setsid -f 脱离进程组的后台进程存活（诚实上限），�
   }
 });
 
-test("M3：未给 timeout 时用有限默认上限", async () => {
+test("subprocess bash：未给 timeout 时用有限默认上限", async () => {
   const root = tmpRoot("p3-m3-deftimeout-");
   try {
     const ctx = createToolSandboxContext({
@@ -1039,7 +1039,7 @@ test("M3：未给 timeout 时用有限默认上限", async () => {
   }
 });
 
-test("L3：硬链接写穿被拒（write/edit），外部文件不变；新文件与普通改写正常", async () => {
+test("fs ops：硬链接写穿被拒（write/edit）；新文件与普通改写正常", async () => {
   const root = tmpRoot("p3-hl-");
   const outside = tmpRoot("p3-hl-out-");
   try {
@@ -1061,7 +1061,7 @@ test("L3：硬链接写穿被拒（write/edit），外部文件不变；新文�
   }
 });
 
-test("L6：FIFO 读/写被拒且不挂起", async () => {
+test("fs ops：FIFO 读/写被拒且不挂起", async () => {
   const root = tmpRoot("p3-fifo-");
   try {
     const { execFileSync } = await import("node:child_process");
@@ -1080,10 +1080,10 @@ test("L6：FIFO 读/写被拒且不挂起", async () => {
 });
 
 // ---------------------------------------------------------------------------
-// R2 nits：N-3 注册表复核跳过告警 / N-5 timeout 钳制 / dockerClientEnv / L4
+// 注册表复核告警 / timeout 钳制 / docker 客户端 env / 沙箱键冲突
 // ---------------------------------------------------------------------------
 
-test("N-3：会话缺 getToolDefinition 或名字未注册 → warn 且报告 registryUnconfirmed", () => {
+test("工具面守卫：会话缺 getToolDefinition 或名字未注册 → warn + registryUnconfirmed", () => {
   const root = tmpRoot("p3-n3-");
   const warns: string[] = [];
   const origWarn = console.warn;
@@ -1113,7 +1113,7 @@ test("N-3：会话缺 getToolDefinition 或名字未注册 → warn 且报告 re
   }
 });
 
-test("N-5：超大 timeout 钳到 setTimeout 上限，不会被 Node 截成 1ms 立即超时", async () => {
+test("subprocess bash：超大 timeout 钳到 setTimeout 上限", async () => {
   const root = tmpRoot("p3-n5-");
   try {
     const ctx = subprocessCtx(root);
@@ -1159,7 +1159,7 @@ test("dockerClientEnv：只带 PATH + docker 连接变量；不带宿主密钥/�
   assert.equal(bare.PATH, "/usr/bin:/bin");
 });
 
-test("L4：baseToolsOverride 的键与沙箱接管的名字重名 → 拒；无重名/缺省通过", async () => {
+test("沙箱：baseToolsOverride 键与沙箱接管名重名 → 拒；无重名/缺省通过", async () => {
   const { assertBaseOverrideDoesNotShadowSandbox } = await import("../src/policy/index.js");
   assert.doesNotThrow(() => assertBaseOverrideDoesNotShadowSandbox(undefined));
   assert.doesNotThrow(() => assertBaseOverrideDoesNotShadowSandbox({ grep: {}, my_tool: {} }));
@@ -1173,10 +1173,10 @@ test("L4：baseToolsOverride 的键与沙箱接管的名字重名 → 拒；无�
 });
 
 // ---------------------------------------------------------------------------
-// 真 docker 之后补的缺口（N-1 / N-2 / N-7 / isSensitivePath / kill+rm）
+// 容器根黑名单 / 只读叠层 / 敏感路径 / docker kill+rm
 // ---------------------------------------------------------------------------
 
-test("N-1：容器根黑名单按前缀 + HOME 敏感子目录 + symlink 根（不再只是精确匹配）", () => {
+test("容器根黑名单：前缀匹配 + HOME 敏感子目录 + symlink 根", () => {
   const root = tmpRoot("p3-n1-");
   try {
     const ctx = createToolSandboxContext({ mode: "subprocess", binding: makeBinding(root, makePolicy(root)) });
@@ -1208,7 +1208,7 @@ test("N-1：容器根黑名单按前缀 + HOME 敏感子目录 + symlink 根（�
   }
 });
 
-test("N-2：只叠 writeRoot 顶层 .git/.husky/.githooks；嵌套不扫；顶层 symlink 拒", () => {
+test("容器只读叠层：仅 writeRoot 顶层 .git/.husky/.githooks；嵌套不扫；顶层 symlink 拒", () => {
   const root = tmpRoot("p3-n2-");
   try {
     mkdirSync(join(root, ".git", "hooks"), { recursive: true });
@@ -1232,7 +1232,7 @@ test("N-2：只叠 writeRoot 顶层 .git/.husky/.githooks；嵌套不扫；顶�
   }
 });
 
-test("N-7：沙箱模式下 grep/find/ls（宿主 rg/fd/readdir）不放行；其它名字不受影响", () => {
+test("沙箱：grep/find/ls（宿主 rg/fd/readdir）不放行；其它名字不受影响", () => {
   const t = (name: string) => ({ name });
   assert.throws(() => assertNoUnconfinedHostFsTools([t("grep")], "opts.tools"), /grep.*without realpath confinement/);
   assert.throws(() => assertNoUnconfinedHostFsTools([t("read"), t("find")], "opts.tools"), /find/);
@@ -1335,13 +1335,13 @@ test("编排容器启动规格带隔离旗标与 --name（可按名 kill）", ()
     assert.match(joined, re);
   }
   assert.ok(!spec.args.some((a) => /:rw$/.test(a)));
-  // N-3：覆盖镜像 ENTRYPOINT，入口是 node 本身，镜像名之后只剩脚本路径
+  // 覆盖镜像 ENTRYPOINT：入口是 node 本身，镜像名之后只剩脚本路径
   const ei = spec.args.indexOf("--entrypoint");
   assert.ok(ei > 0 && spec.args[ei + 1] === "node");
   assert.deepEqual(spec.args.slice(spec.args.indexOf("img:1")), ["img:1", "/r/dist/script-subprocess.js"]);
 });
 
-test("R3 L-1：宿主 write/edit/mkdir 不得进 .git/.husky/.githooks（任意深度，含 .git/modules/**）；普通路径与根本身带这些段不受影响", async () => {
+test("fs ops：write/edit/mkdir 不得进 .git/.husky/.githooks（任意深度）；普通路径不受影响", async () => {
   const root = tmpRoot("p3-l1-");
   try {
     const binding = makeBinding(root, makePolicy(root));
@@ -1368,7 +1368,7 @@ test("R3 L-1：宿主 write/edit/mkdir 不得进 .git/.husky/.githooks（任意�
   }
 });
 
-test("R3 L-2：顶层扫描不因中层不可读目录失败；mount 根必须已存在", async () => {
+test("容器叠层扫描：中层不可读不失败；mount 根必须已存在", async () => {
   const root = tmpRoot("p3-l2-");
   const locked = join(root, "locked");
   try {
@@ -1395,7 +1395,7 @@ test("R3 L-2：顶层扫描不因中层不可读目录失败；mount 根必须�
   }
 });
 
-test("R4 L-8：段匹配大小写不敏感（.GIT / .Husky / .GitHooks）", async () => {
+test("fs ops：.git/.husky/.githooks 段匹配大小写不敏感", async () => {
   const root = tmpRoot("p3-l8-");
   try {
     const ctx = createToolSandboxContext({ mode: "subprocess", binding: makeBinding(root, makePolicy(root)) });
@@ -1409,7 +1409,7 @@ test("R4 L-8：段匹配大小写不敏感（.GIT / .Husky / .GitHooks）", asyn
   }
 });
 
-test("R4 L-5：顶层 symlink / 非法叠加路径 fail-closed 并带修复提示", async () => {
+test("容器叠层：顶层 symlink / 非法路径 fail-closed 并带修复提示", async () => {
   const root = tmpRoot("p3-l5-");
   try {
     symlinkSync("/nonexistent", join(root, ".git"));
@@ -1429,7 +1429,7 @@ test("R4 L-5：顶层 symlink / 非法叠加路径 fail-closed 并带修复提�
   }
 });
 
-test("R4 L-9：清理放弃 / daemon 不可用时 console.warn（同名只一次），而不是静默", async () => {
+test("dockerKillAndRm：清理放弃 / daemon 不可用时 console.warn（同名只一次）", async () => {
   const warns: string[] = [];
   const origWarn = console.warn;
   console.warn = (...a: unknown[]) => {

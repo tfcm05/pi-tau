@@ -306,7 +306,7 @@ function parseOrFlag(text, requiredKeys) {
 
 **Path B（P1.5）：** ALS 密封下，WorkflowAgent 组装并交给 session 的 `customTools` 表会包装 `execute`，与 Path A `tool_call` 共用同一 `evaluateSealedToolCall`。覆盖面 = 该表内工具；`registerTool` / 宿主 MCP / 表外内置工具由下面的 P3/P4 守卫另行拦截；宿主侧包装前泄漏的原引用不在覆盖范围内。
 
-**Path B 旁路守卫（P3/P4）：** 密封下，包装时把密封绑定固定进闭包（离开 ALS 或没有 ctx 也不会掉回「无绑定放行」）；会话创建后、首次 prompt 前，在 agent 循环的 `beforeToolCall` 上装一道守卫：**不在已包装 customTools 里的工具名一律拒绝**，并发 `policy.denied`，同时尽量把它从已启用列表里摘掉。嵌套 `ctx.executeTool` 走 session 的 `_beforeToolCall`，与顶层共用同一面判定；注册表里未覆盖工具的 `execute` 再包一层表面拒绝。因此 `registerTool`、宿主 MCP、未覆盖内置工具在顶层与嵌套路径上都会被拒。守卫装不上（会话没有 `agent`；或正式 AgentSession 缺 `_beforeToolCall` / `_toolRegistry`）→ 抛错，不启动。`baseToolsOverride` 在 pi SDK 1.2.0 上**不起作用**（SDK 不转发该字段），所以它的键**不**计入已覆盖集合。限制：宿主代码直接持有的原始工具引用不在约束内；扩展热重载若重建注册表会冲掉注册表密封层（`_beforeToolCall` 钩子仍在）；守卫只判「是否在已包装面内」，内容判定仍由 Path A/B 负责。
+**Path B 旁路守卫（P3/P4）：** 密封下，包装时把密封绑定固定进闭包（离开 ALS 或没有 ctx 也不会掉回「无绑定放行」）；会话创建后、首次 prompt 前，在 agent 循环的 `beforeToolCall` 上装一道守卫：**不在已包装 customTools 里的工具名一律拒绝**，并发 `policy.denied`，同时尽量把它从已启用列表里摘掉。嵌套 `ctx.executeTool` 走 session 的 `_beforeToolCall`，与顶层共用同一面判定；注册表里未覆盖工具的 `execute` 再包一层表面拒绝。因此 `registerTool`、宿主 MCP、未覆盖内置工具在顶层与嵌套路径上都会被拒。守卫装不上（会话没有 `agent`；或正式 AgentSession 缺 `_beforeToolCall` / `_toolRegistry`）→ 抛错，不启动。`baseToolsOverride` 在 pi SDK 1.2.0–1.3.0 上**不起作用**（SDK 不转发该字段），所以它的键**不**计入已覆盖集合。限制：宿主代码直接持有的原始工具引用不在约束内；扩展热重载若重建注册表会冲掉注册表密封层（`_beforeToolCall` 钩子仍在）；守卫只判「是否在已包装面内」，内容判定仍由 Path A/B 负责。
 
 **工具沙箱（P3，opt-in）：** `DW_TOOL_SANDBOX=subprocess|container`，或 `WorkflowAgentOptions.toolSandbox`（只有宿主能设，工作流脚本改不了）。默认 `off`。只对带密封的受管 `agent()` 生效；开了却没有密封、模式写错、缺 docker / 缺本地镜像、容器根路径不合格、或注入的工具与 `read`/`bash`/`write`/`edit` 同名 → 抛错，**不**悄悄回到宿主直跑。
 
