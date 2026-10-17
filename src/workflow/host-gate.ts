@@ -6,7 +6,7 @@
  * 的本地校验，命名刻意用 `hostGate` 避开冲突。
  *
  * journal 回放命中默认不重跑；对象设 `forceOnReplay: true` 时再跑，失败 → HOST_GATE_FAILED（不返回缓存）。
- * 无显式 timeout/cwd/env/forceOnReplay 时身份为命令字符串（对齐 #22）；显式字段以对象入哈希。
+ * 无显式 timeout/cwd/env/forceOnReplay 时身份为命令字符串；显式字段以对象入哈希。
  */
 import { execFile } from "node:child_process";
 import { realpathSync, statSync } from "node:fs";
@@ -258,10 +258,6 @@ export function bindHostGateToSealRoot(
 }
 
 /**
- * 写入 journal 身份哈希的稳定形态。
- * 无显式 timeoutMs/cwd/env 时返回裸字符串（对齐 #22 resume）；任一显式字段用对象。
- */
-/**
  * UI 落盘用：command 原文按 grapheme 截断（约 60）。不含 env/cwd/timeout。
  * 可能含命令行密钥——与 `.log` 同级；调用方勿写空串冒充有门。
  */
@@ -274,6 +270,10 @@ export function hostGateSummaryForUi(command: string, maxGraphemes = 60): string
   return `${parts.slice(0, Math.max(0, maxGraphemes - 1)).join("")}…`;
 }
 
+/**
+ * 写入 journal 身份哈希的稳定形态。
+ * 无显式 timeoutMs/cwd/env/forceOnReplay 时返回裸字符串；任一显式字段用对象。
+ */
 export function hostGateIdentity(gate: NormalizedHostGate): HostGateIdentity {
   const hasExtras =
     gate.timeoutMs !== undefined ||
