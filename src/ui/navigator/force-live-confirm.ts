@@ -1,6 +1,6 @@
 /**
  * 导航器 forceLive 确认流：timeline `r` 与失败一键 `R` 共用。
- * 无 ui.confirm → fail-closed（不调 resume）。成功后由调用方打开 w（#27）。
+ * 无 ui.confirm → fail-closed（不调 resume）。成功后由调用方打开 w。
  */
 
 import {

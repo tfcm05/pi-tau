@@ -232,7 +232,7 @@ export interface PersistedRunState {
    */
   pendingDelivery?: PendingDeliveryMarker;
   /**
-   * 本 run 保留的 worktree 清单（#26 完整阶段）。omit = 旧记录。
+   * 本 run 保留的 worktree 清单。omit = 旧记录。
    * 删树成功后移除对应 path；kept:false 不参与可删旁证。
    */
   worktrees?: PersistedWorktreeEntry[];

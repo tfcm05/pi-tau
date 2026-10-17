@@ -190,7 +190,7 @@ test("hostGate cwd：使用显式 agent cwd", async () => {
   assert.equal(result.result, "ok");
 });
 
-test("hostGate 身份：无 timeout/cwd/env 为裸字符串（对齐 #22）；显式字段改哈希", () => {
+test("hostGate 身份：无 timeout/cwd/env 为裸字符串；显式字段改哈希", () => {
   assert.equal(hostGateIdentity(normalizeHostGate("npm test")!), "npm test");
   assert.equal(hostGateIdentity(normalizeHostGate({ command: "npm test" })!), "npm test");
   assert.deepEqual(hostGateIdentity(normalizeHostGate({ command: "npm test", forceOnReplay: true })!), {
@@ -209,7 +209,7 @@ test("hostGate 身份：无 timeout/cwd/env 为裸字符串（对齐 #22）；�
     command: "npm test",
     env: { A: "2", Z: "1" },
   });
-  // #22 journal 身份字节：hostGate 值为字符串，不是 { command }
+  // journal 身份字节：hostGate 值为字符串，不是 { command }
   assert.equal(JSON.stringify({ hostGate: hostGateIdentity(normalizeHostGate("npm test")!) }), '{"hostGate":"npm test"}');
 
   const a = hashAgentCall("p", undefined, undefined, {}, null, undefined);
