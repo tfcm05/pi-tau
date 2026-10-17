@@ -1,9 +1,8 @@
 /**
  * agent_end 回合引擎：完成 / 澄清 / 同步产物。
- * 每次 sync 出可批准产物后：有 UI 再弹批准选择框（主路径）；选 stay/revise 可继续改，
- * 下一轮产物更新会再弹。`/plan approve` 仅为无 UI / 模式外备份，与选择框同套分发。
- * [PLAN COMPLETE] = 结束规划阶段；[WORKFLOW COMPLETE] = 整段分发收工。有 Tasks 同轮优先 sync+UI。
- * 级联(A)：回传后继续规划并再弹批准——不因 cascade 静默自动批；rev 漂移不豁免。
+ * 每次 sync 出可批准产物后：默认有 UI 再弹批准选择框；YOLO 开时自动再批（issuer yolo-auto）。
+ * `/plan approve` 仅为无 UI / 模式外备份。YOLO ≠ HEADLESS：无 UI 仍须 env。
+ * [PLAN COMPLETE] = 结束规划阶段；[WORKFLOW COMPLETE] = 整段分发收工。
  *
  * plan 不另起运行时：批准只是把版本化产物交进管理器。
  */
@@ -13,7 +12,6 @@ import type { WorkflowManager } from "../../manager/index.js";
 import type { WorkflowStorage } from "../../infra/persistence/saved.js";
 import {
   APPROVE_PREFIX,
-  DISPATCH_OPEN_TODOS,
   DISPATCH_RESUME_LAST,
   approveLabelFor,
   flatPathRejectReason,
@@ -24,7 +22,13 @@ import {
   syncArtefactFromDispatchPlan,
   type PlanArtefact,
 } from "../artefact/index.js";
-import { advanceCurrent, clearYolo, loadTodos, showTodosPanel, syncTodosFromTasks } from "../todos/index.js";
+import {
+  advanceCurrent,
+  clearYolo,
+  loadTodos,
+  loadTodosWithMeta,
+  YOLO_LEGACY_CLEARED_NOTIFY,
+} from "../todos/index.js";
 import { bindArtefactToSession, startPlanDispatch } from "./dispatch.js";
 import { type PlanInteraction, showPlanInteraction } from "../ui.js";
 import {
@@ -39,7 +43,6 @@ import { planClarifyRequiredPrompt, planRefinePrompt } from "../parse/prompts.js
 import type { PlanSessionState } from "./persist.js";
 
 export const DISPATCH_NOW = "立即分发（本轮）"; // 兼容旧测试文案；有 UI 时不再展示
-export const DISPATCH_CASCADE = "级联（结果回传后继续规划并再弹批准）";
 export const DISPATCH_STAY = "留在规划模式";
 export const DISPATCH_REVISE = "修改计划";
 
@@ -49,17 +52,14 @@ import {
 } from "./headless.js";
 export { PLAN_HEADLESS_AUTO_DISPATCH_ENV, resolveHeadlessDispatchChoice };
 
-
 /** 选择框取消或未知返回值都留在规划模式。 */
 export function classifyDispatchChoice(
   choice: string | undefined,
-): "dispatch" | "cascade" | "revise" | "stay" | "resume" | "todos" {
+): "dispatch" | "revise" | "stay" | "resume" {
   if (!choice) return "stay";
   if (choice === DISPATCH_RESUME_LAST) return "resume";
-  if (choice === DISPATCH_OPEN_TODOS) return "todos";
   if (choice.startsWith(APPROVE_PREFIX)) return "dispatch";
   if (choice === DISPATCH_NOW) return "dispatch"; // 无头/旧路径
-  if (choice === DISPATCH_CASCADE) return "cascade";
   if (choice === DISPATCH_REVISE) return "revise";
   return "stay";
 }
@@ -93,9 +93,6 @@ export interface PlanTurnDeps {
   persistSession(): void;
 }
 
-
-
-
 /** 同轮有可分发 Tasks 时忽略；仅独占行时表示结束规划阶段。 */
 export function shouldExitOnPlanComplete(text: string): boolean {
   return /^\s*\[PLAN COMPLETE\]\s*$/m.test(text);
@@ -111,6 +108,16 @@ export function detectPlanModeExit(text: string): "workflow" | "plan" | null {
   if (shouldExitOnWorkflowComplete(text)) return "workflow";
   if (shouldExitOnPlanComplete(text)) return "plan";
   return null;
+}
+
+/** YOLO 自动批门闩：有 UI 或 HEADLESS env；yolo 须为 true（已过 R-MF1）。 */
+export function canYoloAutoDispatch(
+  hasUI: boolean,
+  yolo: boolean | undefined,
+  headlessChoice: ReturnType<typeof resolveHeadlessDispatchChoice> = resolveHeadlessDispatchChoice(),
+): boolean {
+  if (yolo !== true) return false;
+  return hasUI || headlessChoice === "dispatch";
 }
 
 export async function runPlanTurn(
@@ -176,13 +183,16 @@ export async function runPlanTurn(
         session.activeRunId = undefined;
         persistSession();
       }
-      // MF2：yolo 仅推进 current + 规划提示；永不自动批准 / materialize。
+      // YOLO：回传先推进 current；随后若 sync 出 Tasks → 自动批（本回合无 Tasks 则仅 refine）。
       if (session.planId) {
         try {
-          const todos = loadTodos(deps.getCwd(), session.planId);
-          if (todos.yolo) {
+          const meta = loadTodosWithMeta(deps.getCwd(), session.planId);
+          if (meta.clearedLegacyYolo) {
+            ctx.ui.notify(YOLO_LEGACY_CLEARED_NOTIFY, "warning");
+          }
+          if (meta.state.yolo) {
             advanceCurrent(deps.getCwd(), session.planId);
-            ctx.ui.notify("yolo：已推进到下一项待办（仍须批准分发，不会自动批）。", "info");
+            ctx.ui.notify("YOLO：已推进；有新 Tasks 将自动批准分发", "info");
           }
         } catch {
           /* 损坏 store：忽略，继续 refine */
@@ -234,6 +244,17 @@ export async function runPlanTurn(
     ctx.ui.notify(`同步失败（旧平铺路径）：${flatReason}`, "error");
     return;
   }
+  // R-MF1：在 sync（会 loadTodos）前先迁移并通知，避免被 sync 吃掉 cleared 标志
+  if (session.planId) {
+    try {
+      const pre = loadTodosWithMeta(deps.getCwd(), session.planId);
+      if (pre.clearedLegacyYolo) {
+        ctx.ui.notify(YOLO_LEGACY_CLEARED_NOTIFY, "warning");
+      }
+    } catch {
+      /* 损坏：sync 侧另处理 */
+    }
+  }
   const existing =
     (session.planId ? loadPlanArtefact(deps.getCwd(), session.planId) : undefined) ??
     (session.planPath ? loadPlanArtefact(deps.getCwd(), session.planPath) : undefined);
@@ -247,20 +268,50 @@ export async function runPlanTurn(
   bindArtefactToSession(session, artefact);
   persistSession();
 
-  // 级联(A)：不静默自动批——与无级联一样弹 UI / 走 headless env / 通知。
-  // cascade 只表示回传后仍留在规划并期待再弹批准。
-  if (ctx.hasUI) {
-    await runExplicitApproveFlow(ctx, session, artefact, {
-      pi,
-      getManager: deps.getManager,
-      getCwd: deps.getCwd,
-      getStorage: deps.getStorage,
-      persistSession,
+  let yolo = false;
+  try {
+    yolo = loadTodos(deps.getCwd(), artefact.planId).yolo === true;
+  } catch {
+    yolo = false;
+  }
+
+  const approveDeps = {
+    pi,
+    getManager: deps.getManager,
+    getCwd: deps.getCwd,
+    getStorage: deps.getStorage,
+    persistSession,
+  };
+
+  // YOLO 自动批（有 UI，或无 UI + HEADLESS）；失败回落弹 select / notify（N1）。
+  if (canYoloAutoDispatch(ctx.hasUI, yolo)) {
+    ctx.ui.notify(
+      `YOLO：自动批准 ${artefact.planId}@${artefact.rev}`,
+      ctx.hasUI ? "info" : "warning",
+    );
+    const outcome = await dispatchPinnedArtefact(deps, ctx, session, artefact, {
+      issuer: "yolo-auto",
+      repopOnDrift: true,
     });
+    if (outcome === "dispatched" || outcome === "rev-drift") return;
+    if (ctx.hasUI) {
+      ctx.ui.notify("YOLO 自动分发失败，请手批或留在规划。", "warning");
+      await runExplicitApproveFlow(ctx, session, artefact, approveDeps);
+      return;
+    }
+    ctx.ui.notify(
+      `YOLO 自动分发失败。请 /plan approve ${artefact.planId}@${artefact.rev}，或检查 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}。`,
+      "error",
+    );
     return;
   }
 
-  // 无头自动批准仅认独立 env（≠ cascade）。cascade + 无 UI + 无 env → fail-closed。
+  if (ctx.hasUI) {
+    await runExplicitApproveFlow(ctx, session, artefact, approveDeps);
+    return;
+  }
+
+  // 无头自动批准仅认独立 env（≠ YOLO）。YOLO + 无 UI + 无 env → fail-closed。
   if (resolveHeadlessDispatchChoice() === "dispatch") {
     ctx.ui.notify(
       `无 UI：已按 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}=1 批准 ${artefact.planId}@${artefact.rev}。`,
@@ -270,9 +321,9 @@ export async function runPlanTurn(
     return;
   }
 
-  if (session.cascade) {
+  if (yolo) {
     ctx.ui.notify(
-      `级联已开但无 UI：不会静默批准。请 /plan approve ${artefact.planId}@${artefact.rev}，或设 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}=1。`,
+      `YOLO 已开但无 UI：不会静默批准。请 /plan approve ${artefact.planId}@${artefact.rev}，或设 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}=1。`,
       "warning",
     );
     return;
@@ -303,8 +354,9 @@ export interface ExplicitApproveDeps {
 }
 
 /**
- * 批准选择框 + 分发。主路径：每次 Tasks/revise sync 后由 runPlanTurn 调用。
+ * 批准选择框 + 分发。主路径：每次 Tasks/revise sync 后由 runPlanTurn 调用（YOLO 关时）。
  * 备份：`/plan approve`（无 UI 或模式外）也走这里；无 UI 时直接按当前 rev 分发。
+ * 瘦身：无「级联」「先核对待办」；待办看 show/status/todos 面板。
  */
 export async function runExplicitApproveFlow(
   ctx: Pick<ExtensionContext, "ui" | "hasUI">,
@@ -334,13 +386,7 @@ export async function runExplicitApproveFlow(
 
   let choice: string | undefined;
   if (ctx.hasUI) {
-    const options = [
-      approveLabelFor(artefact),
-      DISPATCH_CASCADE,
-      DISPATCH_OPEN_TODOS,
-      DISPATCH_STAY,
-      DISPATCH_REVISE,
-    ];
+    const options = [approveLabelFor(artefact), DISPATCH_STAY, DISPATCH_REVISE];
     if (session.lastFailedRunId) options.splice(1, 0, DISPATCH_RESUME_LAST);
     choice = await ctx.ui.select(
       `${formatApproveSummary(artefact, deps.getCwd())}\n\n钉住当前 rev；改完会再弹。可选留在规划/修改。`,
@@ -351,47 +397,11 @@ export async function runExplicitApproveFlow(
   }
 
   const kind = classifyDispatchChoice(choice);
-  if (kind === "todos") {
-    // MF3：关面板后必须再入批准 select；面板期 rev 漂移 → notify + 绑最新再弹；不自动 dispatch。
-    const enteredRev = artefact.rev;
-    const cwd = deps.getCwd();
-    await showTodosPanel(ctx.ui, cwd, artefact.planId, ctx.hasUI);
-    if (!ctx.hasUI) {
-      ctx.ui.notify(`无 UI：请用 /plan approve ${artefact.planId}@${artefact.rev}（不会自动批准）。`, "warning");
-      return;
-    }
-    const doc = loadPlanArtefact(cwd, artefact.planId);
-    if (!doc) {
-      ctx.ui.notify(`核对待办后无法加载计划 ${artefact.planId}。`, "error");
-      return;
-    }
-    if (doc.rev !== enteredRev) {
-      ctx.ui.notify(
-        `契约 rev 已变（${enteredRev}→${doc.rev}），已绑定最新。`,
-        "warning",
-      );
-      try {
-        syncTodosFromTasks(cwd, doc.planId, doc.rev, doc.tasks);
-      } catch {
-        ctx.ui.notify("待办相对契约对齐失败（摘要警告，不阻断批准）。", "warning");
-      }
-      bindArtefactToSession(session, doc);
-      persistSession();
-      await runExplicitApproveFlow(ctx, session, doc, deps);
-      return;
-    }
-    await runExplicitApproveFlow(ctx, session, doc, deps);
-    return;
-  }
   if (kind === "resume") {
     await tryResumeLast();
     return;
   }
-  if (kind === "cascade") {
-    // A：打开级联并批准本轮；后续轮次再弹 UI，不静默批。
-    session.cascade = true;
-    persistSession();
-  } else if (kind === "revise") {
+  if (kind === "revise") {
     if (ctx.hasUI) {
       const refinement = await ctx.ui.editor(
         "修改计划（作为补充指令发回；也可直接改 .pi/plans/<id>/plan.md）：",
@@ -405,7 +415,8 @@ export async function runExplicitApproveFlow(
       }
     }
     return;
-  } else if (kind === "dispatch") {
+  }
+  if (kind === "dispatch") {
     if (ctx.hasUI && !matchesApprovedRef(choice, artefact)) {
       ctx.ui.notify("批准已过期或文案不匹配：请重新选择当前 planId@rev。", "warning");
       return;
@@ -423,7 +434,7 @@ export async function runExplicitApproveFlow(
   );
 }
 
-/** @returns dispatched | rev-drift（已绑定最新、未分发） */
+/** @returns dispatched | rev-drift（已绑定最新、未分发） | failed */
 async function dispatchPinnedArtefact(
   deps: {
     pi?: ExtensionAPI;
@@ -435,10 +446,13 @@ async function dispatchPinnedArtefact(
   ctx: Pick<ExtensionContext, "ui" | "hasUI">,
   session: PlanSessionState,
   artefact: PlanArtefact,
-  options?: { issuer?: "user-approve" | "headless-auto" | "cascade"; repopOnDrift?: boolean },
+  options?: {
+    issuer?: "user-approve" | "headless-auto" | "yolo-auto" | "cascade";
+    repopOnDrift?: boolean;
+  },
 ): Promise<"dispatched" | "rev-drift" | "failed"> {
   const latest = loadPlanArtefact(deps.getCwd(), artefact.planId) ?? artefact;
-  // 级联亦不豁免 rev：漂移则拒绝静默批，改弹 UI 重批。
+  // issuer 不豁免 rev：漂移则拒绝静默批，改弹 UI 重批。
   if (latest.rev !== artefact.rev) {
     ctx.ui.notify(
       `计划已变为 ${latest.planId}@${latest.rev}（批准时是 @${artefact.rev}）。请再批准一次。`,

@@ -30,7 +30,7 @@ ui.ts                   交互弹窗
   │  复杂任务先 [PLAN ASK]|[PLAN CHOOSE]
   ▼
 聊天输出 Tasks/Agents/Script  ──sync──▶  .pi/plans/<id>/plan.md  +  workflow.js  (rev++)；todos.json 顺带 upsert
-  │  有 UI：选择框（批准 / 级联 / 留在规划 / 修改…）；选 stay/revise 可继续提问与改文件
+  │  有 UI：选择框（批准 / 留在规划 / 修改…）；YOLO 开则自动再批；选 stay/revise 可继续改
   ▼ 用户批准「批准分发 id@rev」或 `/plan approve [id@rev]`
 materialize() ──▶ 优先用磁盘 .workflow.js（无则生成并落盘）→ saved plan--<id>  +  args.planRef
   │
@@ -54,7 +54,7 @@ WorkflowManager.startInBackground(script, args, { tokenBudget, costBudget, maxAg
 - 每次产物就绪 UI **再弹**批准（主路径；可留在规划/修改）；`/plan approve [id@rev]` 为备份（无 UI / 模式外），同套分发。
 - 无 UI 默认不分发；`PI_PLAN_HEADLESS_AUTO_DISPATCH=1` 才按当前 rev 自动批准。
 - 有 UI 时必须点中当前 `planId@rev`，不会静默 `DISPATCH_NOW`。
-- 级联(A)：选择框「级联」——本轮批准并分发；结果回传后继续规划并**再弹批准**（不静默自动批）。无 UI 时级联不自动批（须 env 或 `/plan approve id@rev`）。
+- 续轮默认再弹批准；**YOLO**（面板或 `/plan yolo on`，须确认）= 回传推进 + 自动再批。YOLO ≠ `PI_PLAN_HEADLESS_AUTO_DISPATCH`（无 UI 仍须 env）。
 - `[PLAN COMPLETE]`（无待批 Tasks）结束**规划阶段**；整段分发收工用 `[WORKFLOW COMPLETE]`。
 
 ## 依赖

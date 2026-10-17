@@ -5,7 +5,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { PlannedDispatchTask } from "../parse/parse.js";
 import { planDirRelativePath } from "../artefact/paths.js";
-import type { PlanTodoItem, PlanTodoState } from "./types.js";
+import {
+  PLAN_TODO_STATE_V,
+  type PlanTodoItem,
+  type PlanTodoState,
+} from "./types.js";
 
 export function todosRelativePath(planId: string): string {
   return `${planDirRelativePath(planId)}/todos.json`;
@@ -18,9 +22,15 @@ export class TodosStoreError extends Error {
   }
 }
 
+export interface LoadTodosMeta {
+  state: PlanTodoState;
+  /** R-MF1：旧世代 yolo:true 已强制关闭并 persist。 */
+  clearedLegacyYolo: boolean;
+}
+
 function emptyState(planId: string, rev = 0): PlanTodoState {
   return {
-    v: 1,
+    v: PLAN_TODO_STATE_V,
     planId,
     revAtSync: rev,
     items: [],
@@ -30,14 +40,7 @@ function emptyState(planId: string, rev = 0): PlanTodoState {
   };
 }
 
-function normalizeLoaded(raw: unknown, planId: string): PlanTodoState {
-  if (!raw || typeof raw !== "object") throw new TodosStoreError("todos.json 格式无效");
-  const o = raw as Record<string, unknown>;
-  if (o.v !== 1) throw new TodosStoreError("todos.json 版本不受支持");
-  if (typeof o.planId === "string" && o.planId && o.planId !== planId) {
-    throw new TodosStoreError(`todos.json planId 不匹配（文件 ${o.planId} ≠ ${planId}）`);
-  }
-  const itemsIn = Array.isArray(o.items) ? o.items : [];
+function parseItems(itemsIn: unknown[]): PlanTodoItem[] {
   const items: PlanTodoItem[] = [];
   for (const it of itemsIn) {
     if (!it || typeof it !== "object") continue;
@@ -56,36 +59,82 @@ function normalizeLoaded(raw: unknown, planId: string): PlanTodoState {
       ...(typeof row.taskKey === "string" && row.taskKey ? { taskKey: row.taskKey } : {}),
     });
   }
+  return items;
+}
+
+/**
+ * 规范化磁盘态。v1 + yolo:true → 清 yolo 并标 clearedLegacyYolo（调用方 persist）。
+ * 接受 v1 / v2；其它版本抛错。
+ */
+function normalizeLoaded(
+  raw: unknown,
+  planId: string,
+): { state: PlanTodoState; clearedLegacyYolo: boolean; needsPersist: boolean } {
+  if (!raw || typeof raw !== "object") throw new TodosStoreError("todos.json 格式无效");
+  const o = raw as Record<string, unknown>;
+  const fileV = o.v;
+  if (fileV !== 1 && fileV !== 2) {
+    throw new TodosStoreError("todos.json 版本不受支持");
+  }
+  if (typeof o.planId === "string" && o.planId && o.planId !== planId) {
+    throw new TodosStoreError(`todos.json planId 不匹配（文件 ${o.planId} ≠ ${planId}）`);
+  }
+  const items = parseItems(Array.isArray(o.items) ? o.items : []);
   let currentIndex = typeof o.currentIndex === "number" ? Math.floor(o.currentIndex) : -1;
   if (currentIndex < -1 || currentIndex >= items.length) currentIndex = -1;
+
+  const rawYolo = o.yolo === true;
+  // R-MF1：旧世代（v1）上的 true 不得继承成自动批
+  const clearedLegacyYolo = fileV === 1 && rawYolo;
+  const yolo = clearedLegacyYolo ? false : rawYolo;
+  const needsPersist = clearedLegacyYolo || fileV === 1;
+
   return {
-    v: 1,
-    planId,
-    revAtSync: typeof o.revAtSync === "number" && Number.isFinite(o.revAtSync) ? Math.floor(o.revAtSync) : 0,
-    items,
-    currentIndex,
-    updatedAt: typeof o.updatedAt === "string" ? o.updatedAt : new Date().toISOString(),
-    yolo: o.yolo === true,
+    state: {
+      v: PLAN_TODO_STATE_V,
+      planId,
+      revAtSync:
+        typeof o.revAtSync === "number" && Number.isFinite(o.revAtSync)
+          ? Math.floor(o.revAtSync)
+          : 0,
+      items,
+      currentIndex,
+      updatedAt: typeof o.updatedAt === "string" ? o.updatedAt : new Date().toISOString(),
+      yolo,
+    },
+    clearedLegacyYolo,
+    needsPersist,
   };
 }
 
 /** 读 store；缺文件 → 空态；损坏 → 抛 TodosStoreError（面板 fail-closed）。 */
-export function loadTodos(cwd: string, planId: string): PlanTodoState {
+export function loadTodosWithMeta(cwd: string, planId: string): LoadTodosMeta {
   const abs = resolve(cwd, todosRelativePath(planId));
-  if (!existsSync(abs)) return emptyState(planId);
+  if (!existsSync(abs)) {
+    return { state: emptyState(planId), clearedLegacyYolo: false };
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(abs, "utf8"));
   } catch {
     throw new TodosStoreError("todos.json 无法解析（损坏）");
   }
-  return normalizeLoaded(parsed, planId);
+  const { state, clearedLegacyYolo, needsPersist } = normalizeLoaded(parsed, planId);
+  if (needsPersist) {
+    // 升 v2；若清了旧 yolo 一并落盘（幂等）
+    saveTodos(cwd, state);
+  }
+  return { state, clearedLegacyYolo };
+}
+
+export function loadTodos(cwd: string, planId: string): PlanTodoState {
+  return loadTodosWithMeta(cwd, planId).state;
 }
 
 export function saveTodos(cwd: string, state: PlanTodoState): PlanTodoState {
   const next: PlanTodoState = {
     ...state,
-    v: 1,
+    v: PLAN_TODO_STATE_V,
     updatedAt: new Date().toISOString(),
     yolo: state.yolo === true,
   };
@@ -161,7 +210,7 @@ export function syncTodosFromTasks(
   if (currentIndex < 0) currentIndex = items.length ? 0 : -1;
 
   return saveTodos(cwd, {
-    v: 1,
+    v: PLAN_TODO_STATE_V,
     planId,
     revAtSync: rev,
     items,
@@ -195,12 +244,16 @@ export function advanceCurrent(cwd: string, planId: string): PlanTodoState {
   return saveTodos(cwd, { ...state, currentIndex: next });
 }
 
+/**
+ * 直接写 yolo 位。开启路径须由面板确认或 slash `--i-understand-auto-dispatch` 先过门闩；
+ * 本函数不做确认（R-MF2 在调用方）。
+ */
 export function setYolo(cwd: string, planId: string, yolo: boolean): PlanTodoState {
   const state = loadTodos(cwd, planId);
   return saveTodos(cwd, { ...state, yolo });
 }
 
-/** COMPLETE / exit：强制关 yolo（不影响 cascade / HEADLESS）。 */
+/** COMPLETE / exit：强制关 yolo（不影响 HEADLESS env）。 */
 export function clearYolo(cwd: string, planId: string): void {
   try {
     const state = loadTodos(cwd, planId);

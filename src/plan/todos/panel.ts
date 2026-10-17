@@ -1,6 +1,7 @@
 /**
- * 待办面板：勾选 / 下一项 / yolo / 导出。
- * MF2：永不 materialize / start / 批准；yolo ≠ HEADLESS。
+ * 待办面板：勾选 / 下一项 / YOLO / 导出。
+ * 勾选与下一项永不 materialize / start。
+ * YOLO 开（须确认）= 回传推进 + Tasks sync 自动再批；仍 ≠ HEADLESS（无 UI 还须 env）。
  */
 
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
@@ -8,18 +9,25 @@ import {
   advanceCurrent,
   formatTodosChecklistFromState,
   formatTodosExport,
-  loadTodos,
+  loadTodosWithMeta,
   setTodoDone,
   setYolo,
   TodosStoreError,
 } from "./store.js";
-import type { PlanTodoState } from "./types.js";
+import {
+  YOLO_ENABLE_CONFIRM_BODY,
+  YOLO_ENABLE_CONFIRM_TITLE,
+  YOLO_LEGACY_CLEARED_NOTIFY,
+  type PlanTodoState,
+} from "./types.js";
 
 const ACT_TOGGLE = "勾选/取消当前项";
 const ACT_NEXT = "下一项";
-const ACT_YOLO = "切换 yolo（仅推进当前，不分发）";
+const ACT_YOLO = "切换 YOLO（回传后自动推进并再分发；危险）";
 const ACT_EXPORT = "导出只读摘要";
 const ACT_DONE = "完成核对";
+const ACT_YOLO_CONFIRM = "确认开启（跳过批准框并自动分发）";
+const ACT_YOLO_CANCEL = "取消";
 
 export interface TodosPanelResult {
   state: PlanTodoState | null;
@@ -28,18 +36,38 @@ export interface TodosPanelResult {
   error?: string;
 }
 
+type PanelUI = Pick<ExtensionUIContext, "select" | "notify"> & {
+  confirm?: ExtensionUIContext["confirm"];
+};
+
+async function confirmEnableYolo(ui: PanelUI): Promise<boolean> {
+  if (typeof ui.confirm === "function") {
+    return Boolean(await ui.confirm(YOLO_ENABLE_CONFIRM_TITLE, YOLO_ENABLE_CONFIRM_BODY));
+  }
+  // 无 confirm 时用 select 二次确认（文案仍含必含短语）
+  const choice = await ui.select(`${YOLO_ENABLE_CONFIRM_TITLE}\n${YOLO_ENABLE_CONFIRM_BODY}`, [
+    ACT_YOLO_CONFIRM,
+    ACT_YOLO_CANCEL,
+  ]);
+  return choice === ACT_YOLO_CONFIRM;
+}
+
 /**
  * 交互待办面板。损坏 store → fail-closed 拒载 + notify，不静默重建。
  */
 export async function showTodosPanel(
-  ui: Pick<ExtensionUIContext, "select" | "notify">,
+  ui: PanelUI,
   cwd: string,
   planId: string,
   hasUI: boolean,
 ): Promise<TodosPanelResult> {
   let state: PlanTodoState;
   try {
-    state = loadTodos(cwd, planId);
+    const meta = loadTodosWithMeta(cwd, planId);
+    state = meta.state;
+    if (meta.clearedLegacyYolo) {
+      ui.notify(YOLO_LEGACY_CLEARED_NOTIFY, "warning");
+    }
   } catch (error) {
     const msg =
       error instanceof TodosStoreError
@@ -79,13 +107,21 @@ export async function showTodosPanel(
       } else if (choice === ACT_NEXT) {
         state = advanceCurrent(cwd, planId);
       } else if (choice === ACT_YOLO) {
-        state = setYolo(cwd, planId, !state.yolo);
-        ui.notify(
-          state.yolo
-            ? "已开 yolo：仅在级联回传后推进当前项；仍弹批准，绝不自动分发。"
-            : "已关 yolo。",
-          "info",
-        );
+        if (state.yolo) {
+          state = setYolo(cwd, planId, false);
+          ui.notify("已关 YOLO。", "info");
+        } else {
+          const ok = await confirmEnableYolo(ui);
+          if (!ok) {
+            ui.notify("已取消，YOLO 仍关。", "info");
+          } else {
+            state = setYolo(cwd, planId, true);
+            ui.notify(
+              "已开 YOLO：回传后推进当前项；有新 Tasks 将自动批准分发（仍 ≠ 无头 env）。",
+              "warning",
+            );
+          }
+        }
       } else if (choice === ACT_EXPORT) {
         ui.notify(formatTodosExport(state), "info");
       }

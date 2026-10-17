@@ -10,7 +10,7 @@
 
 `/plan` 是工作流的**编写与批准前端**，不是另一套运行时。复杂任务会先澄清（`[PLAN ASK]` / `[PLAN CHOOSE]`）；随后把设计、文件引用和分发草稿落到 `.pi/plans/<planId>/plan.md`，并写出可审脚本 `.pi/plans/<planId>/workflow.js`；进度在待办面板 / `todos.json`（勿提交）。你按 **planId@rev** 批准后（可先改磁盘上的脚本），扩展优先用该脚本 **materialize** 成 saved 工作流 `plan--<planId>`（可带 tokenBudget / costBudget / maxAgents / phases），再交给同一个 `WorkflowManager` 启动——和 `/workflows`、后台 `workflow` 工具走同一条链。运行记录里能看到 `plan id@rev`；失败可用「重跑上一轮」或 `/workflows resume`（journal 重放）。
 
-主会话只允许写规划产物（agentType、saved 脚本、`.pi/plans`）；源码改动由分发后的子代理完成。多轮级联仍留在规划模式内；`[PLAN COMPLETE]` 结束规划阶段，整段收工用 `[WORKFLOW COMPLETE]`。
+主会话只允许写规划产物（agentType、saved 脚本、`.pi/plans`）；源码改动由分发后的子代理完成。多轮续跑仍留在规划模式内；`[PLAN COMPLETE]` 结束规划阶段，整段收工用 `[WORKFLOW COMPLETE]`。
 
 进入用 `/plan <任务>`；直接敲 `/plan` 看子命令（`status` / `list` / `show` / `approve` / `unlock` / `exit`）。`unlock` 仅放开**规划主会话**的 bash/写入限制（不传给分发子代理）。正文里出现 plan 不会进入。`/deep-research` 与 `workflow` 工具是另外的入口。
 
@@ -162,9 +162,9 @@ flowchart LR
 - **`deep-research`**——`{ question, angles?, minSupport? }`：用交叉核验的网络来源研究一个问题。研究 agent 会带上两个真正能联网的工具——`web_search`（Bing 检索，`count` 默认 6、最多 10 条）和 `web_fetch`（抓取 URL、剥掉 HTML 返回正文，默认截断到 6000 字符）。它们尽力把请求做好，同时也守住边界：只允许公网 `http`/`https`（私网、环回、链路本地一概拒绝），重定向最多跟 5 跳且每跳复查，响应体最多 2MB，单次请求超时 15 秒。
 - **`plan`**——「主会话规划、工作流执行」的执行层：`{ tasks: [...], context? }` 把已规划好的任务并行扇出，返回逐任务 ledger。
 
-`/plan <任务>` 是同一概念的交互入口：它为一个任务进入规划模式（参照官方 plan-mode 示例改造，适配分发）——会话可自由读取和搜索代码库，但写入被限制为规划产物（agentType 定义和 saved 工作流脚本）；shell 默认只读白名单（`curl`/`wget` 仅允许公网 `http`/`https` 字面目标）。每轮先输出一份 `Design:` 文档——规划者写明整体方案、带理由的关键决策和约束——随后是 `Tasks:` / `Agents:` / `Script:` 计划；所有分段都被自动提取，设计文档作为共享上下文传给每个被分发的 agent。在敲定计划之前，规划者还能与你交互：`[PLAN CHOOSE]` 请求会弹出选择面板，供你在候选方案（含推荐）间选择；`[PLAN ASK]` 请求会弹出输入框用于澄清——你的回答会被回传（`plan-mode-answer`），规划继续。有 UI 时 pi 会询问是否**批准并分发**（选项含「批准分发 id@rev」）；**无 UI 默认留在规划模式**，只有设置 `PI_PLAN_HEADLESS_AUTO_DISPATCH=1` 才自动批准并分发。分发后规划模式保持激活：回传的结果驱动下一轮；`[PLAN COMPLETE]` / `[WORKFLOW COMPLETE]`（无待批 Tasks）或 `/plan exit` 离模。`/plan unlock`（别名 `permission`）放开**规划主会话**的 bash/写入限制（resume 后会清掉，不会跨会话静默保持；**不**传给分发子代理的 TaskPolicy）。菜单可开**级联**（回传后再弹批准，不静默自动批）；也可 `/plan approve [id@rev]` 从斜杠批准。
+`/plan <任务>` 是同一概念的交互入口：它为一个任务进入规划模式（参照官方 plan-mode 示例改造，适配分发）——会话可自由读取和搜索代码库，但写入被限制为规划产物（agentType 定义和 saved 工作流脚本）；shell 默认只读白名单（`curl`/`wget` 仅允许公网 `http`/`https` 字面目标）。每轮先输出一份 `Design:` 文档——规划者写明整体方案、带理由的关键决策和约束——随后是 `Tasks:` / `Agents:` / `Script:` 计划；所有分段都被自动提取，设计文档作为共享上下文传给每个被分发的 agent。在敲定计划之前，规划者还能与你交互：`[PLAN CHOOSE]` 请求会弹出选择面板，供你在候选方案（含推荐）间选择；`[PLAN ASK]` 请求会弹出输入框用于澄清——你的回答会被回传（`plan-mode-answer`），规划继续。有 UI 时 pi 会询问是否**批准并分发**（选项含「批准分发 id@rev」）；**无 UI 默认留在规划模式**，只有设置 `PI_PLAN_HEADLESS_AUTO_DISPATCH=1` 才自动批准并分发。分发后规划模式保持激活：回传的结果驱动下一轮；`[PLAN COMPLETE]` / `[WORKFLOW COMPLETE]`（无待批 Tasks）或 `/plan exit` 离模。`/plan unlock`（别名 `permission`）放开**规划主会话**的 bash/写入限制（resume 后会清掉，不会跨会话静默保持；**不**传给分发子代理的 TaskPolicy）。默认可再弹批准；**YOLO**（须确认）可自动再批。也可 `/plan approve [id@rev]` 从斜杠批准。
 
-规划态持久化：进入/退出、权限与轮次变更时向 transcript 追加 `plan-session` 快照（`task`、`cascade`、`round`、`allowPermission`）。`session_start` 从最新 `active: true` 快照恢复，但会**清掉** `allowPermission`。无快照或 `active: false` 则规划模式关闭。
+规划态持久化：进入/退出、权限与轮次变更时向 transcript 追加 `plan-session` 快照（`task`、`round`、`allowPermission` 等；`cascade` 已废弃恒 false）。`session_start` 从最新 `active: true` 快照恢复，但会**清掉** `allowPermission`。无快照或 `active: false` 则规划模式关闭。
 
 **信任边界：** plan 的 tool 钩子只约束规划主会话；分发出去的子代理另走 **Provable Dispatch**（`DispatchCapsule` + 密封 `TaskPolicy` + fail-closed gate），不受 `/plan unlock` 影响——源码改动本就发生在分发阶段。详见下文「可证明分发」与 [`src/policy/README.md`](./src/policy/README.md)。
 
@@ -184,7 +184,7 @@ Pi 可以直接用 `workflow_control` 工具管理后台运行，而不必让你
 | `/workflows reset-checkpoint <id> <checkpointId> [--yes]` | 清除未结算人工闸（保持 paused；须确认框或 `--yes`；≠ forceLive） |
 | `/workflows save <name>` | 把最新脚本保存为可复用命令 |
 | `/plan` / `/plan help` | 子命令帮助卡 |
-| `/plan <任务>` | 进入规划（复杂任务先澄清；级联=再弹批准；`[PLAN COMPLETE]` / `[WORKFLOW COMPLETE]` / `/plan exit` 离模） |
+| `/plan <任务>` | 进入规划（复杂任务先澄清；默认可再弹批准；YOLO=自动再批；`[PLAN COMPLETE]` / `[WORKFLOW COMPLETE]` / `/plan exit` 离模） |
 | `/plan status` | 当前会话与绑定产物 |
 | `/plan list` | 列出 `.pi/plans` |
 | `/plan show [id]` | 查看产物摘要（默认当前绑定） |

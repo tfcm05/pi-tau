@@ -33,7 +33,7 @@ export function bindArtefactToSession(session: PlanSessionState, doc: PlanArtefa
 
 export interface StartPlanDispatchOptions {
   /** 无 UI 自动批准时必须为 headless-auto。 */
-  issuer?: "user-approve" | "headless-auto" | "cascade";
+  issuer?: "user-approve" | "headless-auto" | "yolo-auto" | "cascade";
   /** 测试可注入；缺省 process.env 判定。 */
   headless?: boolean;
 }
@@ -60,7 +60,7 @@ export async function startPlanDispatch(
   try {
     pack = __dispatchTestHooks.materializePlan(doc, {
       projectRoot: deps.getCwd(),
-      issuer: options.issuer ?? (session.cascade ? "cascade" : "user-approve"),
+      issuer: options.issuer ?? "user-approve",
     });
   } catch (error) {
     ctx.ui.notify(`物化计划失败：${error instanceof Error ? error.message : error}`, "error");

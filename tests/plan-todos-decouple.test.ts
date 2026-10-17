@@ -1,4 +1,4 @@
-/** 待办解耦 + 子目录硬切 — 设计 v1.1.1 §9 AC（MF1–MF4）。 */
+/** 待办解耦 + YOLO v1.2.1（自动再批）— AC / R-MF1 / R-MF2。 */
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -15,23 +15,33 @@ import {
   planRelativePath,
   syncArtefactFromDispatchPlan,
   workflowScriptRelativePath,
-  DISPATCH_OPEN_TODOS,
 } from "../src/plan/artefact/index.js";
-import { classifyDispatchChoice, runExplicitApproveFlow, runPlanTurn } from "../src/plan/session/turn.js";
+import {
+  canYoloAutoDispatch,
+  classifyDispatchChoice,
+  DISPATCH_STAY,
+  runExplicitApproveFlow,
+  runPlanTurn,
+} from "../src/plan/session/turn.js";
 import { __dispatchTestHooks } from "../src/plan/session/dispatch.js";
 import { registerPlanMode } from "../src/plan/session/register.js";
 import {
   advanceCurrent,
   loadTodos,
+  loadTodosWithMeta,
   setTodoDone,
   setYolo,
   syncTodosFromTasks,
   todosRelativePath,
+  YOLO_ENABLE_CONFIRM_PHRASE,
+  YOLO_HEADLESS_FLAG,
+  YOLO_LEGACY_CLEARED_NOTIFY,
 } from "../src/plan/todos/index.js";
 import { stripTodoSection } from "../src/plan/artefact/format.js";
 import { sha256Text } from "../src/policy/index.js";
 import type { PlanSessionState } from "../src/plan/session/persist.js";
 import type { DispatchPlan } from "../src/plan/parse/parse.js";
+import { parsePlanSlashArgs } from "../src/plan/session/slash.js";
 import { withFakeHomeAsync } from "./helpers/fake-home.js";
 
 function assistantText(text: string) {
@@ -107,7 +117,6 @@ test("MF1：仅改 todos → contentSha/rev 不变；残留 ## 待办不进 sha"
     assert.equal(pack2.capsule!.planRef.contentSha256, sha1);
     assert.equal(pack2.planRef.rev, a.rev);
 
-    // 手插残留 ## 待办到磁盘：strip 后 sha 仍应等于无该节的契约
     const abs = join(cwd, a.path);
     const raw = readFileSync(abs, "utf8");
     writeFileSync(abs, raw.replace("## 分发草稿", "## 待办\n- [x] ghost\n\n## 分发草稿"), "utf8");
@@ -115,15 +124,15 @@ test("MF1：仅改 todos → contentSha/rev 不变；残留 ## 待办不进 sha"
     assert.doesNotMatch(stripped, /ghost/);
     const pack3 = materializePlan(loadPlanArtefact(cwd, a.planId)!, { projectRoot: cwd });
     assert.equal(pack3.capsule!.planRef.contentSha256, sha256Text(stripped));
-    // format 无待办节时与 strip 后一致（允许 updated 等头字段随 load 变——用 format 对比 strip 语义）
     assert.doesNotMatch(formatPlanArtefact(loadPlanArtefact(cwd, a.planId)!), /##\s*待办/);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
 });
 
-test("MF2：yolo/下一项零次 materialize；classify todos 不等于 dispatch", () => {
-  assert.equal(classifyDispatchChoice(DISPATCH_OPEN_TODOS), "todos");
+test("勾选/下一项零次 materialize；classify 无 todos/cascade", () => {
+  assert.equal(classifyDispatchChoice("先核对待办"), "stay");
+  assert.equal(classifyDispatchChoice("级联（结果回传后继续规划并再弹批准）"), "stay");
   assert.equal(classifyDispatchChoice("批准分发 x@1"), "dispatch");
   const cwd = tmp();
   try {
@@ -140,13 +149,12 @@ test("MF2：yolo/下一项零次 materialize；classify todos 不等于 dispatch
     const after = readFileSync(join(cwd, workflowScriptRelativePath(a.planId)), "utf8");
     assert.equal(before, after);
     assert.equal(loadPlanArtefact(cwd, a.planId)!.rev, a.rev);
-    assert.equal(loadTodos(cwd, a.planId).yolo, true);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
 });
 
-test("MF3：核对待办关面板后必须再入 select；rev 漂移提示；不自动 dispatch", async () => {
+test("批准 select 无级联/核对待办；仅批准/留在/修改（+可选重跑）", async () => {
   const cwd = tmp();
   try {
     const plan: DispatchPlan = {
@@ -155,7 +163,7 @@ test("MF3：核对待办关面板后必须再入 select；rev 漂移提示；不
       script: "plan",
       agentsNote: "",
     };
-    let artefact = syncArtefactFromDispatchPlan(cwd, "t", plan, null);
+    const artefact = syncArtefactFromDispatchPlan(cwd, "t", plan, null);
     const session: PlanSessionState = {
       task: "t",
       cascade: false,
@@ -166,91 +174,19 @@ test("MF3：核对待办关面板后必须再入 select；rev 漂移提示；不
       planPath: artefact.path,
       planRev: artefact.rev,
     };
-    let approveSelects = 0;
-    const ui = {
-      notify: () => {},
-      select: async (_prompt: string, options: string[]) => {
-        if (options.includes(DISPATCH_OPEN_TODOS)) {
-          approveSelects += 1;
-          if (approveSelects === 1) return DISPATCH_OPEN_TODOS;
-          return "留在规划模式";
-        }
-        // 待办面板：直接完成核对
-        return "完成核对";
-      },
-      editor: async () => undefined,
-      input: async () => undefined,
-    };
-    const pi = { sendMessage: () => {} } as any;
+    let seen: string[] | undefined;
     await runExplicitApproveFlow(
-      { ui: ui as any, hasUI: true },
-      session,
-      artefact,
       {
-        pi,
-        getManager: () => ({ getRun: () => undefined, listRuns: () => [], resume: async () => false }) as any,
-        getCwd: () => cwd,
-        getStorage: () => undefined,
-        persistSession: () => {},
+        ui: {
+          notify: () => {},
+          select: async (_p: string, options: string[]) => {
+            seen = options;
+            return DISPATCH_STAY;
+          },
+          editor: async () => undefined,
+        } as any,
+        hasUI: true,
       },
-    );
-    assert.ok(approveSelects >= 2, `expected re-enter select, got ${approveSelects}`);
-    // 无 startInBackground：manager mock 无该方法，若误调会抛
-  } finally {
-    rmSync(cwd, { recursive: true, force: true });
-  }
-});
-
-test("MF3：面板期 rev+1 → 漂移提示后标签含新 rev", async () => {
-  const cwd = tmp();
-  try {
-    const plan: DispatchPlan = {
-      task: "t",
-      tasks: [{ description: "a", label: "A" }],
-      script: "plan",
-      agentsNote: "",
-    };
-    let artefact = syncArtefactFromDispatchPlan(cwd, "t", plan, null);
-    const session: PlanSessionState = {
-      task: "t",
-      cascade: false,
-      round: 0,
-      allowPermission: false,
-      clarified: true,
-      planId: artefact.planId,
-      planPath: artefact.path,
-      planRev: artefact.rev,
-    };
-    const notifies: string[] = [];
-    let approveSelects = 0;
-    const ui = {
-      notify: (m: string) => {
-        notifies.push(m);
-      },
-      select: async (_prompt: string, options: string[]) => {
-        if (options.includes(DISPATCH_OPEN_TODOS)) {
-          approveSelects += 1;
-          if (approveSelects === 1) {
-            const bumped = syncArtefactFromDispatchPlan(
-              cwd,
-              "t",
-              { ...plan, tasks: [{ description: "a", label: "A" }, { description: "b", label: "B" }] },
-              loadPlanArtefact(cwd, artefact.planId),
-            );
-            assert.equal(bumped.rev, artefact.rev + 1);
-            return DISPATCH_OPEN_TODOS;
-          }
-          const approve = options.find((o) => o.startsWith("批准分发 "));
-          assert.ok(approve && approve.includes(`@${artefact.rev + 1}`), String(approve));
-          return "留在规划模式";
-        }
-        return "完成核对";
-      },
-      editor: async () => undefined,
-      input: async () => undefined,
-    };
-    await runExplicitApproveFlow(
-      { ui: ui as any, hasUI: true },
       session,
       artefact,
       {
@@ -261,7 +197,12 @@ test("MF3：面板期 rev+1 → 漂移提示后标签含新 rev", async () => {
         persistSession: () => {},
       },
     );
-    assert.ok(notifies.some((n) => n.includes("rev 已变")), notifies.join("|"));
+    assert.ok(seen);
+    assert.ok(seen!.some((o) => o.startsWith("批准分发")));
+    assert.ok(seen!.includes(DISPATCH_STAY));
+    assert.ok(seen!.includes("修改计划"));
+    assert.ok(!seen!.some((o) => /级联/.test(o)), seen!.join("|"));
+    assert.ok(!seen!.some((o) => /核对待办/.test(o)), seen!.join("|"));
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
@@ -327,7 +268,6 @@ test("AC8：同 text 双 task → done 不串（taskKey 优先）", () => {
     ]);
     assert.equal(s2.items[0].done, true);
     assert.equal(s2.items[1].done, false);
-    // 碰撞：无 label 时同 text 不串
     const s3 = syncTodosFromTasks(cwd, "dup2", 1, [
       { description: "same" },
       { description: "same" },
@@ -368,8 +308,7 @@ Script: plan
   assert.doesNotMatch(formatPlanArtefact(doc), /##\s*待办/);
 });
 
-
-test("MF2：workflow-result + yolo → 0× materializePlan / startInBackground（spy）", async () => {
+test("workflow-result + yolo → advanceCurrent；0× materialize（本回合无 Tasks）", async () => {
   const cwd = tmp();
   const realMaterialize = __dispatchTestHooks.materializePlan;
   const materializeSpy = mock.fn((...args: Parameters<typeof realMaterialize>) => realMaterialize(...args));
@@ -388,7 +327,7 @@ test("MF2：workflow-result + yolo → 0× materializePlan / startInBackground�
     const notifies: string[] = [];
     const session: PlanSessionState = {
       task: "t",
-      cascade: true,
+      cascade: false,
       round: 1,
       allowPermission: false,
       clarified: true,
@@ -439,9 +378,467 @@ test("MF2：workflow-result + yolo → 0× materializePlan / startInBackground�
     );
     assert.equal(materializeSpy.mock.callCount(), 0, "materializePlan must not run");
     assert.equal(startInBackground.mock.callCount(), 0, "startInBackground must not run");
-    assert.ok(notifies.some((n) => /yolo：已推进/.test(n)), notifies.join("|"));
+    assert.ok(notifies.some((n) => /YOLO：已推进/.test(n)), notifies.join("|"));
     assert.notEqual(loadTodos(cwd, a.planId).currentIndex, beforeIdx);
     assert.equal(session.activeRunId, undefined);
+  } finally {
+    __dispatchTestHooks.materializePlan = realMaterialize;
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("AC3：经确认 yolo 开 + 有 UI + Tasks sync → 1× dispatch（不弹 select）", async () => {
+  const cwd = tmp();
+  const home = mkdtempSync(join(tmpdir(), "plan-yolo-auto-"));
+  const realMaterialize = __dispatchTestHooks.materializePlan;
+  const materializeSpy = mock.fn((...args: Parameters<typeof realMaterialize>) => realMaterialize(...args));
+  __dispatchTestHooks.materializePlan = materializeSpy as typeof realMaterialize;
+  try {
+    await withFakeHomeAsync(home, async () => {
+      const a = syncArtefactFromDispatchPlan(
+        cwd,
+        "yolo自动",
+        {
+          task: "yolo自动",
+          tasks: [{ description: "一步" }],
+          script: "plan",
+          agentsNote: "",
+          design: "d",
+        },
+        null,
+      );
+      setYolo(cwd, a.planId, true);
+      assert.equal(canYoloAutoDispatch(true, true), true);
+      const session: PlanSessionState = {
+        task: "yolo自动",
+        cascade: false,
+        round: 0,
+        allowPermission: false,
+        clarified: true,
+        planId: a.planId,
+        planPath: a.path,
+        planRev: a.rev,
+      };
+      const started: string[] = [];
+      const selects: number[] = [];
+      await runPlanTurn(
+        { messages: [assistantText("Design: d\n\nTasks:\n1. 一步\n\nScript: plan")] } as never,
+        {
+          hasUI: true,
+          ui: {
+            notify: () => {},
+            select: async () => {
+              selects.push(1);
+              return DISPATCH_STAY;
+            },
+            setStatus: () => {},
+            editor: async () => "",
+          },
+        } as unknown as ExtensionContext,
+        {
+          pi: { sendMessage: () => {} } as unknown as ExtensionAPI,
+          session,
+          getManager: () =>
+            ({
+              getRun: () => undefined,
+              listRuns: () => [],
+              startInBackground: () => {
+                started.push("yes");
+                return { runId: "yolo-run" };
+              },
+            }) as never,
+          getCwd: () => cwd,
+          getStorage: () => ({ save: () => {} }) as never,
+          exitPlan: () => {},
+          persistSession: () => {},
+        },
+      );
+      assert.equal(selects.length, 0, "YOLO must skip approve select");
+      assert.equal(started.length, 1);
+      assert.ok(materializeSpy.mock.callCount() >= 1);
+      assert.equal(session.activeRunId, "yolo-run");
+    });
+  } finally {
+    __dispatchTestHooks.materializePlan = realMaterialize;
+    rmSync(cwd, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("AC5：yolo 开 + 无 UI + 无 HEADLESS → 不自动批", async () => {
+  const cwd = tmp();
+  const prev = process.env.PI_PLAN_HEADLESS_AUTO_DISPATCH;
+  delete process.env.PI_PLAN_HEADLESS_AUTO_DISPATCH;
+  try {
+    const a = syncArtefactFromDispatchPlan(
+      cwd,
+      "无头yolo",
+      { task: "无头yolo", tasks: [{ description: "一步" }], script: "plan", agentsNote: "", design: "d" },
+      null,
+    );
+    setYolo(cwd, a.planId, true);
+    assert.equal(canYoloAutoDispatch(false, true, "stay"), false);
+    const notices: string[] = [];
+    const started: string[] = [];
+    const session: PlanSessionState = {
+      task: "无头yolo",
+      cascade: false,
+      round: 0,
+      allowPermission: false,
+      clarified: true,
+      planId: a.planId,
+      planPath: a.path,
+      planRev: a.rev,
+    };
+    await runPlanTurn(
+      { messages: [assistantText("Design: d\n\nTasks:\n1. 一步\n\nScript: plan")] } as never,
+      {
+        hasUI: false,
+        ui: { notify: (m: string) => notices.push(m), select: async () => DISPATCH_STAY, setStatus: () => {} },
+      } as unknown as ExtensionContext,
+      {
+        pi: { sendMessage: () => {} } as unknown as ExtensionAPI,
+        session,
+        getManager: () =>
+          ({
+            getRun: () => undefined,
+            listRuns: () => [],
+            startInBackground: () => {
+              started.push("nope");
+              return { runId: "x" };
+            },
+          }) as never,
+        getCwd: () => cwd,
+        getStorage: () => ({ save: () => {} }) as never,
+        exitPlan: () => {},
+        persistSession: () => {},
+      },
+    );
+    assert.equal(started.length, 0);
+    assert.ok(notices.some((n) => /YOLO 已开但无 UI/.test(n)), notices.join("|"));
+  } finally {
+    if (prev === undefined) delete process.env.PI_PLAN_HEADLESS_AUTO_DISPATCH;
+    else process.env.PI_PLAN_HEADLESS_AUTO_DISPATCH = prev;
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("R-MF1：yolo_legacy_true_cleared_on_upgrade_no_auto_dispatch", async () => {
+  const cwd = tmp();
+  const home = mkdtempSync(join(tmpdir(), "plan-yolo-legacy-"));
+  try {
+    await withFakeHomeAsync(home, async () => {
+      const a = syncArtefactFromDispatchPlan(
+        cwd,
+        "旧yolo",
+        { task: "旧yolo", tasks: [{ description: "一步" }], script: "plan", agentsNote: "", design: "d" },
+        null,
+      );
+      // 手写 v1 + yolo:true（旧语义世代）
+      const abs = join(cwd, todosRelativePath(a.planId));
+      writeFileSync(
+        abs,
+        JSON.stringify(
+          {
+            v: 1,
+            planId: a.planId,
+            revAtSync: a.rev,
+            items: [{ id: "t1", text: "一步", done: false, taskKey: "idx:0" }],
+            currentIndex: 0,
+            updatedAt: new Date().toISOString(),
+            yolo: true,
+          },
+          null,
+          2,
+        ) + "\n",
+        "utf8",
+      );
+      const meta = loadTodosWithMeta(cwd, a.planId);
+      assert.equal(meta.clearedLegacyYolo, true);
+      assert.equal(meta.state.yolo, false);
+      assert.equal(meta.state.v, 2);
+      const disk = JSON.parse(readFileSync(abs, "utf8"));
+      assert.equal(disk.yolo, false);
+      assert.equal(disk.v, 2);
+
+      // 再写回 v1+true，验证 turn 路径也会迁移并 notify（不静默自动批）
+      writeFileSync(
+        abs,
+        JSON.stringify(
+          {
+            v: 1,
+            planId: a.planId,
+            revAtSync: a.rev,
+            items: [{ id: "t1", text: "一步", done: false, taskKey: "idx:0" }],
+            currentIndex: 0,
+            updatedAt: new Date().toISOString(),
+            yolo: true,
+          },
+          null,
+          2,
+        ) + "\n",
+        "utf8",
+      );
+
+      const selects: number[] = [];
+      const started: string[] = [];
+      const notices: string[] = [];
+      const session: PlanSessionState = {
+        task: "旧yolo",
+        cascade: false,
+        round: 0,
+        allowPermission: false,
+        clarified: true,
+        planId: a.planId,
+        planPath: a.path,
+        planRev: a.rev,
+      };
+      await runPlanTurn(
+        { messages: [assistantText("Design: d\n\nTasks:\n1. 一步\n\nScript: plan")] } as never,
+        {
+          hasUI: true,
+          ui: {
+            notify: (m: string) => notices.push(m),
+            select: async () => {
+              selects.push(1);
+              return DISPATCH_STAY;
+            },
+            setStatus: () => {},
+            editor: async () => "",
+          },
+        } as unknown as ExtensionContext,
+        {
+          pi: { sendMessage: () => {} } as unknown as ExtensionAPI,
+          session,
+          getManager: () =>
+            ({
+              getRun: () => undefined,
+              listRuns: () => [],
+              startInBackground: () => {
+                started.push("nope");
+                return { runId: "x" };
+              },
+            }) as never,
+          getCwd: () => cwd,
+          getStorage: () => ({ save: () => {} }) as never,
+          exitPlan: () => {},
+          persistSession: () => {},
+        },
+      );
+      assert.equal(selects.length, 1, "must still pop select after legacy clear");
+      assert.equal(started.length, 0);
+      assert.ok(notices.some((n) => n.includes(YOLO_LEGACY_CLEARED_NOTIFY) || /YOLO 语义已变更/.test(n)));
+    });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("R-MF2：无 UI /plan yolo on 无旗拒写；有旗写入 true", async () => {
+  const cwd = tmp();
+  const home = mkdtempSync(join(tmpdir(), "plan-yolo-handler-"));
+  try {
+    await withFakeHomeAsync(home, async () => {
+      const a = syncArtefactFromDispatchPlan(
+        cwd,
+        "handler旗",
+        { task: "handler旗", tasks: [{ description: "一步" }], script: "plan", agentsNote: "" },
+        null,
+      );
+      const commands: Array<{ name: string; handler: (a: string, c: ExtensionCommandContext) => unknown }> = [];
+      const handlers: Record<string, (event: unknown, ctx: ExtensionContext) => unknown> = {};
+      const notified: string[] = [];
+      const pi = {
+        getCommands: () => commands.map((c) => ({ name: c.name })),
+        registerCommand: (name: string, spec: { handler: (a: string, c: ExtensionCommandContext) => unknown }) => {
+          commands.push({ name, handler: spec.handler });
+        },
+        appendEntry: () => {},
+        sendMessage: () => {},
+        on: (name: string, fn: (event: unknown, ctx: ExtensionContext) => unknown) => {
+          handlers[name] = fn;
+        },
+      } as unknown as ExtensionAPI;
+      registerPlanMode(pi, {
+        getCwd: () => cwd,
+        getManager: () =>
+          ({ getRun: () => undefined, listRuns: () => [], startInBackground: () => ({ runId: "x" }) }) as never,
+        getStorage: () => ({ save: () => {} }) as never,
+      });
+      // restore session with planId bound
+      const startCtx = {
+        ui: {
+          notify: (m: string) => notified.push(m),
+          setStatus: () => {},
+          theme: { fg: (_c: string, t: string) => t },
+        },
+        sessionManager: {
+          getBranch: () => [
+            {
+              type: "custom",
+              customType: "plan-session",
+              data: {
+                active: true,
+                task: "handler旗",
+                cascade: false,
+                round: 0,
+                allowPermission: false,
+                clarified: true,
+                planId: a.planId,
+                planPath: a.path,
+                planRev: a.rev,
+              },
+            },
+          ],
+        },
+      } as unknown as ExtensionContext;
+      await handlers.session_start?.({}, startCtx);
+      for (let i = 0; i < 20 && !notified.some((m) => /已恢复规划模式/.test(m)); i++) {
+        await new Promise((r) => setImmediate(r));
+      }
+      notified.length = 0;
+      const planCmd = commands.find((c) => c.name === "plan")!;
+      const ctx = {
+        hasUI: false,
+        ui: { notify: (m: string) => notified.push(m), setStatus: () => {} },
+      } as unknown as ExtensionCommandContext;
+
+      await planCmd.handler("yolo on", ctx);
+      assert.equal(loadTodos(cwd, a.planId).yolo, false);
+      assert.ok(notifiesHasFlag(notified), notified.join("|"));
+
+      notified.length = 0;
+      await planCmd.handler(`yolo on ${YOLO_HEADLESS_FLAG}`, ctx);
+      assert.equal(loadTodos(cwd, a.planId).yolo, true);
+
+      await planCmd.handler("yolo off", ctx);
+      assert.equal(loadTodos(cwd, a.planId).yolo, false);
+    });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+function notifiesHasFlag(notified: string[]): boolean {
+  return notified.some((n) => n.includes(YOLO_HEADLESS_FLAG) || /须带/.test(n));
+}
+
+test("旧 cascade=true 不升级为 yolo；仍弹 select", async () => {
+  const cwd = tmp();
+  try {
+    const a = syncArtefactFromDispatchPlan(
+      cwd,
+      "cascade旧",
+      { task: "cascade旧", tasks: [{ description: "一步" }], script: "plan", agentsNote: "" },
+      null,
+    );
+    assert.equal(loadTodos(cwd, a.planId).yolo, false);
+    const selects: number[] = [];
+    const started: string[] = [];
+    const session: PlanSessionState = {
+      task: "cascade旧",
+      cascade: true, // 内存旧标志；产品面忽略
+      round: 1,
+      allowPermission: false,
+      clarified: true,
+      planId: a.planId,
+      planPath: a.path,
+      planRev: a.rev,
+    };
+    await runPlanTurn(
+      { messages: [assistantText("Design: d\n\nTasks:\n1. 一步\n\nScript: plan")] } as never,
+      {
+        hasUI: true,
+        ui: {
+          select: async () => {
+            selects.push(1);
+            return DISPATCH_STAY;
+          },
+          notify: () => {},
+          setStatus: () => {},
+          editor: async () => "",
+        },
+      } as unknown as ExtensionContext,
+      {
+        pi: { sendMessage: () => {} } as unknown as ExtensionAPI,
+        session,
+        getManager: () =>
+          ({
+            getRun: () => undefined,
+            listRuns: () => [],
+            startInBackground: () => {
+              started.push("nope");
+              return { runId: "r" };
+            },
+          }) as never,
+        getCwd: () => cwd,
+        getStorage: () => ({ save: () => {} }) as never,
+        exitPlan: () => {},
+        persistSession: () => {},
+      },
+    );
+    assert.equal(selects.length, 1);
+    assert.equal(started.length, 0);
+    assert.equal(loadTodos(cwd, a.planId).yolo, false);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("N1：YOLO 自动 materialize 失败 → 有 UI 弹回 select", async () => {
+  const cwd = tmp();
+  const realMaterialize = __dispatchTestHooks.materializePlan;
+  __dispatchTestHooks.materializePlan = (() => {
+    throw new Error("boom-materialize");
+  }) as typeof realMaterialize;
+  try {
+    const a = syncArtefactFromDispatchPlan(
+      cwd,
+      "失败回落",
+      { task: "失败回落", tasks: [{ description: "一步" }], script: "plan", agentsNote: "", design: "d" },
+      null,
+    );
+    setYolo(cwd, a.planId, true);
+    const selects: number[] = [];
+    const notices: string[] = [];
+    const session: PlanSessionState = {
+      task: "失败回落",
+      cascade: false,
+      round: 0,
+      allowPermission: false,
+      clarified: true,
+      planId: a.planId,
+      planPath: a.path,
+      planRev: a.rev,
+    };
+    await runPlanTurn(
+      { messages: [assistantText("Design: d\n\nTasks:\n1. 一步\n\nScript: plan")] } as never,
+      {
+        hasUI: true,
+        ui: {
+          notify: (m: string) => notices.push(m),
+          select: async () => {
+            selects.push(1);
+            return DISPATCH_STAY;
+          },
+          setStatus: () => {},
+          editor: async () => "",
+        },
+      } as unknown as ExtensionContext,
+      {
+        pi: { sendMessage: () => {} } as unknown as ExtensionAPI,
+        session,
+        getManager: () => ({ getRun: () => undefined, listRuns: () => [], startInBackground: () => ({ runId: "x" }) }) as never,
+        getCwd: () => cwd,
+        getStorage: () => ({ save: () => {} }) as never,
+        exitPlan: () => {},
+        persistSession: () => {},
+      },
+    );
+    assert.equal(selects.length, 1, "must fall back to approve select");
+    assert.ok(notices.some((n) => /YOLO 自动分发失败/.test(n) || /物化计划失败/.test(n)), notices.join("|"));
   } finally {
     __dispatchTestHooks.materializePlan = realMaterialize;
     rmSync(cwd, { recursive: true, force: true });
@@ -452,7 +849,6 @@ test("MF4：session.planPath 平铺 → sync/approve 显式失败 notify", async
   const cwd = tmp();
   const home = mkdtempSync(join(tmpdir(), "plan-flat-home-"));
   try {
-    // sync 路径：runPlanTurn 遇平铺 planPath → 同步失败
     const syncNotices: string[] = [];
     const session: PlanSessionState = {
       task: "旧",
@@ -493,7 +889,6 @@ test("MF4：session.planPath 平铺 → sync/approve 显式失败 notify", async
       syncNotices.join("|"),
     );
 
-    // approve 路径：恢复含平铺 planPath 的会话后 /plan approve → 批准失败
     await withFakeHomeAsync(home, async () => {
       const commands: Array<{ name: string; handler: (a: string, c: ExtensionCommandContext) => unknown }> = [];
       const handlers: Record<string, (event: unknown, ctx: ExtensionContext) => unknown> = {};
@@ -550,7 +945,6 @@ test("MF4：session.planPath 平铺 → sync/approve 显式失败 notify", async
         },
       } as unknown as ExtensionContext;
       await handlers.session_start?.({}, startCtx);
-      // session_start 内 void restoreFromSession
       for (let i = 0; i < 20 && !notified.some((m) => /已恢复规划模式/.test(m)); i++) {
         await new Promise((r) => setImmediate(r));
       }

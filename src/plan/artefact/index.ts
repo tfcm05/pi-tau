@@ -44,7 +44,6 @@ export {
 } from "./materialize.js";
 export {
   APPROVE_PREFIX,
-  DISPATCH_OPEN_TODOS,
   DISPATCH_RESUME_LAST,
   approveLabelFor,
   formatApproveSummary,

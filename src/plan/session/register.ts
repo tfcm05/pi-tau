@@ -16,7 +16,15 @@ import {
   listPlanArtefactsDetailed,
   parsePlanRefId,
 } from "../artefact/index.js";
-import { clearYolo } from "../todos/index.js";
+import {
+  clearYolo,
+  loadTodosWithMeta,
+  setYolo,
+  showTodosPanel,
+  YOLO_ENABLE_CONFIRM_BODY,
+  YOLO_ENABLE_CONFIRM_TITLE,
+  YOLO_HEADLESS_FLAG,
+} from "../todos/index.js";
 import {
   PLAN_SESSION_ENTRY,
   clearPermissionOnResume,
@@ -83,7 +91,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
     ctx: { ui: { setStatus(key: string, value: unknown): void; notify(message: string, type?: "info" | "warning" | "error"): void } },
     notify: string,
   ): void {
-    // COMPLETE / WORKFLOW COMPLETE / /plan exit：销毁会话即关 cascade；关 yolo（≠ 清 HEADLESS）。
+    // COMPLETE / WORKFLOW COMPLETE / /plan exit：关 yolo（≠ 清 HEADLESS）。
     if (session?.planId) clearYolo(getCwd(), session.planId);
     session = null;
     persistSession();
@@ -97,7 +105,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
     const clarifyFirst = needsClarification(task);
     session = {
       task,
-      cascade: initial?.cascade ?? false,
+      cascade: false, // 产品面已删；忽略 initial.cascade，勿升级为 YOLO
       round: initial?.round ?? 0,
       allowPermission: initial?.allowPermission ?? false,
       // 简单任务视为已澄清；复杂任务等 [PLAN ASK]/CHOOSE 回答后再 true
@@ -229,13 +237,26 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
       : "限制中（shell 只读 · 写入仅规划产物；/plan unlock on 仅放开规划主会话）";
     const run = s.activeRunId ? s.activeRunId : "无";
     const fail = s.lastFailedRunId ? s.lastFailedRunId : "无";
+    let yoloLine = "yolo：关";
+    if (s.planId) {
+      try {
+        const meta = loadTodosWithMeta(getCwd(), s.planId);
+        if (meta.clearedLegacyYolo) {
+          /* status 只展示；迁移通知由面板/回合负责 */
+        }
+        yoloLine = meta.state.yolo ? "yolo：开" : "yolo：关";
+      } catch {
+        yoloLine = "yolo：（待办不可用）";
+      }
+    }
     return [
       "规划会话",
       `  任务：${task}`,
       `  产物：${plan}`,
       `  澄清：${s.clarified ? "是" : "否（复杂任务请先 ASK/CHOOSE）"}`,
       `  权限：${perm}`,
-      `  轮次：${s.round}${s.cascade ? " · 级联开（再弹批准）" : ""}`,
+      `  轮次：${s.round}`,
+      `  ${yoloLine}`,
       `  进行中：${run}`,
       `  可重跑：${fail}`,
       "",
@@ -411,6 +432,86 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
             const doc = loadPlanArtefact(getCwd(), id);
             if (!doc) return ctx.ui.notify(`找不到计划 ${id}`, "warning");
             await printPlan(formatApproveSummary(doc, getCwd()) + "\n\n" + formatPlanUsageLine());
+            return;
+          }
+          case "todos": {
+            const id = intent.id || session?.planId;
+            if (!id) {
+              ctx.ui.notify("请指定计划 id，或先绑定产物后再 /plan todos。", "warning");
+              return;
+            }
+            const uiPresent =
+              typeof (ctx as { hasUI?: boolean }).hasUI === "boolean"
+                ? Boolean((ctx as { hasUI?: boolean }).hasUI)
+                : true;
+            await showTodosPanel(ctx.ui, getCwd(), id, uiPresent);
+            return;
+          }
+          case "yolo": {
+            if (intent.mode === "invalid") {
+              ctx.ui.notify(
+                `用法：/plan yolo on|off [${YOLO_HEADLESS_FLAG}]。开启须确认或带旗。`,
+                "warning",
+              );
+              return;
+            }
+            const id = session?.planId;
+            if (!id) {
+              ctx.ui.notify("当前无绑定产物，无法切换 YOLO。", "warning");
+              return;
+            }
+            if (intent.mode === "off") {
+              setYolo(getCwd(), id, false);
+              ctx.ui.notify("已关 YOLO。", "info");
+              return;
+            }
+            // on
+            const hasUI = Boolean((ctx as ExtensionCommandContext & { hasUI?: boolean }).hasUI);
+            // ExtensionCommandContext 通常有 UI；无 UI / 明确 hasUI===false 时须旗
+            const uiPresent =
+              typeof (ctx as { hasUI?: boolean }).hasUI === "boolean"
+                ? Boolean((ctx as { hasUI?: boolean }).hasUI)
+                : typeof ctx.ui?.confirm === "function" || typeof ctx.ui?.select === "function";
+            if (!uiPresent) {
+              if (!intent.understandAutoDispatch) {
+                ctx.ui.notify(
+                  `无 UI 开启 YOLO 须带 ${YOLO_HEADLESS_FLAG}（将跳过批准框并自动 materialize/start）。`,
+                  "warning",
+                );
+                return;
+              }
+              setYolo(getCwd(), id, true);
+              ctx.ui.notify("已开 YOLO（无头确认旗）。有新 Tasks 且设 HEADLESS env 才会自动批。", "warning");
+              return;
+            }
+            // 有 UI：二次确认
+            let ok = false;
+            if (typeof ctx.ui.confirm === "function") {
+              ok = Boolean(await ctx.ui.confirm(YOLO_ENABLE_CONFIRM_TITLE, YOLO_ENABLE_CONFIRM_BODY));
+            } else if (typeof ctx.ui.select === "function") {
+              const choice = await ctx.ui.select(
+                `${YOLO_ENABLE_CONFIRM_TITLE}\n${YOLO_ENABLE_CONFIRM_BODY}`,
+                ["确认开启（跳过批准框并自动分发）", "取消"],
+              );
+              ok = choice === "确认开启（跳过批准框并自动分发）";
+            } else if (intent.understandAutoDispatch) {
+              ok = true;
+            } else {
+              ctx.ui.notify(
+                `开启 YOLO 须确认；无确认框时请带 ${YOLO_HEADLESS_FLAG}。`,
+                "warning",
+              );
+              return;
+            }
+            if (!ok) {
+              ctx.ui.notify("已取消，YOLO 仍关。", "info");
+              return;
+            }
+            setYolo(getCwd(), id, true);
+            ctx.ui.notify(
+              "已开 YOLO：回传后推进；有新 Tasks 将自动批准分发（仍 ≠ 无头 env）。",
+              "warning",
+            );
             return;
           }
           case "approve":

@@ -44,6 +44,31 @@ test("unlock / permission modes", () => {
   assert.deepEqual(parsePlanSlashArgs("PERMISSION ON"), { kind: "unlock", mode: "on" });
 });
 
+test("todos and yolo subcommands", () => {
+  assert.deepEqual(parsePlanSlashArgs("todos"), { kind: "todos", id: undefined });
+  assert.deepEqual(parsePlanSlashArgs("todo demo"), { kind: "todos", id: "demo" });
+  assert.deepEqual(parsePlanSlashArgs("yolo off"), {
+    kind: "yolo",
+    mode: "off",
+    understandAutoDispatch: false,
+  });
+  assert.deepEqual(parsePlanSlashArgs("yolo on"), {
+    kind: "yolo",
+    mode: "on",
+    understandAutoDispatch: false,
+  });
+  assert.deepEqual(parsePlanSlashArgs("yolo on --i-understand-auto-dispatch"), {
+    kind: "yolo",
+    mode: "on",
+    understandAutoDispatch: true,
+  });
+  assert.deepEqual(parsePlanSlashArgs("yolo"), {
+    kind: "yolo",
+    mode: "invalid",
+    understandAutoDispatch: false,
+  });
+});
+
 test("non-reserved first word starts planning with the full task string", () => {
   assert.deepEqual(parsePlanSlashArgs("审计 src/routes"), {
     kind: "start",
