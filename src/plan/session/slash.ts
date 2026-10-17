@@ -32,7 +32,7 @@ export const PLAN_SUBCOMMANDS: readonly PlanSubcommandSpec[] = [
   {
     name: "approve",
     aliases: [],
-    summary: "备份批准（模式外须 id@rev）",
+    summary: "备份批准分发（模式外须 id@rev）",
     usage: "[id@rev]",
   },
   {

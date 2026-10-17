@@ -221,14 +221,26 @@ test("runExplicitApproveFlow: hasUI shows approve select", async () => {
 });
 
 test("formatArtefactReadyNotify is headless backup hint", () => {
-  const msg = formatArtefactReadyNotify({
+  const base = formatArtefactReadyNotify({
     planId: "demo",
     rev: 2,
     path: ".pi/plans/demo.md",
   } as never);
-  assert.match(msg, /产物已就绪 demo@2/);
-  assert.match(msg, /备份：/);
-  assert.match(msg, /\/plan approve/);
+  assert.match(base, /产物已就绪 demo@2/);
+  assert.match(base, /备份：/);
+  assert.match(base, /\/plan approve/);
+  assert.doesNotMatch(base, /要自动批准/);
+
+  const headless = formatArtefactReadyNotify(
+    {
+      planId: "demo",
+      rev: 2,
+      path: ".pi/plans/demo.md",
+    } as never,
+    { headless: true },
+  );
+  assert.match(headless, /无 UI 默认不分发/);
+  assert.match(headless, /要自动批准，请设/);
 });
 
 test("runPlanTurn: [PLAN COMPLETE] alone exits plan mode", async () => {
@@ -754,7 +766,7 @@ test("cascade + headless without env: no silent auto-approve", async () => {
       },
     );
     assert.equal(started.length, 0);
-    assert.ok(notices.some((m) => /不静默批/.test(m) && /\/plan approve/.test(m)), notices.join("|"));
+    assert.ok(notices.some((m) => /不会静默批准/.test(m) && /\/plan approve/.test(m)), notices.join("|"));
   } finally {
     if (prev === undefined) delete process.env.PI_PLAN_HEADLESS_AUTO_DISPATCH;
     else process.env.PI_PLAN_HEADLESS_AUTO_DISPATCH = prev;

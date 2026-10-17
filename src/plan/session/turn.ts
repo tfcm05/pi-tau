@@ -252,7 +252,7 @@ export async function runPlanTurn(
 
   if (session.cascade) {
     ctx.ui.notify(
-      `级联已开但无 UI：不静默批。请 /plan approve ${artefact.planId}@${artefact.rev}，或设 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}=1。`,
+      `级联已开但无 UI：不会静默批准。请 /plan approve ${artefact.planId}@${artefact.rev}，或设 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}=1。`,
       "warning",
     );
     return;
@@ -269,7 +269,7 @@ export function formatArtefactReadyNotify(
   const ref = `${artefact.planId}@${artefact.rev}`;
   const base = `产物已就绪 ${ref}（${artefact.path}）。备份：/plan approve ${ref}。`;
   if (opts?.headless) {
-    return base + ` 无 UI 默认不分发；自动批请设 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}=1。`;
+    return base + ` 无 UI 默认不分发；要自动批准，请设 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}=1。`;
   }
   return base;
 }
