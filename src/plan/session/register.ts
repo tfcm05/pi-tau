@@ -113,8 +113,8 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
     applyPlanUi(ctx);
     ctx.ui.notify(
       next
-        ? "已放开规划限制（仅本会话）：shell 与写入不再拦截。resume/reload 后会自动恢复。"
-        : "已恢复规划限制：shell 只读白名单 + 写入仅规划产物。",
+        ? "已放开规划限制（仅规划主会话）：shell 与写入不再拦截。不影响子代理 TaskPolicy。resume/reload 后自动恢复限制。查看：/plan status。"
+        : "已恢复规划限制：shell 只读白名单 + 写入仅规划产物。查看：/plan status。",
       next ? "warning" : "info",
     );
   }
@@ -219,7 +219,9 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
       s.planId && s.planRev != null
         ? `${s.planId}@${s.planRev}${s.planPath ? ` · ${s.planPath}` : ""}${s.savedName ? ` → saved ${s.savedName}` : ""}`
         : "（尚未绑定 — 先写出 Tasks 或 .pi/plans）";
-    const perm = s.allowPermission ? "已放开（仅本会话）" : "限制中（shell 只读 · 写入仅规划产物）";
+    const perm = s.allowPermission
+      ? "已放开（仅规划主会话；不影响子代理 TaskPolicy；/plan unlock off 可关）"
+      : "限制中（shell 只读 · 写入仅规划产物；/plan unlock on 仅放开规划主会话）";
     const run = s.activeRunId ? s.activeRunId : "无";
     const fail = s.lastFailedRunId ? s.lastFailedRunId : "无";
     return [

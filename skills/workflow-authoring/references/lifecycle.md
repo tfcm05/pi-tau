@@ -14,8 +14,8 @@
 ## Checkpoints
 
 - Foreground + UI: `checkpoint` shows a dialog by `kind` — `confirm`, `input`, or `select` (`choices`).
-- Background runs are headless: return `default` (`true` if omitted), non-blocking.
-- `timeoutMs` is handed to the dialog itself (Pi shows a countdown, then auto-closes); a cancelled or timed-out dialog is indistinguishable from a headless run and falls back to `default`. A missing primitive (no `ui.input`/`ui.select`) or an empty `choices` list also falls back — no third semantics.
+- Background / no UI is headless: default `headless` is `"abort"` (throws). Only `headless: "default"` **with an explicit `default`** returns that value — never silent `true`.
+- `timeoutMs` is handed to the dialog itself (Pi shows a countdown, then auto-closes). Cancel, timeout, missing primitive (`ui.input`/`ui.select`), or empty `choices` use explicit `default` if set; otherwise abort (fail-closed). `confirm` returning `false` is a valid decline, not absence.
 - A `checkpoint` consumes one agent slot and no tokens.
 
 ## Signals (`waitForSignal`)
