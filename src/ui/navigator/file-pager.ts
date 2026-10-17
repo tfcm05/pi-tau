@@ -114,7 +114,7 @@ export async function openRunSidecarFile(options: {
     const notes: string[] = [];
     if (tailed) {
       notes.push("仅显示尾部 256 KiB");
-      // M2：丢弃首条不完整行（切片非文件头）
+      // 丢弃首条不完整行（切片非文件头）
       const nl = text.indexOf("\n");
       if (nl === -1) {
         notes.push("可能截断");

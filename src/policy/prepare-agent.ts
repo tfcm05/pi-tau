@@ -68,7 +68,7 @@ export async function prepareAgentPolicyGate(options: {
     assertGateExtensionConfigured(options.loaderExtensionPaths, gatePath);
   }
   assertPolicyGateHandlersRegistered();
-  // E2 升级：真宿主 loader 加载磁盘 gate（非工厂 mock）；失败 fail-closed。
+  // 真宿主 loader 加载磁盘 gate（非工厂 mock）；失败 fail-closed。
   await assertPolicyGateLoadedByHostLoader({ cwd: options.cwd, gatePath });
 
   const runsDir = workflowProjectPaths(options.projectRoot).runsDir;

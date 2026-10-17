@@ -105,7 +105,7 @@ test("P3: old run without worktrees → still lists via log only", async () => {
   }
 });
 
-test("L2-N2: kept:false does not become deletable via persist", async () => {
+test("kept:false does not become deletable via persist", async () => {
   const repo = mkdtempSync(join(tmpdir(), "dw-pwt-kfalse-"));
   try {
     gitInit(repo);
@@ -138,7 +138,7 @@ test("L2-N2: kept:false does not become deletable via persist", async () => {
   }
 });
 
-test("L2-N1: other active run worktrees[] marks path-occupied", async () => {
+test("other active run worktrees[] marks path-occupied", async () => {
   const repo = mkdtempSync(join(tmpdir(), "dw-pwt-occ-"));
   try {
     gitInit(repo);

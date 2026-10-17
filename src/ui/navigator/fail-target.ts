@@ -1,6 +1,6 @@
 /**
  * 失败重跑锚点：从当前快照解析 forceLiveFrom.callId（零新执行语义）。
- * 合同：设计 v1.1.1 §3（H1-A / M1–M3）。
+ * 合同：设计 v1.1.1 §3（失败锚点排序与 live/persisted 优先级）。
  */
 
 import type { PersistedRunState } from "../../infra/persistence/run.js";
@@ -40,7 +40,7 @@ type Cand = {
   topMatch: boolean;
 };
 
-/** M2：显式传入 liveAgents（含 []）则用之；undefined 才回退 persisted.agents。 */
+/** 显式传入 liveAgents（含 []）则用之；undefined 才回退 persisted.agents。 */
 function pickAgents(run: Pick<PersistedRunState, "agents">, liveAgents?: ReadonlyArray<FailAgentLike>): FailAgentLike[] {
   if (liveAgents !== undefined) return Array.from(liveAgents);
   return Array.isArray(run.agents) ? run.agents : [];
@@ -62,7 +62,7 @@ function collectCandidates(agents: ReadonlyArray<FailAgentLike>, topRunId: strin
       topMatch: parsed.runId === topRunId,
     });
   }
-  // M3：顶层 runId 优先 → callIndex 升序 → callId 稳定次序
+  // 顶层 runId 优先 → callIndex 升序 → callId 稳定次序
   out.sort((a, b) => {
     if (a.topMatch !== b.topMatch) return a.topMatch ? -1 : 1;
     if (a.callIndex !== b.callIndex) return a.callIndex - b.callIndex;
@@ -89,7 +89,7 @@ function toTarget(c: Cand, run: Pick<PersistedRunState, "error" | "errorCode">, 
 }
 
 /**
- * 默认锚点：当前快照 error+可解析 callId；排序见 M3。
+ * 默认锚点：当前快照 error+可解析 callId；顶层优先、callIndex 升序。
  * 找不到 → undefined（不猜裸 index / 不从 run.error 反推）。
  */
 export function resolveFailedForceLiveTarget(
@@ -102,7 +102,7 @@ export function resolveFailedForceLiveTarget(
 }
 
 /**
- * detail/agents 覆盖（M1）：preferred 当前 error+callId 优先；errorAgentCount 仍用全集。
+ * detail/agents 覆盖：preferred 当前 error+callId 优先；errorAgentCount 仍用全集。
  */
 export function resolveFailedForceLiveTargetForView(
   run: RunPick,

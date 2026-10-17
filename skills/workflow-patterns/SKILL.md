@@ -2,7 +2,7 @@
 name: workflow-patterns
 description: Parameter formats for the built-in deep-research and plan workflows, invoked by the workflow tool's name parameter or the /deep-research and /plan slash commands. A saved workflow with the same name wins. To write new scripts see workflow-authoring.
 metadata:
-  version: "2.0.1"
+  version: "2.1.0"
 ---
 
 # workflow patterns

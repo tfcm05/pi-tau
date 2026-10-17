@@ -240,15 +240,15 @@ test("T13：非法 callId 丢弃；全非法 → undefined", () => {
   assert.equal(resolveFailedForceLiveTarget(runPick("runA", mixed))?.callId, "runA:2");
 });
 
-// —— M2：live 空数组不回退 persisted ——
-test("M2：liveAgents=[] 不回退 persisted agents", () => {
+// —— live 空数组不回退 persisted ——
+test("liveAgents=[] 不回退 persisted agents", () => {
   const persisted = [{ id: 1, status: "error", callId: "runA:1", label: "disk", error: "x" }];
   const t = resolveFailedForceLiveTarget(runPick("runA", persisted), []);
   assert.equal(t, undefined);
 });
 
-// —— M3：顶层 runId 优先 ——
-test("M3：同快照嵌套小 callIndex 不抢过顶层更大 callIndex 之前的顶层候选", () => {
+// —— 顶层 runId 优先 ——
+test("同快照嵌套小 callIndex 不抢过顶层更大 callIndex 之前的顶层候选", () => {
   const agents = [
     { id: 1, status: "error", callId: "child:0", label: "nested", error: "n" },
     { id: 2, status: "error", callId: "runA:5", label: "top", error: "t" },

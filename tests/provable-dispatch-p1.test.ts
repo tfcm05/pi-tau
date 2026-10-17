@@ -190,7 +190,7 @@ test("P1 sidecar + studio projection surfaces denied + hmac", () => {
     });
     assert.ok(studio.denied.length >= 1);
     assert.ok(studio.timeline.some((e) => e.kind === "policy.denied" && e.cardId === "card-studio" && e.hmacStatus === "ok"));
-    // M3: matching log prefix deduped against sidecar — no duplicate claim row
+    // matching log prefix deduped against sidecar — no duplicate claim row
     assert.equal(studio.timeline.filter((e) => e.kind === "policy.denied.claim").length, 0);
     assert.equal(runHasPolicyDenied(cwd, "run-studio-1", studio.timeline.map((e) => e.label)), true);
     assert.equal(latestVerifiedDeniedCardId(cwd, "run-studio-1"), "card-studio");
@@ -455,7 +455,7 @@ test("P1-H1: tampered sidecar hmac → bad claim, not verified red bar", () => {
   }
 });
 
-test("P1-M5: verify path does not create hmac key", () => {
+test("verify path does not create hmac key", () => {
   const cwd = mkdtempSync(join(tmpdir(), "p1-nokey-"));
   try {
     assert.equal(loadJournalHmacKey(cwd), null);

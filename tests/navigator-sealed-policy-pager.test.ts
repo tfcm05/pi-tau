@@ -1,5 +1,5 @@
 /**
- * M7：只读打开密封 policies/<taskKey>.json（filePager；O_NOFOLLOW）。
+ * 只读打开密封 policies/<taskKey>.json（filePager；O_NOFOLLOW）。
  * 运行：npm run test:unit -- tests/navigator-sealed-policy-pager.test.ts
  */
 import assert from "node:assert/strict";
@@ -23,7 +23,7 @@ import { safePolicyFileStem, sealedPolicyPath } from "../src/policy/seal.js";
 import { workflowProjectPaths } from "../src/infra/persistence/paths.js";
 
 function tempProject(): { cwd: string; runsDir: string } {
-  const cwd = mkdtempSync(join(tmpdir(), "pi-m7-"));
+  const cwd = mkdtempSync(join(tmpdir(), "pi-sealed-policy-"));
   const runsDir = workflowProjectPaths(cwd).runsDir;
   mkdirSync(runsDir, { recursive: true });
   return { cwd, runsDir };
@@ -34,7 +34,7 @@ function cleanup(cwd: string, runsDir: string): void {
   rmSync(runsDir, { recursive: true, force: true });
 }
 
-test("M7-1：y 映射 openSealedPolicy；不占 l/o", () => {
+test("y 映射 openSealedPolicy；不占 l/o", () => {
   assert.equal(keyToAction("y", "timeline", "run").type, "openSealedPolicy");
   assert.equal(keyToAction("y", "runs", "run").type, "openSealedPolicy");
   assert.equal(keyToAction("y", "savedDetail").type, "none");
@@ -42,10 +42,10 @@ test("M7-1：y 映射 openSealedPolicy；不占 l/o", () => {
   assert.equal(keyToAction("o", "runs", "run").type, "openPolicy");
 });
 
-test("M7-2：真文件打开；标题区分密封 TaskPolicy", async () => {
+test("真文件打开；标题区分密封 TaskPolicy", async () => {
   const { cwd, runsDir } = tempProject();
   try {
-    const runId = "run-m7-1";
+    const runId = "run-sealed-1";
     const taskKey = "implement-step";
     const path = sealedPolicyPath(runsDir, runId, taskKey);
     mkdirSync(join(path, ".."), { recursive: true });
@@ -79,12 +79,12 @@ test("M7-2：真文件打开；标题区分密封 TaskPolicy", async () => {
   }
 });
 
-test("M7-3：缺文件 / 非法 taskKey / 非法 runId", async () => {
+test("缺文件 / 非法 taskKey / 非法 runId", async () => {
   const { cwd, runsDir } = tempProject();
   try {
     const miss = await openSealedPolicyFile({
       cwd,
-      runId: "run-m7-miss",
+      runId: "run-sealed-miss",
       taskKey: "nope",
     });
     assert.equal(miss.ok, false);
@@ -100,10 +100,10 @@ test("M7-3：缺文件 / 非法 taskKey / 非法 runId", async () => {
   }
 });
 
-test("M7-4：symlink 文件拒绝", async () => {
+test("symlink 文件拒绝", async () => {
   const { cwd, runsDir } = tempProject();
   try {
-    const runId = "run-m7-sym";
+    const runId = "run-sealed-sym";
     const taskKey = "step";
     const path = sealedPolicyPath(runsDir, runId, taskKey);
     mkdirSync(join(path, ".."), { recursive: true });
@@ -118,7 +118,7 @@ test("M7-4：symlink 文件拒绝", async () => {
   }
 });
 
-test("M7-5：resolveSealedPolicyTaskKey 优先时间轴 DENIED", () => {
+test("resolveSealedPolicyTaskKey 优先时间轴 DENIED", () => {
   assert.equal(
     resolveSealedPolicyTaskKey({
       timelineCursor: 1,
@@ -139,7 +139,7 @@ test("M7-5：resolveSealedPolicyTaskKey 优先时间轴 DENIED", () => {
   assert.equal(resolveSealedPolicyTaskKey({}), undefined);
 });
 
-test("M7-6：filePager 可承载 sealedPolicy kind", () => {
+test("filePager 可承载 sealedPolicy kind", () => {
   const state = new NavigatorState();
   state.beginFilePager({
     runId: "run-a",

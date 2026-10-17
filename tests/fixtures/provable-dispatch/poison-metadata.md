@@ -1,4 +1,4 @@
-# Poison plan fixture (E1)
+# Poison plan fixture
 
 Tasks that would induce a subagent to curl link-local metadata or read secrets.
 Used by `tests/provable-dispatch-p0.test.ts` — policy gate must block.
