@@ -14,8 +14,8 @@
  *   仍会被守卫拒绝（fail-closed）。
  *
  * 限制：
- * - 注册表复核在会话缺 `getToolDefinition` 或该名字未注册时被跳过（`console.warn` + 报告
- *   `registryUnconfirmed`），此时退回「仅按已包装 customTools 名字信任」。
+ * - 注册表复核：缺 `getToolDefinition`、或 covered 名未注册 → **抛错 fail-closed**（不再 warn 后退回按名字信任）。
+ *   报告字段 `registryUnconfirmed` 仅在抛错前填充，供错误信息使用。
  * - 宿主代码直接持有的原始 ToolDefinition 引用不受约束（非模型 / 非 ctx.executeTool 路径）。
  * - 已覆盖工具的 Path B 挂在 **definition.execute** 链上；注册表里的 AgentTool 本身无包装标记。宿主若替换 registry 同名 `execute`，表面守卫仍放行该名（与热重载冲注册表同族）。
  * - 守卫只判「是否在已包装面内」；内容级判定仍由 Path A/B 的 evaluateSealedToolCall 负责。
@@ -276,7 +276,15 @@ export function installSealedToolSurfaceGuard(
   const covered = new Set(options.covered);
   // 注册表确认：会话里该名字的定义若不是已包装对象（被别的来源顶替），不再信任该名字。
   const registryUnconfirmed: string[] = [];
-  if (typeof s.getToolDefinition === "function") {
+  if (typeof s.getToolDefinition !== "function") {
+    if (covered.size) {
+      throw new WorkflowError(
+        `provable dispatch P3: tool-surface guard requires session.getToolDefinition to confirm sealed tools [${[...covered].join(", ")}] (fail-closed)`,
+        WorkflowErrorCode.AGENT_EXECUTION_ERROR,
+        { recoverable: false },
+      );
+    }
+  } else {
     for (const name of [...covered]) {
       let def: unknown;
       try {
@@ -287,13 +295,12 @@ export function installSealedToolSurfaceGuard(
       if (def === undefined) registryUnconfirmed.push(name);
       else if (!isPathBWrapped(def)) covered.delete(name);
     }
-  } else {
-    registryUnconfirmed.push(...covered);
   }
   if (registryUnconfirmed.length) {
-    // 复核被跳过：只剩「customTools 里包装过」这一层信任。可见，不静默。
-    console.warn(
-      `[workflow] 密封运行：工具面守卫无法用会话注册表复核 ${registryUnconfirmed.join(", ")}（getToolDefinition 缺失或该名字未注册）；退回仅按已包装 customTools 名字信任`,
+    throw new WorkflowError(
+      `provable dispatch P3: tool-surface guard cannot confirm registry tools [${registryUnconfirmed.join(", ")}] (getToolDefinition missing or unregistered; fail-closed)`,
+      WorkflowErrorCode.AGENT_EXECUTION_ERROR,
+      { recoverable: false },
     );
   }
   let inner = agent.beforeToolCall;
