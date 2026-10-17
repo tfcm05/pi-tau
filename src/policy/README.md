@@ -36,7 +36,7 @@ P3/P4：工具面守卫（顶层 `beforeToolCall`、嵌套 `_beforeToolCall`、�
 - 相对敏感读写：`cat .env`、`tee .env`、相对 `.ssh/…`、`$HOME`/`~/` 展开后敏感路径
 - 写目标：`>` / `tee` / `cp|mv` 末参 / `dd of=`
 - 未解析间接：命令里出现 `$var` / ANSI-C `$''` / `$(…)` / 反引号 → 在 worktree-only / readonly-probe 下 **deny**
-- shell `-c` 包装（P1.1）：短名与绝对路径的 `bash|sh|zsh|dash|ash|ksh|mksh|yash|fish`（含 `env`、`-lc` / `-cl`、`--noprofile` / `--norc` 等非取值 flag）→ 整段 `-c` 进不良模式；`-c` 串内含 `$` 等 → deny
+- shell `-c` 包装（P1.1）：短名与绝对路径的 `bash|sh|zsh|dash|ash|ksh|mksh|yash|fish|oksh|csh|tcsh`（含 `env`、`-lc` / `-cl`、`--noprofile` / `--norc` 等非取值 flag）→ 整段 `-c` 进不良模式；`-c` 串内含 `$` 等 → deny
 - shell `-c` 包装（P1.2）：取值 flag `-o`/`-O`/`+o`/`+O`/`--rcfile`/`--init-file`；`ash`/`ksh`/`busybox`；相对 `./bash`/`../bin/sh`；空格分隔的 `command|builtin|exec`（含 `command -p`）前缀
 
 因此路径闸拦不住任意 bash 间接、任意 `-c`、任意 argv、任意解释器。已知仍可能 **ALLOW** 的缺口：
@@ -44,7 +44,7 @@ P3/P4：工具面守卫（顶层 `beforeToolCall`、嵌套 `_beforeToolCall`、�
 | 形态 | 说明 |
 | --- | --- |
 | shell **别名** | 例如把危险命令起别名后再 `-c`；静态闸看不到别名展开 |
-| 名单外的解释器 | 未列入 `bash|sh|zsh|dash|ash|ksh|mksh|yash|fish` 的壳（如 `oksh`/`csh`） |
+| 名单外的解释器 | 未列入 `bash|sh|zsh|dash|ash|ksh|mksh|yash|fish|oksh|csh|tcsh` 的壳（如 `elvish`/`nushell`） |
 | 无空格粘连 | 常见空格分隔的 `command bash -c` 已命中；`commandbash` 这类粘连仍属静态闸上限 |
 | 纯 glob / 编码替身未落进已抽 token | 例如复杂 printf 编码，视具体串而定 |
 

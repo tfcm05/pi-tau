@@ -5,8 +5,8 @@
  * 与质量助手 `gate(thunk, validator)`（LLM/校验循环）不同——本模块是零 LLM
  * 的本地校验，命名刻意用 `hostGate` 避开冲突。
  *
- * journal 回放命中时不重跑（历史已通过）。无显式 timeout/cwd/env 时身份为命令字符串（对齐 #22）；
- * 显式 timeoutMs / cwd / env 以对象入哈希。
+ * journal 回放命中默认不重跑；对象设 `forceOnReplay: true` 时再跑，失败 → HOST_GATE_FAILED（不返回缓存）。
+ * 无显式 timeout/cwd/env/forceOnReplay 时身份为命令字符串（对齐 #22）；显式字段以对象入哈希。
  */
 import { execFile } from "node:child_process";
 import { realpathSync, statSync } from "node:fs";

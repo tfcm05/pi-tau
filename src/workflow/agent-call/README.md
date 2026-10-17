@@ -27,7 +27,8 @@ prepareCall（同步，无 await）
 replayFromJournal
   命中条件：!resumeBarrierReached && cached.hash === callHash
            && 结果非空 && journalReplayAllowed（prefix：callIndex < firstMiss；replay-completed：编辑之前且同窗口缺口不挡）
-  → 命中：发 onAgentStart/onAgentEnd(replayed)、applyDelta(storeDelta)，不跑 agent
+  → 命中：发 onAgentStart/onAgentEnd(replayed)、applyDelta(storeDelta)，不跑 agent；
+    默认跳过 hostGate；若该次调用设了 `forceOnReplay: true` 则再跑门，失败 → HOST_GATE_FAILED（fail-closed，不返回缓存）
   → 未命中：没条目是缺口，条目在但不能用是编辑。prefix 从此全部实时；replay-completed 只从编辑处截断
   （命名线程是恢复屏障：thread 调用置 resumeBarrierReached 且从不查/写 journal）
         │
@@ -37,7 +38,7 @@ runLiveCall（限流器体内）
   指数退避 ≤2000ms，退避期间保留并发槽位）→ 每次尝试独立 AbortController
   （链接外部 signal 与 runFatalController）→ withTimeout → 空输出判
   AGENT_EMPTY_OUTPUT（可恢复）
-  → 成功后若设 hostGate（字符串或 `{ command, timeoutMs?, cwd?, env? }`）：宿主 `/bin/sh -c` 校验（cwd=hostGate.cwd>显式 cwd>worktree>baseCwd；env 覆盖须非敏感键）；失败 → HOST_GATE_FAILED（不重试 agent）
+  → 成功后若设 hostGate（字符串或 `{ command, timeoutMs?, cwd?, env?, forceOnReplay? }`）：宿主 `/bin/sh -c` 校验（cwd=hostGate.cwd>显式 cwd>worktree>baseCwd；env 覆盖须非敏感键）；失败 → HOST_GATE_FAILED（不重试 agent）
   → commitWithFallback 提交用量
   → 若设 maxCost：对照本调用已提交 cost，超限 → COST_BUDGET_EXHAUSTED（不落 journal）
   → 成功：onAgentJournal({index, runId, hash, result, model, storeDelta})

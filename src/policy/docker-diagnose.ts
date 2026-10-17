@@ -214,9 +214,15 @@ export function pruneDockerSandboxContainers(opts: {
       targets = [...labeled];
     } else {
       targets = [];
+      const seen = new Set<string>();
       for (const name of requested) {
-        if (labeled.has(name)) targets.push(name);
-        else skipped.push(`${name}: not labeled ${DOCKER_SANDBOX_LABEL_FILTER} (refused)`);
+        if (!labeled.has(name)) {
+          skipped.push(`${name}: not labeled ${DOCKER_SANDBOX_LABEL_FILTER} (refused)`);
+          continue;
+        }
+        if (seen.has(name)) continue; // 重复 labeled 名只 rm 一次
+        seen.add(name);
+        targets.push(name);
       }
     }
     if (!targets.length) {

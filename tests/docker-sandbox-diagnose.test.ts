@@ -237,3 +237,39 @@ test("prune：label 列举失败（exit 1/127/124）→ 在任何 rm 之前返�
     assert.equal(rmArgs.length, 0, `rm must not run after ps exit ${code}`);
   }
 });
+
+
+test("prune：names 含重复 labeled 名 → 只 rm 一次", async () => {
+  const rmArgs: string[][] = [];
+  const spawnFn = ((_cmd: string, args: string[]) => {
+    const child = new EventEmitter() as EventEmitter & {
+      stdout: EventEmitter;
+      stderr: EventEmitter;
+      kill: () => void;
+    };
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.kill = () => {};
+    setImmediate(() => {
+      if (args[0] === "ps") {
+        child.stdout.emit("data", "dup-box\n");
+        child.emit("close", 0);
+        return;
+      }
+      rmArgs.push(args);
+      child.emit("close", 0);
+    });
+    return child;
+  }) as typeof import("node:child_process").spawn;
+
+  const result = await pruneDockerSandboxContainers({
+    confirmed: true,
+    names: ["dup-box", "dup-box", "dup-box"],
+    spawnFn,
+  });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.deepEqual(result.removed, ["dup-box"]);
+  assert.equal(rmArgs.length, 1, `rm must run once; got ${JSON.stringify(rmArgs)}`);
+  assert.deepEqual(rmArgs[0], ["rm", "-f", "dup-box"]);
+});
