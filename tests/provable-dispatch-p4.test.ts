@@ -306,6 +306,8 @@ test("P4 假会话无嵌套能力：守卫仍装得上（nestedHooked=false，re
         active.length = 0;
         active.push(...names);
       },
+      getToolDefinition: (n: string) =>
+        n === "read" ? { name: "read", __dwPathBWrapped: true } : undefined,
     };
     const report = installSealedToolSurfaceGuard(session, { binding: b, covered: new Set(["read"]) });
     assert.equal(report.nestedHooked, false);

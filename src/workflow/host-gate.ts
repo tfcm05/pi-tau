@@ -53,6 +53,11 @@ export interface NormalizedHostGate {
   cwd?: string;
   /** 排序后的稳定覆盖表（仅非敏感键）。 */
   env?: Record<string, string>;
+  /**
+   * journal 回放命中时仍再跑门命令（默认跳过）。
+   * 依赖/环境会变、不能只信旧结果时打开。
+   */
+  forceOnReplay?: boolean;
 }
 
 /** journal 身份：无可选字段时为裸字符串；否则为只含已设字段的对象。 */
@@ -63,9 +68,10 @@ export type HostGateIdentity =
       timeoutMs?: number;
       cwd?: string;
       env?: Record<string, string>;
+      forceOnReplay?: boolean;
     };
 
-const ALLOWED_HOST_GATE_KEYS = new Set(["command", "timeoutMs", "cwd", "env"]);
+const ALLOWED_HOST_GATE_KEYS = new Set(["command", "timeoutMs", "cwd", "env", "forceOnReplay"]);
 
 function isInsideSealRoot(sealRoot: string, candidate: string): boolean {
   if (candidate === sealRoot) return true;
@@ -175,6 +181,7 @@ export function normalizeHostGate(value: unknown): NormalizedHostGate | undefine
   let timeoutRaw: unknown = undefined;
   let cwdRaw: unknown = undefined;
   let envRaw: unknown = undefined;
+  let forceOnReplayRaw: unknown = undefined;
   if (typeof value === "string") {
     commandRaw = value;
   } else if (value !== null && typeof value === "object" && !Array.isArray(value)) {
@@ -183,16 +190,17 @@ export function normalizeHostGate(value: unknown): NormalizedHostGate | undefine
     timeoutRaw = obj.timeoutMs;
     cwdRaw = obj.cwd;
     envRaw = obj.env;
+    forceOnReplayRaw = obj.forceOnReplay;
     for (const k of Object.keys(obj)) {
       if (!ALLOWED_HOST_GATE_KEYS.has(k)) {
         throw new TypeError(
-          `hostGate unknown field: ${k}; expected shape string | { command, timeoutMs?, cwd?, env? }, got ${JSON.stringify(value)}`,
+          `hostGate unknown field: ${k}; expected shape string | { command, timeoutMs?, cwd?, env?, forceOnReplay? }, got ${JSON.stringify(value)}`,
         );
       }
     }
   } else {
     throw new TypeError(
-      `hostGate must be a string command or { command, timeoutMs?, cwd?, env? }; got ${JSON.stringify(value)}`,
+      `hostGate must be a string command or { command, timeoutMs?, cwd?, env?, forceOnReplay? }; got ${JSON.stringify(value)}`,
     );
   }
 
@@ -227,6 +235,14 @@ export function normalizeHostGate(value: unknown): NormalizedHostGate | undefine
   if (envRaw !== undefined) {
     out.env = normalizeHostGateEnv(envRaw);
   }
+  if (forceOnReplayRaw !== undefined) {
+    if (typeof forceOnReplayRaw !== "boolean") {
+      throw new TypeError(
+        `hostGate.forceOnReplay must be a boolean; got ${JSON.stringify(forceOnReplayRaw)}`,
+      );
+    }
+    if (forceOnReplayRaw) out.forceOnReplay = true;
+  }
   return out;
 }
 
@@ -260,17 +276,22 @@ export function hostGateSummaryForUi(command: string, maxGraphemes = 60): string
 
 export function hostGateIdentity(gate: NormalizedHostGate): HostGateIdentity {
   const hasExtras =
-    gate.timeoutMs !== undefined || gate.cwd !== undefined || gate.env !== undefined;
+    gate.timeoutMs !== undefined ||
+    gate.cwd !== undefined ||
+    gate.env !== undefined ||
+    gate.forceOnReplay === true;
   if (!hasExtras) return gate.command;
   const id: {
     command: string;
     timeoutMs?: number;
     cwd?: string;
     env?: Record<string, string>;
+    forceOnReplay?: boolean;
   } = { command: gate.command };
   if (gate.timeoutMs !== undefined) id.timeoutMs = gate.timeoutMs;
   if (gate.cwd !== undefined) id.cwd = gate.cwd;
   if (gate.env !== undefined) id.env = gate.env;
+  if (gate.forceOnReplay === true) id.forceOnReplay = true;
   return id;
 }
 

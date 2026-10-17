@@ -12,6 +12,7 @@ export { sha256Text, sha256Json } from "./hash.js";
 export { taskKeyForIndex, deriveTaskPolicies, tightResearchPolicy } from "./derive.js";
 export {
   evaluateToolCall,
+  isInherentNetworkTool,
   pathUnderRoots,
   isSensitivePath,
   extractBashPaths,
@@ -155,6 +156,7 @@ export { loadVerifiedSealedPolicy, type VerifiedSealedPolicy } from "./decide.js
 
 export {
   listDockerSandboxContainers,
+  pruneDockerSandboxContainers,
   DOCKER_SANDBOX_LABEL_FILTER,
   DOCKER_SANDBOX_PS_FORMAT,
   type DockerSandboxListResult,

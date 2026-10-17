@@ -27,12 +27,11 @@ const DIALOG_TITLE = "Workflow checkpoint";
 /**
  * 造 `WorkflowRunOptions.confirm`。
  *
- * 无 UI（后台/分离运行）时返回 `undefined`：`checkpoint()` 于是走它的无头路径
- * （`default` 或 `headless: "abort"`），与「不做交互」是同一件事，无需另设分支。
+ * 无 UI（后台/分离运行）时返回 `undefined`：`checkpoint()` 走无头路径
+ * （默认 abort；仅 `headless:"default"` 且显式 `default` 时用该值）。
  *
- * 两种「没拿到人类值」的情形——对话框被取消、`timeoutMs` 到点自动关闭——都表现为
- * `undefined`/`false`，与无头同一条回退：取 `default`（缺省 true）。这是有意的：
- * 分开处理只会造出第三种语义，而没有人类在场时 `default` 本来就是既定的答案。
+ * 取消 / 超时 / 缺原语 → 有显式 `default` 则用之，否则抛错（fail-closed），
+ * 不再静默 `true`。`confirm` 返回的 `false` 仍是有效回答，不被 default 顶掉。
  */
 export function createCheckpointConfirm(
   ctx: CheckpointUiContext | undefined,
@@ -45,25 +44,32 @@ export function createCheckpointConfirm(
     const dialogOptions: UiDialogOptions | undefined = options.timeoutMs
       ? { timeout: options.timeoutMs }
       : undefined;
-    const fallback = options.default ?? true;
+    const useFallbackOrAbort = (why: string): unknown => {
+      if (options.default !== undefined) return options.default;
+      throw new Error(
+        `checkpoint "${promptText}" ${why} and no explicit default (fail-closed)`,
+      );
+    };
     // input/select 没有「正文」位置（标题 + placeholder/选项），所以提问文本只能占用标题；
     // confirm 有正文位置，问题归正文，标题固定。两者都不丢信息。
     const titled = `${DIALOG_TITLE}: ${promptText}`;
     switch (options.kind ?? "confirm") {
       case "select": {
-        // 无选项的 select 无意义：退回 default，不弹一个空对话框。
+        // 无选项的 select 无意义：不弹空对话框，走 fallback/abort。
         const choices = options.choices;
-        if (!choices || choices.length === 0 || !ui.select) return fallback;
+        if (!choices || choices.length === 0 || !ui.select) {
+          return useFallbackOrAbort("has no selectable choices / ui.select");
+        }
         const chosen = await ui.select.call(ui, titled, choices, dialogOptions);
-        return chosen === undefined ? fallback : chosen;
+        return chosen === undefined ? useFallbackOrAbort("was cancelled or timed out") : chosen;
       }
       case "input": {
-        if (!ui.input) return fallback;
+        if (!ui.input) return useFallbackOrAbort("lacks ui.input");
         const typed = await ui.input.call(ui, titled, undefined, dialogOptions);
-        return typed === undefined ? fallback : typed;
+        return typed === undefined ? useFallbackOrAbort("was cancelled or timed out") : typed;
       }
       default: {
-        if (!ui.confirm) return fallback;
+        if (!ui.confirm) return useFallbackOrAbort("lacks ui.confirm");
         return ui.confirm.call(ui, DIALOG_TITLE, promptText, dialogOptions);
       }
     }

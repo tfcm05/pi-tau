@@ -76,22 +76,22 @@ const AGENT_OPTIONS: OptionShape = {
       "checked after success and usage commit, before journal; overrun throws COST_BUDGET_EXHAUSTED (nonrecoverable); omit = unlimited",
       "when set, participates in journal resume identity",
     ]),
-    option("hostGate", 'string | { command: string; timeoutMs?: number; cwd?: string; env?: Record<string, string> }', true, null, [
+    option("hostGate", 'string | { command: string; timeoutMs?, cwd?, env?, forceOnReplay? }', true, null, [
       "host shell command run after a successful agent result and before journal commit (/bin/sh -c); not the quality helper gate()",
-      "string form or { command, timeoutMs?, cwd?, env? }; timeoutMs is milliseconds (omit → 120000); unknown fields fail validation",
+      "string form or { command, timeoutMs?, cwd?, env?, forceOnReplay? }; timeoutMs is milliseconds (omit → 120000); unknown fields fail validation",
       "cwd must be an absolute directory inside the sealed run baseCwd; omit → agent effective cwd (explicit cwd, else worktree, else baseCwd)",
       "env overlays process.env with string values; sensitive key names are rejected; omit → inherit process.env",
       "non-zero exit, timeout, buffer overrun, or spawn failure throws HOST_GATE_FAILED (nonrecoverable; does not retry the agent)",
       "empty or whitespace-only command fails validation before dispatch; omit to skip",
-      "journal replay hits do not re-run the command; when set, command and explicit timeoutMs/cwd/env participate in journal resume identity",
+      "journal replay hits skip the command by default; set forceOnReplay:true to re-run on replay; command and explicit timeoutMs/cwd/env/forceOnReplay participate in journal resume identity",
     ]),
   ],
 };
 const CHECKPOINT_OPTIONS: OptionShape = {
   id: "checkpoint-options",
   options: [
-    option("default", "unknown", true, "true when there is no UI and the option is omitted"),
-    option("headless", '"default" | "abort"', true, '"default"'),
+    option("default", "unknown", true, "required for headless:\"default\"; omit → abort"),
+    option("headless", '"default" | "abort"', true, '"abort"'),
     option("kind", '"confirm" | "input" | "select"', true, '"confirm"'),
     option("choices", "string[]", true),
     option("timeoutMs", "number", true),
@@ -227,7 +227,7 @@ const capabilities: readonly CapabilityDescriptor[] = [
       "each live execution creates a uniquely owned worktree; retries or resume never reuse or overwrite a retained worktree",
       "call-site skills (including []) participate in journal resume identity; agentType skills participate via the resolved definition key",
       "contextMode defaults to focused; legacy (and other non-default values) participate in journal resume identity",
-      "hostGate is a host shell check after success (not gate()); string or {command,timeoutMs?,cwd?,env?}; failure is HOST_GATE_FAILED; when set (command + explicit timeoutMs/cwd/env), participates in journal resume identity; replay skips re-run",
+      "hostGate is a host shell check after success (not gate()); string or {command,timeoutMs?,cwd?,env?,forceOnReplay?}; failure is HOST_GATE_FAILED; when set (command + explicit fields), participates in journal resume identity; replay skips re-run unless forceOnReplay",
       "maxCost is a soft per-call cost gate checked after usage commit (before journal); overrun throws COST_BUDGET_EXHAUSTED; when set, participates in journal resume identity",
       "recoverable agent failures return null after retries — authors must treat null as missing coverage (stable IDs + failure ledger) and must not silently filter it away before downstream prompts",
     ],
@@ -357,8 +357,8 @@ const capabilities: readonly CapabilityDescriptor[] = [
     discovery: DiscoveryPlacement.WORKFLOW_AUTHORING_SKILL,
     optionShape: "checkpoint-options",
     constraints: [
-      "kind select needs a non-empty choices list and ui.select; kind input needs ui.input; each falls back to default when the host lacks the primitive",
-      "an unanswered dialog (cancelled, or timeoutMs elapsed) is indistinguishable from a headless run and falls back to default",
+      "kind select needs a non-empty choices list and ui.select; kind input needs ui.input; missing primitive / cancel / timeout uses explicit default or aborts",
+      "an unanswered dialog (cancelled, or timeoutMs elapsed) uses explicit default if set; otherwise fails closed (abort) — never silent-approves",
       "consumes one agent slot and no tokens",
       "journaled answers replay only within an unchanged resume prefix",
       "object checkpoints accept an open kind identifier, persist their JSON payload, and pause the run",
