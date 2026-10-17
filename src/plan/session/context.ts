@@ -105,8 +105,8 @@ export function planStateText(session: PlanSessionState): string {
     planLine,
     `Clarified: ${session.clarified ? "yes" : "no — use [PLAN ASK]/[PLAN CHOOSE] first if the task is broad"}`,
     "Default writes: .pi/agents/*.md, ~/.pi/agent/agents/*.md, saved scripts (*.json), .pi/plans/*.md, .pi/plans/**/*.workflow.js. Source changes by sub-agents.",
-    "Handoff: approve planId@rev → review .workflow.js → materialize saved plan--<id> → WorkflowManager. Plan hooks cover this session only.",
-    "Exit: [PLAN COMPLETE] or /plan exit. Lift limits (this session only — never subagent TaskPolicy): /plan unlock. Inspect: /plan status|show|list. Approve: /plan approve [id@rev]. Help: /plan",
+    "Stages: author Tasks → user approves planId@rev (UI or /plan approve) → materialize saved plan--<id> → WorkflowManager. Plan hooks cover this session only.",
+    "Exit (leave plan mode): [PLAN COMPLETE] only when the overall objective is done — never after first authoring / instead of approve — or /plan exit. Lift limits (this session only — never subagent TaskPolicy): /plan unlock. Inspect: /plan status|show|list. Approve: /plan approve [id@rev] (works with explicit id@rev even outside plan mode). Help: /plan",
   ].join("\n");
 }
 

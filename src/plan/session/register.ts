@@ -42,9 +42,9 @@ export interface PlanModeOptions {
   getStorage: () => WorkflowStorage | undefined;
 }
 
-// 计划会话是持续的规划-分发循环：/plan <任务> 进入，子命令见 slash.ts；
-// 逐轮分发工作流并根据回传结果继续规划，直至模型输出 [PLAN COMPLETE]
-// 或 /plan exit 退出。状态经 plan-session custom entry 持久化，session_start 时恢复。
+// 计划会话：编写 → 批准 → 分发（可多轮 refine）。/plan <任务> 进入，子命令见 slash.ts；
+// 写完 Tasks 后等用户批准；[PLAN COMPLETE] 仅在无待批 Tasks 时离开规划模式（或 /plan exit）。
+// 状态经 plan-session custom entry 持久化，session_start 时恢复。
 type PlanSession = PlanSessionState;
 
 export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): void {
@@ -249,11 +249,6 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
   }
 
   async function approveFromSlash(ctx: ExtensionCommandContext, refArg?: string): Promise<void> {
-    if (!session) {
-      ctx.ui.notify("当前不在规划模式。先 /plan <任务>，或看 /plan help。", "warning");
-      return;
-    }
-    const active = session;
     const cwd = getCwd();
     let doc = undefined as ReturnType<typeof loadPlanArtefact>;
     if (refArg) {
@@ -270,21 +265,42 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
       } else {
         doc = loadPlanArtefact(cwd, refArg);
       }
-    } else {
-      const id = active.planId;
+    } else if (session) {
+      const id = session.planId;
       if (!id) {
         ctx.ui.notify("还没有绑定产物。先让模型写出 Tasks，或 /plan list 后 /plan approve <id@rev>。", "warning");
         return;
       }
       doc = loadPlanArtefact(cwd, id);
+    } else {
+      ctx.ui.notify(
+        "当前不在规划模式。先 /plan <任务>，或带显式引用：/plan approve <id@rev>。",
+        "warning",
+      );
+      return;
     }
     if (!doc) {
       ctx.ui.notify(refArg ? `找不到计划 ${refArg}` : "找不到当前绑定的计划文件。", "warning");
       return;
     }
-    if (active.activeRunId) {
+
+    // 模式外带 id@rev：用瞬时会话走同一分发入口，不进入规划模式（不写 session）。
+    const active: PlanSession =
+      session ??
+      ({
+        task: doc.task || doc.planId,
+        cascade: false,
+        round: 0,
+        allowPermission: false,
+        clarified: true,
+        planId: doc.planId,
+        planPath: doc.path,
+        planRev: doc.rev,
+      } satisfies PlanSession);
+
+    if (session?.activeRunId) {
       const manager = getManager();
-      const runId = active.activeRunId;
+      const runId = session.activeRunId;
       const status =
         manager.getRun(runId)?.status ??
         manager.listRuns().find((run) => run.runId === runId)?.status;
@@ -293,8 +309,15 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
         return;
       }
     }
+
+    const persist =
+      session != null
+        ? persistSession
+        : () => {
+            /* 瞬时会话：不落 plan-session */
+          };
     await startPlanDispatch(
-      { getManager, getCwd, getStorage: options.getStorage, persistSession },
+      { getManager, getCwd, getStorage: options.getStorage, persistSession: persist },
       ctx,
       active,
       doc,
@@ -393,7 +416,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
       if (!isSafeCommand(command)) {
         return {
           block: true,
-          reason: `Plan mode: shell is restricted to read-only commands (this command was blocked). Output Tasks/Agents/Script to author the plan (approve later to dispatch), or [PLAN COMPLETE] to end planning.\nCommand: ${command}`,
+          reason: `Plan mode: shell is restricted to read-only commands (this command was blocked). Output Tasks/Agents/Script to author the plan, then wait for approve (UI or /plan approve) to dispatch. Use [PLAN COMPLETE] only to leave plan mode when the overall objective is done — not after first authoring.\nCommand: ${command}`,
         };
       }
       return;

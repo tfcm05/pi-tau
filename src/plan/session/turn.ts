@@ -91,6 +91,12 @@ export interface PlanTurnDeps {
 
 
 
+
+/** 同轮有可分发 Tasks 时忽略；仅独占收尾时退出。 */
+export function shouldExitOnPlanComplete(text: string): boolean {
+  return /^\s*\[PLAN COMPLETE\]\s*$/m.test(text);
+}
+
 export async function runPlanTurn(
   event: AgentEndEvent,
   ctx: ExtensionContext,
@@ -106,11 +112,6 @@ export async function runPlanTurn(
   );
   if (!lastAssistant) return;
   const text = getTextContent(lastAssistant.content);
-
-  if (/^\s*\[PLAN COMPLETE\]\s*$/m.test(text)) {
-    exitPlan(ctx, "规划完成，已退出规划模式。");
-    return;
-  }
 
   const interaction: PlanInteraction | undefined = extractPlanInteraction(text);
   if (interaction) {
@@ -138,7 +139,13 @@ export async function runPlanTurn(
 
   const plan = extractDispatchPlan(session.task, text);
 
+  // 有可批准的 Tasks 时，同轮 [PLAN COMPLETE] 不退出——先走批准/分发；
+  // COMPLETE 只表示整段规划会话收尾（无待批 Tasks），不是「写完计划」。
   if (!plan || plan.tasks.length === 0) {
+    if (shouldExitOnPlanComplete(text)) {
+      exitPlan(ctx, "规划完成，已退出规划模式。");
+      return;
+    }
     const lastUser = lastUserMessage(event.messages);
     if (lastUser?.customType === "workflow-result") {
       if (session.activeRunId) {
