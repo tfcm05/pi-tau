@@ -1,6 +1,7 @@
 # `src/commands/tools/` — 模型可见的工具
 
-定义两个 `defineTool` 工具：`workflow`（把请求编成 JavaScript 编排脚本、扇出到子代理）
+定义两个 `defineTool` 工具：`workflow`（**执行层**：按 saved/builtin `name`、resume，或
+无头下内联 `script` 启动；有 UI / hasUI 缺省拒内联——编写走 `/plan`）
 与 `workflow_control`（按 runId 列出/检查/暂停/恢复/停止运行）。两者都只经
 `WorkflowManager` 工作，不直接碰 `runWorkflow` 之外的执行细节；schema 用 typebox 声明，
 入参类型 `Static<typeof schema>` 直接派生，wire format 与处理器读到的形状不可能分叉。
@@ -27,6 +28,9 @@
 - **manager 惰性构造**：`createWorkflowTool` 自带 `WorkflowManager` 回退，但只在首次
   `execute` 时 new——构造器会扫描并重写 cwd 的运行存储，只要 schema/description 的调用方
   （上下文测量、release gate）绝不能顺带碰真实存储。
+- **内联闸（M1）**：无 `name`、无 resume、仅 `script` 时，`hasUI === true` 或
+  `null`/`undefined` → 拒（0× start）；仅显式 `hasUI === false` 可内联。`name` /
+  resume / plan `dispatchPinnedArtefact` 不受本闸。禁止用 `meta.name` 猜 saved 免批。
 - **后台是默认**：`background` 缺省 true，立即返回 runId，结果由 `installResultDelivery`
   回传；`background: false` 走 `manager.runSync` 阻塞路径，进度事件按 100ms 尾随沿合并
   渲染（大量并发 agent 时全量 recompute 会卡宿主事件循环），任何出口都 flush 计时器。
@@ -42,9 +46,10 @@
   任一来源是估算即整行标 `~`。
 
 ```text
-模型 ──▶ workflow 工具 ──┬─ name ──▶ resolveWorkflowInvocation（saved > builtin）
-                         ├─ resumeFromRunId ──▶ manager.resume（journal 重放；resumeMode 缺省 prefix，可选 replay-completed）
-                         ├─ background(默认) ──▶ manager.startInBackground ──▶ 回传 runId
-                         └─ 前台 ──▶ manager.runSync（confirm 经 ui-confirm.ts ──▶ Pi 对话框）
+模型 ──▶ workflow 工具 ──┬─ name ──▶ resolve（saved > builtin）──▶ start
+                         ├─ resumeFromRunId ──▶ manager.resume（不套内联闸）
+                         ├─ 仅 script + hasUI≠false ──▶ 拒（指 /plan 或 save→name）
+                         └─ 仅 script + hasUI===false ──▶ startInBackground / runSync
 模型 ──▶ workflow_control 工具 ──▶ manager.listAllRuns/getSnapshot/pause/resume/stop
+计划批准 ──▶ dispatchPinnedArtefact ──▶ materialize ──▶ start（不经本 tool 闸）
 ```

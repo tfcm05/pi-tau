@@ -22,12 +22,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { BUILTIN_WORKFLOW_NAMES } from "../src/workflow/patterns/builtin.js";
-import { createWorkflowTool, WORKFLOW_GATE_GUIDELINE } from "../src/commands/tools/workflow.js";
+import { createWorkflowTool, WORKFLOW_GATE_GUIDELINE, resumeFailureText } from "../src/commands/tools/workflow.js";
 import { WorkflowManager } from "../src/manager/manager.js";
 import { WorkflowError, WorkflowErrorCode } from "../src/infra/runtime/errors.js";
 import type { WorkflowManagerOptions } from "../src/manager/types.js";
 import type { WorkflowAgentRunner } from "../src/workflow/types.js";
 import { withFakeHomeAsync } from "./helpers/fake-home.js";
+import { createWorkflowStorage } from "../src/infra/persistence/saved.js";
 
 const SCRIPT = `export const meta = { name: 'tool_probe', description: 'tool input probe' }
 await agent('ping')
@@ -83,6 +84,11 @@ function invoke(
   tool: ReturnType<typeof createWorkflowTool>,
   toolCallId: string,
   params: Record<string, unknown>,
+  /**
+   * 少传第 4 参 → 默认 `{ hasUI: false }`（测例无头可内联）。
+   * 显式传 `undefined` / `{}` / `{ hasUI: true }` / `{ hasUI: null }` 原样交给 execute（测 M1 闸）。
+   */
+  ctx?: unknown,
 ): Promise<{ content: { text: string }[]; details: unknown }> {
   const execute = tool.execute as unknown as (
     id: string,
@@ -91,19 +97,21 @@ function invoke(
     onUpdate?: unknown,
     ctx?: unknown,
   ) => Promise<{ content: { text: string }[]; details: unknown }>;
-  return execute(toolCallId, params, undefined, undefined, undefined);
+  const resolved = arguments.length < 4 ? { hasUI: false } : ctx;
+  return execute(toolCallId, params, undefined, undefined, resolved);
 }
 
 // ---------------------------------------------------------------------------
 // 1. schema 层：模型看得见的形状
 // ---------------------------------------------------------------------------
 
-test("工具不再把模型挡在 /plan 之外时仍保留 gate 引导语", () => {
+test("gate 引导语升为 execute-time 锁叙事（三层 + 内联拒）", () => {
   const tool = createWorkflowTool();
   assert.equal(tool.name, "workflow");
-  // promptGuidelines 是 getter（按 session 求值），必须真的给出引导语，
-  // 否则模型在普通对话里会直接把 workflow 当成可用工具。
   assert.deepEqual(tool.promptGuidelines, [WORKFLOW_GATE_GUIDELINE]);
+  assert.match(WORKFLOW_GATE_GUIDELINE, /execute-time reject|execute-time/);
+  assert.match(WORKFLOW_GATE_GUIDELINE, /\/plan/);
+  assert.doesNotMatch(WORKFLOW_GATE_GUIDELINE, /not an execute-time lock/);
 });
 
 test("outputSchema 只给代码模式结构化结果，入参清单不变", () => {
@@ -460,6 +468,7 @@ function invokeWithUpdates(
   toolCallId: string,
   params: Record<string, unknown>,
   onUpdate: (update: unknown) => void,
+  ctx?: unknown,
 ): Promise<{ content: { text: string }[]; details: unknown }> {
   const execute = tool.execute as unknown as (
     id: string,
@@ -468,7 +477,8 @@ function invokeWithUpdates(
     onUpdate?: unknown,
     ctx?: unknown,
   ) => Promise<{ content: { text: string }[]; details: unknown }>;
-  return execute(toolCallId, params, undefined, onUpdate, undefined);
+  const resolved = arguments.length < 5 ? { hasUI: false } : ctx;
+  return execute(toolCallId, params, undefined, onUpdate, resolved);
 }
 
 test("失败脚本不得留下游移的进度渲染计时器", async () => {
@@ -515,6 +525,281 @@ return 'unreachable'`;
     );
     await new Promise((resolve) => setTimeout(resolve, 200));
     assert.ok(updates.length >= 1, "错误路径上挂起的合并帧必须被 flush（渲染）出来");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// M1 内联闸（design v1.3.1 §9）
+// ---------------------------------------------------------------------------
+
+const INLINE_REJECT = /内联 script 不能经 workflow tool 直接执行/;
+
+test("workflow_tool_inline_hasUI_rejects_no_start", async () => {
+  const { manager, dir } = newManager({ run: async () => "pong" });
+  let starts = 0;
+  const origBg = manager.startInBackground.bind(manager);
+  const origSync = manager.runSync.bind(manager);
+  manager.startInBackground = ((...args: Parameters<typeof origBg>) => {
+    starts++;
+    return origBg(...args);
+  }) as typeof manager.startInBackground;
+  manager.runSync = (async (...args: Parameters<typeof origSync>) => {
+    starts++;
+    return origSync(...args);
+  }) as unknown as typeof manager.runSync;
+  try {
+    const tool = createWorkflowTool({ manager, cwd: dir });
+    await assert.rejects(() => invoke(tool, "m1-ui", { script: SCRIPT }, { hasUI: true }), INLINE_REJECT);
+    await assert.rejects(
+      () => invoke(tool, "m1-ui-fg", { script: SCRIPT, background: false }, { hasUI: true }),
+      INLINE_REJECT,
+    );
+    assert.equal(starts, 0, "hasUI true 时 0× startInBackground / runSync");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("workflow_tool_inline_hasUI_undefined_rejects_no_start", async () => {
+  const { manager, dir } = newManager({ run: async () => "pong" });
+  let starts = 0;
+  manager.startInBackground = (() => {
+    starts++;
+    return { runId: "should-not", promise: Promise.resolve(null as never) };
+  }) as unknown as typeof manager.startInBackground;
+  manager.runSync = (async () => {
+    starts++;
+    throw new Error("should not runSync");
+  }) as unknown as typeof manager.runSync;
+  try {
+    const tool = createWorkflowTool({ manager, cwd: dir });
+    await assert.rejects(() => invoke(tool, "m1-omit", { script: SCRIPT }, undefined), INLINE_REJECT);
+    await assert.rejects(() => invoke(tool, "m1-empty", { script: SCRIPT }, {}), INLINE_REJECT);
+    assert.equal(starts, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("workflow_tool_inline_hasUI_null_rejects_no_start", async () => {
+  // fail-closed：null 与 undefined 同样拒（勿改回 truthy 闸）。
+  const { manager, dir } = newManager({ run: async () => "pong" });
+  let starts = 0;
+  manager.startInBackground = (() => {
+    starts++;
+    return { runId: "should-not", promise: Promise.resolve(null as never) };
+  }) as unknown as typeof manager.startInBackground;
+  manager.runSync = (async () => {
+    starts++;
+    throw new Error("should not runSync");
+  }) as unknown as typeof manager.runSync;
+  try {
+    const tool = createWorkflowTool({ manager, cwd: dir });
+    await assert.rejects(
+      () => invoke(tool, "m1-null", { script: SCRIPT }, { hasUI: null as unknown as boolean }),
+      INLINE_REJECT,
+    );
+    assert.equal(starts, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("workflow_tool_inline_hasUI_false_allows_start", async () => {
+  const { manager, dir } = newManager({ run: async () => "pong" });
+  try {
+    const tool = createWorkflowTool({ manager, cwd: dir });
+    const result = await invoke(tool, "m1-false", { script: SCRIPT }, { hasUI: false });
+    assert.equal((result.details as { background?: boolean }).background, true);
+    assert.equal(typeof (result.details as { runId?: string }).runId, "string");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("workflow_tool_name_saved_starts", async () => {
+  const { manager, dir } = newManager({ run: async () => "pong" });
+  try {
+    const storage = createWorkflowStorage(dir);
+    storage.save({ name: "m1_saved", description: "saved for m1", script: SCRIPT });
+    let started = 0;
+    const orig = manager.startInBackground.bind(manager);
+    manager.startInBackground = ((...args: Parameters<typeof orig>) => {
+      started++;
+      return orig(...args);
+    }) as typeof manager.startInBackground;
+    const tool = createWorkflowTool({ manager, cwd: dir, storage });
+    const result = await invoke(tool, "m1-saved", { name: "m1_saved" }, { hasUI: true });
+    assert.equal(started, 1);
+    assert.equal(typeof (result.details as { runId?: string }).runId, "string");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("workflow_tool_name_fail_no_inline_fallback", async () => {
+  const { manager, dir } = newManager({ run: async () => "pong" });
+  let starts = 0;
+  manager.startInBackground = (() => {
+    starts++;
+    return { runId: "x", promise: Promise.resolve(null as never) };
+  }) as unknown as typeof manager.startInBackground;
+  try {
+    const tool = createWorkflowTool({ manager, cwd: dir });
+    await assert.rejects(
+      () =>
+        invoke(
+          tool,
+          "m1-fail-name",
+          { name: "no_such_m1", script: SCRIPT },
+          { hasUI: true },
+        ),
+      /no saved or built-in workflow named/,
+    );
+    assert.equal(starts, 0, "name 失败不得回落内联 start");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("workflow_tool_resume_unaffected", async () => {
+  const { manager, dir } = newManager({ run: async () => "pong" });
+  let starts = 0;
+  let resumes = 0;
+  manager.startInBackground = (() => {
+    starts++;
+    return { runId: "should-not-start", promise: Promise.resolve(null as never) };
+  }) as unknown as typeof manager.startInBackground;
+  manager.runSync = (async () => {
+    starts++;
+    throw new Error("should not runSync");
+  }) as unknown as typeof manager.runSync;
+  manager.resume = (async () => {
+    resumes++;
+    return true;
+  }) as typeof manager.resume;
+  manager.getRun = (() => ({ resumeMode: "prefix" })) as unknown as typeof manager.getRun;
+  try {
+    const tool = createWorkflowTool({ manager, cwd: dir });
+    const result = await invoke(
+      tool,
+      "m1-resume",
+      {
+        resumeFromRunId: "prior-run",
+        script: SCRIPT.replace("tool_probe", "tool_probe_v2"),
+      },
+      { hasUI: true },
+    );
+    assert.equal(resumes, 1, "resume 枝必须走到");
+    assert.equal(starts, 0, "resume 不得回落 start");
+    assert.match((result.content[0] as { text: string }).text, /resumed/i);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("workflow_tool_name_builtin_starts_with_hasUI", async () => {
+  const { manager, dir } = newManager({ run: async () => "pong" });
+  let started = 0;
+  manager.startInBackground = ((script: string) => {
+    started++;
+    assert.ok(script.includes("export const meta"), "builtin 应解析出脚本");
+    return { runId: "builtin-run", promise: Promise.resolve(null as never) };
+  }) as unknown as typeof manager.startInBackground;
+  try {
+    await withFakeHomeAsync(dir, async () => {
+      const tool = createWorkflowTool({ manager, cwd: dir });
+      const result = await invoke(
+        tool,
+        "m1-builtin",
+        { name: "deep-research", args: { question: "m1 gate builtin?" } },
+        { hasUI: true },
+      );
+      assert.equal(started, 1);
+      assert.equal((result.details as { runId?: string }).runId, "builtin-run");
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("workflow_tool_meta_name_no_saved_bypass", async () => {
+  const { manager, dir } = newManager({ run: async () => "pong" });
+  try {
+    const storage = createWorkflowStorage(dir);
+    storage.save({ name: "tool_probe", description: "same as meta.name", script: SCRIPT });
+    let starts = 0;
+    manager.startInBackground = (() => {
+      starts++;
+      return { runId: "x", promise: Promise.resolve(null as never) };
+    }) as unknown as typeof manager.startInBackground;
+    const tool = createWorkflowTool({ manager, cwd: dir, storage });
+    // SCRIPT meta.name === tool_probe，与 saved 同名，但未传 params.name → 仍拒
+    await assert.rejects(() => invoke(tool, "m1-meta", { script: SCRIPT }, { hasUI: true }), INLINE_REJECT);
+    assert.equal(starts, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("workflow_tool_resume_failure_points_to_plan_or_save_not_omit", () => {
+  const { manager, dir } = newManager({ run: async () => "pong" });
+  try {
+    manager.getRun = (() => undefined) as unknown as typeof manager.getRun;
+    const persistence = {
+      load: (runId: string) => {
+        if (runId === "missing") return null;
+        if (runId === "done") return { status: "completed", script: "x", maxAgents: 2 };
+        if (runId === "aborted") return { status: "aborted", script: "x", maxAgents: 2 };
+        if (runId === "noscript") return { status: "failed", script: "", maxAgents: 2 };
+        if (runId === "busy") return { status: "failed", script: "x", maxAgents: 2 };
+        return null;
+      },
+    };
+    manager.getPersistence = (() => persistence) as unknown as typeof manager.getPersistence;
+
+    const cases = ["missing", "done", "aborted", "noscript", "busy"] as const;
+    for (const id of cases) {
+      const text = resumeFailureText(manager, id);
+      assert.doesNotMatch(text, /omit resumeFromRunId/, `${id}: 不得暗示省略 resume 可新开内联`);
+      assert.match(text, /\/plan/, `${id}: 应指向 /plan`);
+      assert.match(text, /\/workflows save|`name`/, `${id}: 应指向 save→name`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("workflow_tool_resume_with_script_reaches_resume_failure_not_inline_gate", async () => {
+  // 闸条件里的 !resumeFromRunId 对 resume 是防御性冗余：resume 分支先于闸早退，本例删掉该条件也会通过。
+  // 本例只锁定现行行为：resume + script 走 resume 失败文案，不会撞内联拒闸。
+  const { manager, dir } = newManager({ run: async () => "pong" });
+  let starts = 0;
+  manager.startInBackground = (() => {
+    starts++;
+    return { runId: "x", promise: Promise.resolve(null as never) };
+  }) as unknown as typeof manager.startInBackground;
+  manager.resume = (async () => false) as typeof manager.resume;
+  manager.getRun = (() => undefined) as unknown as typeof manager.getRun;
+  manager.getPersistence = (() => ({
+    load: () => ({ status: "completed", script: "x", maxAgents: 2 }),
+  })) as unknown as typeof manager.getPersistence;
+  try {
+    const tool = createWorkflowTool({ manager, cwd: dir });
+    await assert.rejects(
+      () =>
+        invoke(
+          tool,
+          "m1-resume-fail",
+          { resumeFromRunId: "done-run", script: SCRIPT },
+          { hasUI: true },
+        ),
+      /already completed/,
+    );
+    assert.equal(starts, 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

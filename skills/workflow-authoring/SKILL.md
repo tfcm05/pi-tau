@@ -7,7 +7,7 @@ metadata:
 
 # Workflow authoring
 
-Load this skill when the workflow's JavaScript code changes. Running an existing workflow needs no authoring reference.
+Load this skill when the workflow's JavaScript code changes. Running an existing workflow needs no authoring reference. New orchestration is authored under `/plan` (then approve→workflow execute); with UI (or when hasUI is omitted), do not start inline `script` via the workflow tool — save then `name`, or go through `/plan`.
 
 ## Read on demand
 

@@ -36,6 +36,8 @@ export interface StartPlanDispatchOptions {
   issuer?: "user-approve" | "headless-auto" | "yolo-auto" | "cascade";
   /** 测试可注入；缺省 process.env 判定。 */
   headless?: boolean;
+  /** 成功通知文案：approve（缺省，批准分发）或 rerun（`/workflows run` 重跑已批准版）。 */
+  notice?: "approve" | "rerun";
 }
 
 /**
@@ -136,8 +138,12 @@ export async function startPlanDispatch(
     bindArtefactToSession(session, doc);
     deps.persistSession();
     const cards = pack.capsule.policies.length;
+    const chain = `${pack.workflowScriptPath} → capsule ${pack.capsule.capsuleId.slice(0, 8)}…（${cards} 张策略卡）→ saved「${pack.savedName}」→ 运行 ${runId}`;
+    const ref = `${pack.planRef.planId}@${pack.planRef.rev}`;
     ctx.ui.notify(
-      `已批准 ${pack.planRef.planId}@${pack.planRef.rev} → ${pack.workflowScriptPath} → capsule ${pack.capsule.capsuleId.slice(0, 8)}…（${cards} 张策略卡）→ saved「${pack.savedName}」→ 运行 ${runId}（第 ${session.round} 轮）。`,
+      options.notice === "rerun"
+        ? `重跑已批准 ${ref} → ${chain}。`
+        : `已批准 ${ref} → ${chain}（第 ${session.round} 轮）。`,
       "info",
     );
     return runId;
