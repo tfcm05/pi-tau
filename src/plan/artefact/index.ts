@@ -50,3 +50,9 @@ export {
   formatTodosChecklist,
   matchesApprovedRef,
 } from "./approve.js";
+export {
+  parseRunRef,
+  RUN_APPROVED_HINT,
+  resolveApprovedPlan,
+  type ApprovedPlanResult,
+} from "./approved.js";

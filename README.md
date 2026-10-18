@@ -12,7 +12,9 @@
 
 主会话只允许写规划产物（agentType、saved 脚本、`.pi/plans`）；源码改动由分发后的子代理完成。多轮续跑仍留在规划模式内；`[PLAN COMPLETE]` 结束规划阶段，整段收工用 `[WORKFLOW COMPLETE]`。
 
-进入用 `/plan <任务>`；直接敲 `/plan` 看子命令（`status` / `list` / `show` / `approve` / `unlock` / `exit`）。`unlock` 仅放开**规划主会话**的 bash/写入限制（不传给分发子代理）。正文里出现 plan 不会进入。`/deep-research` 与 `workflow` 工具是另外的入口。
+进入用 `/plan <任务>`；直接敲 `/plan` 看子命令（`status` / `list` / `show` / `approve` / `unlock` / `exit`）。`unlock` 仅放开**规划主会话**的 bash/写入限制（不传给分发子代理）。正文里出现 plan 不会进入。
+
+**三层：** `/plan` 负责编写与修改；`workflow` 是执行层（批准后单次分发，以及 resume 等运维）；`saved` 是独立按名路径（`/workflows save`、按名斜杠、builtin）。有 UI 时不可经 `workflow` tool 内联 `script` 直跑——先 `/plan` 批准，或先 save 再按名。`/workflows` 只管执行与运维（含 `/workflows run <planId[@rev]>` 重跑已批准的 plan 脚本），新开编排用 `/plan`。`/deep-research` 仍是 builtin 斜杠。
 
 ## 工作原理
 
@@ -84,7 +86,7 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    A["workflow 工具<br/>（script / saved 名 / 内置名）"] --> B["parseWorkflowScript<br/>静态解析 meta 与调用"]
+    A["workflow 执行层<br/>（name / resume；内联仅无头）"] --> B["parseWorkflowScript<br/>静态解析 meta 与调用"]
     B --> M["WorkflowManager<br/>生命周期 · 预算 · 租约 · 暂停/恢复"]
     M --> C["runWorkflow<br/>vm 沙箱"]
     C -->|"agent()"| E["WorkflowAgent<br/>隔离子会话 + 模型路由"]
@@ -176,13 +178,14 @@ Pi 可以直接用 `workflow_control` 工具管理后台运行，而不必让你
 
 | 命令 | 用途 |
 | --- | --- |
-| `/workflows` | 打开运行导航器 |
+| `/workflows` | 执行/运维导航器（新开编排用 `/plan`） |
 | `/workflows status <id>` | 观察一次运行，完成时打印其结果 |
 | `/workflows pause\|resume\|stop\|rm <id>` | 控制一次运行 |
 | `/workflows signal <id> <name> [json]` | 向运行中/暂停的 run 投递 DW 进程内信号（唤醒 `waitForSignal`；**不是** Pi `waitForEvent`） |
 | `/workflows rerun-failed <id>` | 从失败步 forceLive（仅 failed；无确认框则取消） |
 | `/workflows reset-checkpoint <id> <checkpointId> [--yes]` | 清除未结算人工闸（保持 paused；须确认框或 `--yes`；≠ forceLive） |
 | `/workflows save <name>` | 把最新脚本保存为可复用命令 |
+| `/workflows run <planId[@rev]>` | 重跑已批准的 plan 脚本（不弹批准框、不改 plan 文件；无批准记录、rev 不符、plan.md 缺失、plan.md / workflow.js 批准后被改动则拒绝；省略 `@rev` 取最近一次批准） |
 | `/plan` / `/plan help` | 子命令帮助卡 |
 | `/plan <任务>` | 进入规划（复杂任务先澄清；默认可再弹批准；自动级联分发=自动再批；`[PLAN COMPLETE]` / `[WORKFLOW COMPLETE]` / `/plan exit` 离模） |
 | `/plan status` | 当前会话与绑定产物 |
