@@ -43,7 +43,7 @@ function fail(reason: string): ApprovedPlanResult {
 /**
  * 找出该 plan 已批准的 capsule 并复核磁盘：
  * 无记录 / rev 不符 / plan.md 缺失或契约字节变化 / workflow.js 变化 一律拒绝。
- * 省略 rev 取最近一次批准（issuedAt 最大）的 rev。
+ * 省略 rev 则取最近一次批准（issuedAt 最大，同毫秒再按 rev、capsuleId 降序）。
  */
 export function resolveApprovedPlan(
   cwd: string,
@@ -73,7 +73,12 @@ export function resolveApprovedPlan(
       // 损坏的 capsule 不构成批准记录。
     }
   }
-  approved.sort((a, b) => b.issuedAt.localeCompare(a.issuedAt) || b.planRef.rev - a.planRef.rev);
+  approved.sort(
+    (a, b) =>
+      b.issuedAt.localeCompare(a.issuedAt) ||
+      b.planRef.rev - a.planRef.rev ||
+      b.capsuleId.localeCompare(a.capsuleId),
+  );
   const capsule = approved[0];
   if (!capsule) {
     return fail(

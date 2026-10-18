@@ -108,7 +108,7 @@ flowchart LR
 | 库 API | `src/index.ts` 汇总导出 | 执行（`parseWorkflowScript` / `runWorkflow`）、运行管理（`WorkflowManager`）、持久化（`createRunPersistence` / settings / saved / paths）、模型路由（tier / spec / pre-spawn）、UI（display / navigator / panel）、规划模式（`registerPlanMode` 等）、能力契约（`WORKFLOW_CAPABILITY_CONTRACT`）。**未导出的文件视为内部实现** |
 | 生命周期事件 | `pi.events` 订阅 `workflow:lifecycle` | `started` / `resumed` / `paused` / `completed` / `failed` / `stopped` |
 | 设置文件 | 三档叠加（后者胜出） | 全局默认 `~/.pi/workflows/settings.json` → 仓内 `<cwd>/.pi/workflows/settings.json` → 项目 `~/.pi/workflows/projects/<slug>-<hash>/settings.json`；模型档位 `model-tiers.json`（全局 + 项目两档）。`PI_CODING_AGENT_DIR` 非空时，`~/.pi/workflows` 改为该配置目录下的 `workflows/`，仓内路径不变。项目键见下文 |
-| 运行存储 | `~/.pi/workflows/projects/<slug>-<hash>/` | 版本化运行记录（头 + 增量事件日志）、journal 侧文件、锁、项目级 saved；仓库之外，已结束运行每项目保留最近 300 条。`<slug>` 是工作目录 basename（小写，非 `[a-z0-9._-]` 折成 `-`，最长 48），`<hash>` 是绝对路径 sha256 的前 12 位。用户级 saved 在 `~/.pi/workflows/saved/`。落盘约定见 [`src/infra/persistence/README.md`](./src/infra/persistence/README.md) |
+| 运行存储 | `~/.pi/workflows/projects/<slug>-<hash>/` | 版本化运行记录（头 + 增量事件日志）、journal 侧文件、锁、项目级 saved 与 capsules；仓库之外，已结束运行每项目保留最近 300 条。`<slug>` 是工作目录 basename（小写，非 `[a-z0-9._-]` 折成 `-`，最长 48），`<hash>` 是绝对路径 sha256 的前 12 位。用户级 saved 在 `~/.pi/workflows/saved/`。旧的全局 `~/.pi/workflows/capsules` 不再读。落盘约定见 [`src/infra/persistence/README.md`](./src/infra/persistence/README.md) |
 | 脚本侧接口 | 沙箱全局函数 | `agent()` / `parallel()` / `phase()` / `verify()` 等，完整签名见下文「支持的工作流能力」 |
 
 ## 支持的工作流能力
@@ -277,7 +277,7 @@ function parseOrFlag(text, requiredKeys) {
 扩展状态默认位于仓库之外的 `~/.pi/workflows`。`PI_CODING_AGENT_DIR` 非空时，主目录改为该配置目录下的 `workflows/`（经 `getAgentDir()`），已有文件不搬家，仓内 `<cwd>/.pi/workflows` 不变：
 
 - 全局设置与档位：`~/.pi/workflows/settings.json` 和 `model-tiers.json`
-- 项目运行、日志、锁、项目级 saved 与可选档位覆盖：`~/.pi/workflows/projects/<slug>-<hash>/`（键算法见「对外接口」）。用户级 saved：`~/.pi/workflows/saved/`
+- 项目运行、日志、锁、项目级 saved、capsules 与可选档位覆盖：`~/.pi/workflows/projects/<slug>-<hash>/`（键算法见「对外接口」）。用户级 saved：`~/.pi/workflows/saved/`
 - 仓内本地 `<cwd>/.pi/workflows/settings.json` 也会被读取作为共享默认值，位置在全局设置与外部项目覆盖之间。该路径相对于传入的项目 cwd，不向上搜索父目录；缺失、损坏或非法的文件都被忽略。保存设置仍然只指向全局或外部项目覆盖，绝不写进仓内文件。
 
 子代理默认在内存中。设置 `persistAgentSessions: true` 可把完整转录保留在 Pi 的标准会话目录。这会为每个 agent 生成一个文件，且可能存放 agent 读到的敏感材料，所以要刻意启用。

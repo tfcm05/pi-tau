@@ -6,7 +6,7 @@
 |---|---|
 | `register.ts` | `registerPlanMode(pi, options)`，由 `pi-extension.ts` 调用（注入 `getManager` / `getCwd` / `getStorage`） |
 | `slash.ts` | `/plan` 子命令目录、帮助卡、参数解析（`parsePlanSlashArgs`） |
-| `dispatch.ts` | 批准后的 materialize → saved → WorkflowManager（turn 与 `/plan approve` 共用） |
+| `dispatch.ts` | 批准后的 materialize → saved → WorkflowManager（turn、`/plan approve`、`/workflows run` 共用；run 钉批准哈希） |
 | `turn.ts` | `runPlanTurn`：编写回合（完成 / 交互 / refine / sync）；`runExplicitApproveFlow`：`/plan approve` 显式批准 |
 | `persist.ts` | 会话快照与恢复（见下） |
 | `context.ts` | 当次请求的规划卡：`shapePlanContext`，不写回会话文件 |

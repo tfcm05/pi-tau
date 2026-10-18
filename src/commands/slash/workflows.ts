@@ -474,12 +474,12 @@ export function registerWorkflowCommands(
             ctx.ui.notify("用法：/workflows run <planId[@rev]>（重跑已批准的 plan 脚本）", "warning");
             return;
           }
-          const approved = resolveApprovedPlan(getCwd(), ref, capsulesDir());
+          const approved = resolveApprovedPlan(getCwd(), ref, capsulesDir(getCwd()));
           if (!approved.ok) {
             ctx.ui.notify(`拒绝运行：${approved.reason}`, "warning");
             return;
           }
-          // 与批准分发同一条 materialize → startInBackground；签发来源沿用批准记录。
+          // 与批准分发同一条；issuer 沿用批准记录；把批准哈希钉进 pin，落成后再核一次。
           await startPlanDispatch(
             {
               getManager,
@@ -501,7 +501,14 @@ export function registerWorkflowCommands(
               planRev: approved.doc.rev,
             },
             approved.doc,
-            { issuer: approved.capsule.issuer, notice: "rerun" },
+            {
+              issuer: approved.capsule.issuer,
+              notice: "rerun",
+              pin: {
+                contentSha256: approved.capsule.planRef.contentSha256,
+                scriptSha256: approved.capsule.script.scriptSha256,
+              },
+            },
           );
           return;
         }
@@ -563,10 +570,11 @@ export function registerWorkflowCommands(
         case "capsules": {
           // 只读 orphan 发现；文案勿暗示可删
           const runs = manager.listRuns().slice(0, 300);
-          const report = findOrphanCapsuleIds({ capsulesDir: capsulesDir(), recentRuns: runs });
+          const dir = capsulesDir(getCwd());
+          const report = findOrphanCapsuleIds({ capsulesDir: dir, recentRuns: runs });
           const lines: string[] = [
             "Capsule 文件一览（只读；orphan = 近 300 条 run 的 args.capsuleId 未引用，不是可删；本命令无删除）",
-            `目录：${capsulesDir()}`,
+            `目录：${dir}`,
             `合计 ${report.rows.length} · 未引用 ${report.orphans.length} · 损坏/无法解析 ${report.corrupt} · 近 300 已引用 ${report.referenced.size}`,
             "",
             "id	未引用	解析	bytes	mtime",

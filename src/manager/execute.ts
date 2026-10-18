@@ -143,6 +143,7 @@ export async function executeManagedRun(
           }
         }
       }
+      const capsule = resolveRunCapsule(exec, args, host.config.cwd);
       const result = await runWorkflow(script, {
         cwd: host.config.cwd,
         args,
@@ -156,13 +157,10 @@ export async function executeManagedRun(
         persistAgentSessions: host.config.persistAgentSessions,
         inheritMainModel: host.config.inheritMainModel,
         subagentSkillPaths: host.config.subagentSkillPaths,
-        subagentExtensionPaths: (() => {
-          const capsule = resolveRunCapsule(exec, args);
-          return capsule
-            ? ensurePolicyGateOnPaths(host.config.subagentExtensionPaths)
-            : host.config.subagentExtensionPaths;
-        })(),
-        capsule: resolveRunCapsule(exec, args),
+        subagentExtensionPaths: capsule
+          ? ensurePolicyGateOnPaths(host.config.subagentExtensionPaths)
+          : host.config.subagentExtensionPaths,
+        capsule,
         onPolicyDenied: (event: PolicyDeniedEvent) => {
           // P1：HMAC 签名后写 sidecar，并把同一条写入主运行 snapshot.logs（可持久化）。
           const signed = signPolicyDenied(host.config.cwd, event);
@@ -668,7 +666,7 @@ export async function executeManagedRun(
 /** 从 ExecOptions 或 args.capsuleId 解析 capsule（整卡优先）。
  *  args 含 capsuleId 时读失败必须抛错——禁止静默裸奔。
  */
-function resolveRunCapsule(exec: ExecOptions, args: unknown): DispatchCapsule | undefined {
+function resolveRunCapsule(exec: ExecOptions, args: unknown, cwd: string): DispatchCapsule | undefined {
   if (exec.capsule && exec.capsule.v === 1) return exec.capsule;
   const id =
     args && typeof args === "object" && args !== null && "capsuleId" in args
@@ -676,5 +674,5 @@ function resolveRunCapsule(exec: ExecOptions, args: unknown): DispatchCapsule | 
       : "";
   if (!id.trim()) return undefined;
   // 有 capsuleId → fail-closed（非法 id / 缺失 / 损坏一律抛）
-  return loadCapsuleById(capsulesDir(), id);
+  return loadCapsuleById(capsulesDir(cwd), id);
 }

@@ -1,7 +1,8 @@
 /** `/workflows run <planId[@rev]>`：只重跑已批准的 plan 脚本，其余 fail-closed。 */
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test, { mock } from "node:test";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -9,14 +10,17 @@ import { registerWorkflowCommands } from "../src/commands/slash/workflows.js";
 import {
   loadPlanArtefact,
   parseRunRef,
+  resolveApprovedPlan,
   syncArtefactFromDispatchPlan,
   workflowScriptRelativePath,
   type PlanArtefact,
 } from "../src/plan/artefact/index.js";
-import { startPlanDispatch } from "../src/plan/session/dispatch.js";
+import { startPlanDispatch, type StartPlanDispatchOptions } from "../src/plan/session/dispatch.js";
 import type { PlanSessionState } from "../src/plan/session/persist.js";
 import type { DispatchPlan } from "../src/plan/parse/parse.js";
 import { setTodoDone, loadTodos } from "../src/plan/todos/index.js";
+import { capsulesDir } from "../src/policy/index.js";
+import { workflowHomeDir, workflowProjectPaths } from "../src/infra/persistence/paths.js";
 import { makeCommandRegistryPi } from "./helpers/mock-pi.js";
 import { withFakeHomeAsync } from "./helpers/fake-home.js";
 
@@ -30,10 +34,16 @@ function plan(...descriptions: string[]): DispatchPlan {
   };
 }
 
+const FAKE_SHA = "0".repeat(64);
+
 interface Env {
   cwd: string;
   starts: Array<{ script: string; args: Record<string, unknown> }>;
   run(args: string): Promise<string[]>;
+  dispatch(
+    doc: PlanArtefact,
+    options?: StartPlanDispatchOptions,
+  ): Promise<{ runId: string | undefined; notes: string[] }>;
   approve(doc: PlanArtefact, issuer?: "user-approve" | "cascade" | "yolo-auto" | "headless-auto"): Promise<void>;
 }
 
@@ -67,6 +77,33 @@ async function withEnv(fn: (env: Env) => Promise<void>): Promise<void> {
         mode: "rpc",
         hasUI: false,
       } as unknown as ExtensionCommandContext;
+      const deps = {
+        getManager: () => manager as never,
+        getCwd: () => cwd,
+        getStorage: () => storage,
+        persistSession() {},
+      };
+      async function dispatch(
+        doc: PlanArtefact,
+        options: StartPlanDispatchOptions = { issuer: "user-approve", headless: false },
+      ) {
+        const notes: string[] = [];
+        const session: PlanSessionState = {
+          task: doc.task,
+          cascade: false,
+          round: 0,
+          allowPermission: false,
+          clarified: true,
+        };
+        const runId = await startPlanDispatch(
+          deps,
+          { ui: { notify: (m: string) => notes.push(m) } } as unknown as Pick<ExtensionContext, "ui">,
+          session,
+          doc,
+          options,
+        );
+        return { runId, notes };
+      }
       await fn({
         cwd,
         starts,
@@ -75,25 +112,11 @@ async function withEnv(fn: (env: Env) => Promise<void>): Promise<void> {
           await handler(args, ctx);
           return [...notified];
         },
+        dispatch,
         async approve(doc, issuer = "user-approve") {
-          const session: PlanSessionState = {
-            task: doc.task,
-            cascade: false,
-            round: 0,
-            allowPermission: false,
-            clarified: true,
-          };
-          const runId = await startPlanDispatch(
-            { getManager: () => manager as never, getCwd: () => cwd, getStorage: () => storage, persistSession() {} },
-            { ui: { notify() {} } } as unknown as Pick<ExtensionContext, "ui">,
-            session,
-            doc,
-            { issuer, headless: false },
-          );
+          const { runId } = await dispatch(doc, { issuer, headless: false });
           assert.ok(runId, "approve dispatch must start");
           starts.length = 0;
-          // 保证不同批准的 issuedAt 可区分
-          await new Promise((r) => setTimeout(r, 5));
         },
       });
     });
@@ -101,6 +124,15 @@ async function withEnv(fn: (env: Env) => Promise<void>): Promise<void> {
     rmSync(home, { recursive: true, force: true });
     rmSync(cwd, { recursive: true, force: true });
   }
+}
+
+function pinOf(cwd: string, planId: string): { contentSha256: string; scriptSha256: string } {
+  const approved = resolveApprovedPlan(cwd, { planId }, capsulesDir(cwd));
+  if (!approved.ok) throw new Error(approved.reason);
+  return {
+    contentSha256: approved.capsule.planRef.contentSha256,
+    scriptSha256: approved.capsule.script.scriptSha256,
+  };
 }
 
 test("run_approved_plan_starts_exactly_once_and_leaves_files_untouched", async () => {
@@ -134,12 +166,14 @@ test("run_unapproved_plan_is_rejected_without_start", async () => {
 });
 
 test("run_accepts_auto_cascade_issuers", async () => {
-  await withEnv(async (env) => {
-    const doc = syncArtefactFromDispatchPlan(env.cwd, "演示", plan("a"), null);
-    await env.approve(doc, "yolo-auto");
-    await env.run(`run ${doc.planId}`);
-    assert.equal(env.starts.length, 1);
-  });
+  for (const issuer of ["yolo-auto", "cascade"] as const) {
+    await withEnv(async (env) => {
+      const doc = syncArtefactFromDispatchPlan(env.cwd, "演示", plan("a"), null);
+      await env.approve(doc, issuer);
+      await env.run(`run ${doc.planId}`);
+      assert.equal(env.starts.length, 1, issuer);
+    });
+  }
 });
 
 test("run_headless_auto_capsule_is_not_an_approval", async () => {
@@ -149,6 +183,23 @@ test("run_headless_auto_capsule_is_not_an_approval", async () => {
     const out = (await env.run(`run ${doc.planId}`)).join("\n");
     assert.equal(env.starts.length, 0);
     assert.match(out, /没有批准记录/);
+  });
+});
+
+test("run_omitted_rev_prefers_user_approve_over_newer_headless_auto", async () => {
+  await withEnv(async (env) => {
+    const doc = syncArtefactFromDispatchPlan(env.cwd, "演示", plan("a"), null);
+    await env.approve(doc, "user-approve");
+    await env.approve(loadPlanArtefact(env.cwd, doc.planId)!, "headless-auto");
+    await env.run(`run ${doc.planId}`);
+    assert.equal(env.starts.length, 1);
+  });
+  await withEnv(async (env) => {
+    const doc = syncArtefactFromDispatchPlan(env.cwd, "演示", plan("a"), null);
+    await env.approve(doc, "headless-auto");
+    await env.approve(loadPlanArtefact(env.cwd, doc.planId)!, "user-approve");
+    await env.run(`run ${doc.planId}`);
+    assert.equal(env.starts.length, 1);
   });
 });
 
@@ -229,6 +280,26 @@ test("run_rejects_plan_or_script_changed_after_approval_but_allows_todo_ticks", 
   });
 });
 
+test("run_skips_corrupt_capsules_and_keeps_valid_approval", async () => {
+  await withEnv(async (env) => {
+    const doc = syncArtefactFromDispatchPlan(env.cwd, "演示", plan("a"), null);
+    const dir = capsulesDir(env.cwd);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${randomUUID()}.json`), "{not-json");
+    const hollowId = randomUUID();
+    writeFileSync(join(dir, `${hollowId}.json`), JSON.stringify({ v: 1, capsuleId: hollowId, policies: [] }));
+
+    const none = (await env.run(`run ${doc.planId}`)).join("\n");
+    assert.equal(env.starts.length, 0);
+    assert.match(none, /没有批准记录/);
+
+    await env.approve(doc);
+    writeFileSync(join(dir, `${randomUUID()}.json`), "{still-bad");
+    await env.run(`run ${doc.planId}`);
+    assert.equal(env.starts.length, 1);
+  });
+});
+
 test("run_usage_for_missing_or_malformed_args", async () => {
   await withEnv(async (env) => {
     for (const args of ["run", "run ../x", "run a.md", "run a@0", "run a@x", "run a b"]) {
@@ -241,33 +312,106 @@ test("run_usage_for_missing_or_malformed_args", async () => {
   });
 });
 
+test("rerun_pin_is_required_and_must_match_rematerialize", async () => {
+  await withEnv(async (env) => {
+    const doc = syncArtefactFromDispatchPlan(env.cwd, "演示", plan("a"), null);
+    await env.approve(doc);
+    const pin = pinOf(env.cwd, doc.planId);
+
+    let result = await env.dispatch(doc, { issuer: "user-approve", notice: "rerun", headless: false });
+    assert.equal(result.runId, undefined);
+    assert.equal(env.starts.length, 0);
+    assert.match(result.notes.join("\n"), /必须钉上批准时的计划\/脚本哈希/);
+
+    result = await env.dispatch(doc, {
+      issuer: "user-approve",
+      notice: "rerun",
+      headless: false,
+      pin: { ...pin, contentSha256: FAKE_SHA },
+    });
+    assert.equal(result.runId, undefined);
+    assert.equal(env.starts.length, 0);
+    assert.match(result.notes.join("\n"), /计划内容与批准记录不一致/);
+
+    result = await env.dispatch(doc, {
+      issuer: "user-approve",
+      notice: "rerun",
+      headless: false,
+      pin: { ...pin, scriptSha256: FAKE_SHA },
+    });
+    assert.equal(result.runId, undefined);
+    assert.equal(env.starts.length, 0);
+    assert.match(result.notes.join("\n"), /workflow\.js 与批准记录不一致/);
+
+    appendFileSync(join(env.cwd, doc.path), "\n补充一行\n");
+    result = await env.dispatch(doc, { issuer: "user-approve", notice: "rerun", headless: false, pin });
+    assert.equal(result.runId, undefined);
+    assert.equal(env.starts.length, 0);
+    assert.match(result.notes.join("\n"), /计划内容与批准记录不一致/);
+  });
+
+  await withEnv(async (env) => {
+    const doc = syncArtefactFromDispatchPlan(env.cwd, "演示", plan("a"), null);
+    await env.approve(doc);
+    const pin = pinOf(env.cwd, doc.planId);
+    const scriptPath = join(env.cwd, workflowScriptRelativePath(doc.planId));
+    writeFileSync(scriptPath, `${readFileSync(scriptPath, "utf8")}// tweak\n`);
+    const result = await env.dispatch(doc, { issuer: "user-approve", notice: "rerun", headless: false, pin });
+    assert.equal(result.runId, undefined);
+    assert.equal(env.starts.length, 0);
+    assert.match(result.notes.join("\n"), /workflow\.js 与批准记录不一致/);
+  });
+});
+
 test("approve_dispatch_notice_keeps_approval_wording", async () => {
   await withEnv(async (env) => {
     const doc = syncArtefactFromDispatchPlan(env.cwd, "演示", plan("a"), null);
-    const notes: string[] = [];
-    const manager = { startInBackground: () => ({ runId: "r-approve" }) };
-    const session: PlanSessionState = {
-      task: doc.task,
-      cascade: false,
-      round: 0,
-      allowPermission: false,
-      clarified: true,
-    };
-    await startPlanDispatch(
-      {
-        getManager: () => manager as never,
-        getCwd: () => env.cwd,
-        getStorage: () => ({ save: () => ({}) }) as never,
-        persistSession() {},
-      },
-      { ui: { notify: (m: string) => notes.push(m) } } as unknown as Pick<ExtensionContext, "ui">,
-      session,
-      doc,
-      { issuer: "user-approve", headless: false },
-    );
+    const { notes } = await env.dispatch(doc, { issuer: "user-approve", headless: false });
     assert.equal(notes.length, 1);
     assert.ok(notes[0]!.startsWith(`已批准 ${doc.planId}@${doc.rev} → `), notes[0]);
-    assert.match(notes[0]!, /运行 r-approve（第 1 轮）。$/);
+    assert.match(notes[0]!, /运行 run-1（第 1 轮）。$/);
     assert.doesNotMatch(notes[0]!, /重跑/);
+  });
+});
+
+test("run_does_not_see_approval_from_another_cwd", async () => {
+  await withEnv(async (env) => {
+    const doc = syncArtefactFromDispatchPlan(env.cwd, "演示", plan("a"), null);
+    await env.approve(doc);
+    assert.equal(capsulesDir(env.cwd), join(workflowProjectPaths(env.cwd).rootDir, "capsules"));
+
+    const other = mkdtempSync(join(tmpdir(), "wf-run-other-"));
+    try {
+      const otherDoc = syncArtefactFromDispatchPlan(other, "演示", plan("a"), null);
+      assert.equal(otherDoc.planId, doc.planId);
+      assert.notEqual(capsulesDir(other), capsulesDir(env.cwd));
+      const looked = resolveApprovedPlan(other, { planId: otherDoc.planId }, capsulesDir(other));
+      assert.equal(looked.ok, false);
+      if (!looked.ok) assert.match(looked.reason, /没有批准记录/);
+      const self = resolveApprovedPlan(env.cwd, { planId: doc.planId }, capsulesDir(env.cwd));
+      assert.equal(self.ok, true);
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+    }
+  });
+});
+
+test("run_ignores_legacy_global_capsules_dir", async () => {
+  await withEnv(async (env) => {
+    const doc = syncArtefactFromDispatchPlan(env.cwd, "演示", plan("a"), null);
+    await env.approve(doc);
+    const projectDir = capsulesDir(env.cwd);
+    const names = readdirSync(projectDir).filter((name) => name.endsWith(".json"));
+    assert.ok(names.length > 0);
+    const globalDir = join(workflowHomeDir(), "capsules");
+    mkdirSync(globalDir, { recursive: true });
+    for (const name of names) {
+      copyFileSync(join(projectDir, name), join(globalDir, name));
+    }
+    rmSync(projectDir, { recursive: true, force: true });
+
+    const out = (await env.run(`run ${doc.planId}`)).join("\n");
+    assert.match(out, /没有批准记录/);
+    assert.equal(env.starts.length, 0);
   });
 });

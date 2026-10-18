@@ -8,7 +8,7 @@
 
 | 文件 | 职责 |
 |---|---|
-| `paths.ts` | 布局单源：默认 `~/.pi/workflows/`；`PI_CODING_AGENT_DIR` 非空时改为 `getAgentDir()/workflows`，文件不搬家。其下按 `workflowProjectKey(cwd)`（slug + sha256 前 12 位）分出 `projects/<key>/{runs,saved,settings.json,model-tiers.json}`。仓内 `.pi/workflows` 不跟着走 |
+| `paths.ts` | 布局单源：默认 `~/.pi/workflows/`；`PI_CODING_AGENT_DIR` 非空时改为 `getAgentDir()/workflows`，文件不搬家。其下按 `workflowProjectKey(cwd)`（slug + sha256 前 12 位）分出 `projects/<key>/{runs,saved,capsules,settings.json,model-tiers.json}`。仓内 `.pi/workflows` 不跟着走 |
 | `fs.ts` | 共享 fs 原语（`PersistenceFsLayer` 可注入）：`writeJsonAtomicWithBackup`（tmp `wx` 独占写 + rename + `.bak` 崩溃镜像）、`writeJsonAtomicPreservingPreviousBackup`（`.bak` 存**上一版**）、`writeJsonAtomicWithBackupStrict`、`readJsonWithBackupRecovery`（主文件坏→`.bak`）、`listJsonFilesSafe`/`unlinkIfExistsSafe`（降级为空而非抛错） |
 | `record-store.ts` | 版本化运行记录协议：`<runId>.json` 头（路由/状态字段 + agent 摘要 + 已提交字节边界/序号/代数/SHA-256 链尖）+ `<runId>.json.events.jsonl` 增量日志。`save` 推导单元格增量并追加、头 rename 是提交点；`preview` 产出轻量视图（非索引键经 getter 首次访问时再还原）；`loadPreview`/`updateMetadata`/`exportResult`/`recoverInterrupted` 都是不打开事件日志的小操作；写互斥（硬链接认领、死持有者回收）；还原缓存上限 8 条 / 16 MiB |
 | `run.ts` | `createRunPersistence`：把 record-store 接到运行目录——save/load/list/delete、`<runId>.lock` 租约（`wx` 创建、pid 存活探测、token 校验释放）、journal 追加/读取入口、`generateRunId`、`RUN_ID_PATTERN` 闸门（每个 runId 消费入口先校验再拼路径）、终态保留上限 300（写互斥下复查终态/待投递/租约） |
