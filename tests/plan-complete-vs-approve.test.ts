@@ -16,6 +16,7 @@ import {
   detectPlanModeExit,
   formatArtefactReadyNotify,
   DISPATCH_STAY,
+  DISPATCH_AUTO_CASCADE,
   runExplicitApproveFlow,
 } from "../src/plan/session/turn.js";
 import type { PlanSessionState } from "../src/plan/session/persist.js";
@@ -66,7 +67,11 @@ test("runPlanTurn: Tasks + [PLAN COMPLETE] stays in plan and offers approve UI",
           select: async (prompt: string, options: string[]) => {
             selects.push(prompt);
             assert.ok(options.some((o) => o.startsWith("批准分发")), options.join("|"));
-            assert.ok(options.includes(DISPATCH_STAY), "stay option for multi-round");
+            assert.ok(options.includes("修改计划"), options.join("|"));
+            assert.ok(options.includes(DISPATCH_AUTO_CASCADE), options.join("|"));
+            assert.ok(!options.includes(DISPATCH_STAY), options.join("|"));
+            assert.doesNotMatch(prompt, /待办：/);
+            assert.doesNotMatch(prompt, /自动级联/);
             return DISPATCH_STAY;
           },
           notify: () => {},
@@ -437,7 +442,7 @@ test("default re-prompt: cascade field ignored; still pops approve UI (no silent
   }
 });
 
-test("approve select has no 级联/核对待办; 批准分发 dispatches", async () => {
+test("approve select has auto-cascade, no 核对待办/留在规划; 批准分发 dispatches", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "plan-slim-approve-"));
   const home = mkdtempSync(join(tmpdir(), "plan-slim-home-"));
   try {
@@ -470,9 +475,12 @@ test("approve select has no 级联/核对待办; 批准分发 dispatches", async
         {
           hasUI: true,
           ui: {
-            select: async (_p: string, options: string[]) => {
-              assert.ok(!options.some((o) => /级联/.test(o)), options.join("|"));
+            select: async (prompt: string, options: string[]) => {
+              assert.ok(options.includes(DISPATCH_AUTO_CASCADE), options.join("|"));
               assert.ok(!options.some((o) => /核对待办/.test(o)), options.join("|"));
+              assert.ok(!options.includes(DISPATCH_STAY), options.join("|"));
+              assert.doesNotMatch(prompt, /待办：/);
+              assert.doesNotMatch(prompt, /自动级联/);
               const approve = options.find((o) => o.startsWith("批准分发"));
               assert.ok(approve);
               return approve!;

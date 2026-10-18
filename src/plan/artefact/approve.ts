@@ -37,21 +37,8 @@ function tryLoadTodos(cwd: string | undefined, planId: string): PlanTodoState | 
   }
 }
 
-/** 批准面板上的计划摘要（待办只读一行；含自动级联分发状态）。 */
-export function formatApproveSummary(doc: PlanArtefact, cwd?: string): string {
-  const todos = tryLoadTodos(cwd, doc.planId);
-  let todoLine: string;
-  if (!todos || todos.items.length === 0) {
-    const yolo = todos?.yolo ? "开" : "关";
-    todoLine = `待办：无 · 自动级联分发：${yolo}`;
-  } else {
-    const open = todos.items.filter((t) => !t.done).length;
-    const done = todos.items.filter((t) => t.done).length;
-    const lag =
-      todos.revAtSync !== doc.rev ? "（待办相对契约落后）" : "";
-    const yolo = todos.yolo ? "开" : "关";
-    todoLine = `待办：${done}/${todos.items.length} 已勾选，尚余 ${open} 项 · 自动级联分发：${yolo}${lag}`;
-  }
+/** 批准框摘要（不含待办、自动级联；那些看 `/plan show`、status、todos 面板）。 */
+export function formatApproveSummary(doc: PlanArtefact): string {
   const files =
     doc.files.length === 0
       ? "文件：未点名"
@@ -65,12 +52,21 @@ export function formatApproveSummary(doc: PlanArtefact, cwd?: string): string {
   return [
     `计划 ${formatPlanRefId(doc.planId, doc.rev)} · ${doc.path}`,
     `模板：${doc.scriptTemplate || "plan"} · 批准后写入 saved「${`plan--${doc.planId}`}」并启动`,
-    todoLine,
     files,
     budget,
     `任务（${doc.tasks.length}）：`,
     tasks || "  （无）",
   ].join("\n");
+}
+
+/** `/plan show` 的待办一行（不含自动级联；status / todos 面板已有）。 */
+export function formatTodosStatusLine(doc: PlanArtefact, cwd?: string): string {
+  const todos = tryLoadTodos(cwd, doc.planId);
+  if (!todos || todos.items.length === 0) return "待办：无";
+  const open = todos.items.filter((t) => !t.done).length;
+  const done = todos.items.filter((t) => t.done).length;
+  const lag = todos.revAtSync !== doc.rev ? "（待办相对契约落后）" : "";
+  return `待办：${done}/${todos.items.length} 已勾选，尚余 ${open} 项${lag}`;
 }
 
 export function formatTodosChecklist(doc: PlanArtefact, cwd?: string): string {

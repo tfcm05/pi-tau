@@ -7,6 +7,6 @@
 - **自动级联分发 ≠ HEADLESS**：无 UI 自动批仍须 `PI_PLAN_HEADLESS_AUTO_DISPATCH=1`
 - 升级：旧 v1 `yolo:true`（磁盘字段名）加载时强制关并升 v2；产品面称「自动级联分发」
 
-入口：`/plan todos`、`/plan auto-cascade on|off`（别名 `cascade-auto` / `yolo`）、`/plan status` / `show` 只读行。
+入口：批准框「自动级联分发」、`/plan todos`、`/plan auto-cascade on|off`（别名 `cascade-auto` / `yolo`）、`/plan status` / `show` 只读行。
 
 建议 `.gitignore`：`**/.pi/plans/**/todos.json`

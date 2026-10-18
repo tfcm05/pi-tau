@@ -24,4 +24,4 @@ export {
   syncTodosFromTasks,
   todosRelativePath,
 } from "./store.js";
-export { showTodosPanel, type TodosPanelResult } from "./panel.js";
+export { showTodosPanel, confirmEnableYolo, type TodosPanelResult } from "./panel.js";

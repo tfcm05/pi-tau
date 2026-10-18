@@ -245,7 +245,7 @@ export function advanceCurrent(cwd: string, planId: string): PlanTodoState {
 }
 
 /**
- * 直接写 yolo 位（产品名：自动级联分发）。开启路径须由面板确认或 slash `--i-understand-auto-dispatch` 先过门闩；
+ * 直接写 yolo 位（产品名：自动级联分发）。开启路径须由批准框/面板确认或 slash `--i-understand-auto-dispatch` 先过门闩；
  * 本函数不做确认（R-MF2 在调用方）。
  */
 export function setYolo(cwd: string, planId: string, yolo: boolean): PlanTodoState {

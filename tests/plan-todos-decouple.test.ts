@@ -20,6 +20,7 @@ import {
   canYoloAutoDispatch,
   classifyDispatchChoice,
   DISPATCH_STAY,
+  DISPATCH_AUTO_CASCADE,
   runExplicitApproveFlow,
   runPlanTurn,
 } from "../src/plan/session/turn.js";
@@ -154,7 +155,7 @@ test("勾选/下一项零次 materialize；classify 无 todos/cascade", () => {
   }
 });
 
-test("批准 select 无级联/核对待办；仅批准/留在/修改（+可选重跑）", async () => {
+test("批准 select 无核对待办/留在规划；含批准/自动级联分发/修改（+可选重跑）", async () => {
   const cwd = tmp();
   try {
     const plan: DispatchPlan = {
@@ -179,8 +180,11 @@ test("批准 select 无级联/核对待办；仅批准/留在/修改（+可选�
       {
         ui: {
           notify: () => {},
-          select: async (_p: string, options: string[]) => {
+          select: async (prompt: string, options: string[]) => {
             seen = options;
+            assert.doesNotMatch(prompt, /待办：/);
+            assert.doesNotMatch(prompt, /自动级联/);
+            assert.doesNotMatch(prompt, /留在规划/);
             return DISPATCH_STAY;
           },
           editor: async () => undefined,
@@ -199,12 +203,187 @@ test("批准 select 无级联/核对待办；仅批准/留在/修改（+可选�
     );
     assert.ok(seen);
     assert.ok(seen!.some((o) => o.startsWith("批准分发")));
-    assert.ok(seen!.includes(DISPATCH_STAY));
+    assert.ok(!seen!.includes(DISPATCH_STAY), seen!.join("|"));
     assert.ok(seen!.includes("修改计划"));
-    assert.ok(!seen!.some((o) => /级联/.test(o)), seen!.join("|"));
+    assert.ok(seen!.includes(DISPATCH_AUTO_CASCADE), seen!.join("|"));
     assert.ok(!seen!.some((o) => /核对待办/.test(o)), seen!.join("|"));
   } finally {
     rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("选择框取消（select 返回 undefined）不分发", async () => {
+  const cwd = tmp();
+  try {
+    const plan: DispatchPlan = {
+      task: "t",
+      tasks: [{ description: "a", label: "A" }],
+      script: "plan",
+      agentsNote: "",
+    };
+    const artefact = syncArtefactFromDispatchPlan(cwd, "t", plan, null);
+    const session: PlanSessionState = {
+      task: "t",
+      cascade: false,
+      round: 0,
+      allowPermission: false,
+      clarified: true,
+      planId: artefact.planId,
+      planPath: artefact.path,
+      planRev: artefact.rev,
+    };
+    let started = 0;
+    await runExplicitApproveFlow(
+      {
+        ui: {
+          notify: () => {},
+          select: async () => undefined,
+          editor: async () => undefined,
+        } as any,
+        hasUI: true,
+      },
+      session,
+      artefact,
+      {
+        pi: { sendMessage: () => {} } as any,
+        getManager: () =>
+          ({
+            getRun: () => undefined,
+            listRuns: () => [],
+            resume: async () => false,
+            startInBackground: async () => {
+              started += 1;
+              return { runId: "r1" };
+            },
+          }) as any,
+        getCwd: () => cwd,
+        getStorage: () => undefined,
+        persistSession: () => {},
+      },
+    );
+    assert.equal(started, 0);
+    assert.equal(session.round, 0);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("批准框选自动级联分发：确认取消则不分发、不开启", async () => {
+  const cwd = tmp();
+  try {
+    const plan: DispatchPlan = {
+      task: "t",
+      tasks: [{ description: "a", label: "A" }],
+      script: "plan",
+      agentsNote: "",
+    };
+    const artefact = syncArtefactFromDispatchPlan(cwd, "t", plan, null);
+    const session: PlanSessionState = {
+      task: "t",
+      cascade: false,
+      round: 0,
+      allowPermission: false,
+      clarified: true,
+      planId: artefact.planId,
+      planPath: artefact.path,
+      planRev: artefact.rev,
+    };
+    let started = 0;
+    await runExplicitApproveFlow(
+      {
+        ui: {
+          notify: () => {},
+          select: async () => DISPATCH_AUTO_CASCADE,
+          confirm: async () => false,
+          editor: async () => undefined,
+        } as any,
+        hasUI: true,
+      },
+      session,
+      artefact,
+      {
+        pi: { sendMessage: () => {} } as any,
+        getManager: () =>
+          ({
+            getRun: () => undefined,
+            listRuns: () => [],
+            resume: async () => false,
+            startInBackground: async () => {
+              started += 1;
+              return { runId: "r1" };
+            },
+          }) as any,
+        getCwd: () => cwd,
+        getStorage: () => undefined,
+        persistSession: () => {},
+      },
+    );
+    assert.equal(started, 0);
+    assert.equal(loadTodos(cwd, artefact.planId).yolo, false);
+    assert.equal(session.round, 0);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("批准框选自动级联分发：确认后开启并分发本轮", async () => {
+  const cwd = tmp();
+  const home = mkdtempSync(join(tmpdir(), "plan-approve-cascade-"));
+  try {
+    await withFakeHomeAsync(home, async () => {
+      const plan: DispatchPlan = {
+        task: "t",
+        tasks: [{ description: "a", label: "A" }],
+        script: "plan",
+        agentsNote: "",
+      };
+      const artefact = syncArtefactFromDispatchPlan(cwd, "t", plan, null);
+      const session: PlanSessionState = {
+        task: "t",
+        cascade: false,
+        round: 0,
+        allowPermission: false,
+        clarified: true,
+        planId: artefact.planId,
+        planPath: artefact.path,
+        planRev: artefact.rev,
+      };
+      let started = 0;
+      await runExplicitApproveFlow(
+        {
+          ui: {
+            notify: () => {},
+            select: async () => DISPATCH_AUTO_CASCADE,
+            confirm: async () => true,
+            editor: async () => undefined,
+          } as any,
+          hasUI: true,
+        },
+        session,
+        artefact,
+        {
+          pi: { sendMessage: () => {} } as any,
+          getManager: () =>
+            ({
+              getRun: () => undefined,
+              listRuns: () => [],
+              resume: async () => false,
+              startInBackground: () => {
+                started += 1;
+                return { runId: "r1" };
+              },
+            }) as any,
+          getCwd: () => cwd,
+          getStorage: () => ({ save: () => {} }) as any,
+          persistSession: () => {},
+        },
+      );
+      assert.equal(started, 1);
+      assert.equal(loadTodos(cwd, artefact.planId).yolo, true);
+    });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
   }
 });
 
