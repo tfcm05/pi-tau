@@ -7,11 +7,11 @@ import { needsClarification } from "../artefact/complexity.js";
  * 整段目标收工用 [WORKFLOW COMPLETE]；仅结束规划阶段用 [PLAN COMPLETE]。
  */
 export function planRefinePrompt(): string {
-  return "The previous message is the dispatch result that just came back. If work remains, update `.pi/plans/<planId>/plan.md` (Design/Tasks) and output Tasks:/Agents:/Script: again — by default the UI pops approve again; if the user enabled 自动级联分发 (auto-cascade), subsequent Tasks sync auto-approves (still not the same as headless env). Stay/revise to keep editing; /plan approve is backup. Progress lives in todos.json / the todos panel (not in the md). Do not output [PLAN COMPLETE] or [WORKFLOW COMPLETE] in the same turn as Tasks. When every dispatch for this objective is done (nothing left to author or dispatch), output a single line [WORKFLOW COMPLETE] (whole-flow finish — leaves plan mode). To end the planning stage only (leave plan mode without claiming the whole workflow is done), output a single line [PLAN COMPLETE]. Failed runs: UI «重跑上一轮» or /workflows resume <runId>.";
+  return "The previous message is the dispatch result that just came back. If work remains, update `.pi/plans/<planId>/plan.md` (Design/Tasks) and output Tasks:/Agents:/Script: again — by default the UI pops approve again; if the user enabled 自动级联分发 (auto-cascade), subsequent Tasks sync auto-approves (still not the same as headless env). «修改计划» to keep editing; dismiss stays in plan. /plan approve is backup. Progress lives in todos.json / the todos panel (not in the md). Do not output [PLAN COMPLETE] or [WORKFLOW COMPLETE] in the same turn as Tasks. When every dispatch for this objective is done (nothing left to author or dispatch), output a single line [WORKFLOW COMPLETE] (whole-flow finish — leaves plan mode). To end the planning stage only (leave plan mode without claiming the whole workflow is done), output a single line [PLAN COMPLETE]. Failed runs: UI «重跑上一轮» or /workflows resume <runId>.";
 }
 
 const COMPLETE_RULE = `Stages are separate: (1) author — multi-round clarify ([PLAN ASK]/[PLAN CHOOSE]), write/revise Tasks/Agents/Script + plan file; (2) approve/dispatch — after every Tasks sync the UI offers «批准分发» again (primary; 自动级联分发 on = auto re-approve after results, still ≠ headless env); /plan approve [id@rev] is backup only; (3) optional refine after workflow-result.
-After you output Tasks:/Agents:/Script: (and the plan file), the UI select appears — approve, or «留在规划模式» / «修改计划» to keep editing; the next artefact update pops the select again (unless 自动级联分发 auto-dispatches). Do NOT treat first authoring as done. Do NOT output [PLAN COMPLETE] or [WORKFLOW COMPLETE] in the same turn as Tasks — neither substitutes for approve.
+After you output Tasks:/Agents:/Script: (and the plan file), the UI select appears — «批准分发», «自动级联分发» (confirm then skip later prompts), or «修改计划» (dismiss stays in plan); the next artefact update pops the select again (unless 自动级联分发 auto-dispatches). Do NOT treat first authoring as done. Do NOT output [PLAN COMPLETE] or [WORKFLOW COMPLETE] in the same turn as Tasks — neither substitutes for approve.
 [PLAN COMPLETE] (one exclusive line, no pending Tasks) ends the **planning stage** and leaves plan mode — not "whole workflow finished".
 [WORKFLOW COMPLETE] (one exclusive line, no pending Tasks) means all dispatches for the objective are done; leaves plan mode. Prefer this after workflow-result when nothing remains.`;
 
@@ -27,7 +27,7 @@ This task looks multi-part or broad. Before writing Tasks/Agents/Script or creat
 
 Do NOT output Tasks:/Agents:/Script: in this turn. After the user answers, write \`.pi/plans/<planId>/plan.md\` (front matter: planId, rev, optional tokenBudget/costBudget/maxAgents/phases) with Design, file refs, and a 分发草稿 section (no ## 待办 — progress is in the todos panel / todos.json), then output Tasks:/Agents:/Script: matching that file. Also write \`.pi/plans/<planId>/workflow.js\` as the reviewable script when syncing.
 
-Plan mode authors the artefact across as many turns as needed (user may stay in plan / revise instead of approving). Approve/dispatch materializes saved plan--<planId> → WorkflowManager. Sub-agents are not under plan bash/write hooks.
+Plan mode authors the artefact across as many turns as needed (user may revise instead of approving). Approve/dispatch materializes saved plan--<planId> → WorkflowManager. Sub-agents are not under plan bash/write hooks.
 
 ${COMPLETE_RULE}`;
 }
@@ -40,7 +40,7 @@ export function planningPrompt(task: string, opts?: { clarifyFirst?: boolean }):
 
 Task: ${task}
 
-You are the authoring front-end for workflows. Output is synced into \`.pi/plans/<planId>/plan.md\` (+ \`workflow.js\`). Authoring can take many turns (clarify, revise Tasks, edit the plan file). Progress is tracked in the todos panel / todos.json — do not put checkable todos in the markdown. After every Tasks sync the UI offers approve again (unless 自动级联分发 is on and auto-dispatches). The user can stay/revise and keep editing. It only runs after approve on planId@rev (UI select primary; /plan approve backup; saves \`plan--<planId>\` and starts WorkflowManager). Prefer also writing that markdown via the write tool.
+You are the authoring front-end for workflows. Output is synced into \`.pi/plans/<planId>/plan.md\` (+ \`workflow.js\`). Authoring can take many turns (clarify, revise Tasks, edit the plan file). Progress is tracked in the todos panel / todos.json — do not put checkable todos in the markdown. After every Tasks sync the UI offers approve again (unless 自动级联分发 is on and auto-dispatches). The user can «修改计划» and keep editing. It only runs after approve on planId@rev (UI select primary; /plan approve backup; saves \`plan--<planId>\` and starts WorkflowManager). Prefer also writing that markdown via the write tool.
 
 Design:
 <approach, decisions, constraints. Brief if the plan is a single task.>

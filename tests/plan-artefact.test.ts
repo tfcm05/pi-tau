@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   approveLabelFor,
+  formatApproveSummary,
   formatPlanArtefact,
   matchesApprovedRef,
   materializePlan,
@@ -153,6 +154,10 @@ test("批准文案必须钉住当前 planId@rev", () => {
   assert.equal(matchesApprovedRef("批准分发 x@2", doc), true);
   assert.equal(matchesApprovedRef("批准分发 x@1", doc), false);
   assert.equal(matchesApprovedRef("立即分发（本轮）", doc), false);
+  const summary = formatApproveSummary(doc);
+  assert.match(summary, /计划 x@2/);
+  assert.doesNotMatch(summary, /待办/);
+  assert.doesNotMatch(summary, /自动级联/);
 });
 
 

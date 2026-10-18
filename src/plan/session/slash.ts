@@ -172,7 +172,7 @@ export function formatPlanHelp(): string {
   ].join(" · ");
 
   return [
-    "规划 — 编写（可多轮）→ Tasks 后 UI 批准分发 → 启动；自动级联分发开则自动再批。/plan approve 为备份。",
+    "规划 — 编写（可多轮）→ Tasks 后 UI 批准（可选自动级联分发）→ 启动；已开则自动再批。/plan approve 为备份。",
     "",
     "用法",
     body,

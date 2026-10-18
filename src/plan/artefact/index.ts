@@ -47,6 +47,7 @@ export {
   DISPATCH_RESUME_LAST,
   approveLabelFor,
   formatApproveSummary,
+  formatTodosStatusLine,
   formatTodosChecklist,
   matchesApprovedRef,
 } from "./approve.js";

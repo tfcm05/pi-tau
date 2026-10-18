@@ -25,8 +25,10 @@ import {
 import {
   advanceCurrent,
   clearYolo,
+  confirmEnableYolo,
   loadTodos,
   loadTodosWithMeta,
+  setYolo,
   YOLO_LEGACY_CLEARED_NOTIFY,
 } from "../todos/index.js";
 import { bindArtefactToSession, startPlanDispatch } from "./dispatch.js";
@@ -43,8 +45,10 @@ import { planClarifyRequiredPrompt, planRefinePrompt } from "../parse/prompts.js
 import type { PlanSessionState } from "./persist.js";
 
 export const DISPATCH_NOW = "立即分发（本轮）"; // 兼容旧测试文案；有 UI 时不再展示
-export const DISPATCH_STAY = "留在规划模式";
+export const DISPATCH_STAY = "留在规划模式"; // 选择框不再列出；取消或未知返回值仍按 stay 处理
 export const DISPATCH_REVISE = "修改计划";
+export const DISPATCH_AUTO_CASCADE =
+  "自动级联分发（按待办继续规划并自动分发）";
 
 import {
   PLAN_HEADLESS_AUTO_DISPATCH_ENV,
@@ -55,12 +59,13 @@ export { PLAN_HEADLESS_AUTO_DISPATCH_ENV, resolveHeadlessDispatchChoice };
 /** 选择框取消或未知返回值都留在规划模式。 */
 export function classifyDispatchChoice(
   choice: string | undefined,
-): "dispatch" | "revise" | "stay" | "resume" {
+): "dispatch" | "revise" | "stay" | "resume" | "auto-cascade" {
   if (!choice) return "stay";
   if (choice === DISPATCH_RESUME_LAST) return "resume";
   if (choice.startsWith(APPROVE_PREFIX)) return "dispatch";
   if (choice === DISPATCH_NOW) return "dispatch"; // 无头/旧路径
   if (choice === DISPATCH_REVISE) return "revise";
+  if (choice === DISPATCH_AUTO_CASCADE) return "auto-cascade";
   return "stay";
 }
 
@@ -238,7 +243,7 @@ export async function runPlanTurn(
     persistSession();
   }
 
-  // 聊天草稿 → 磁盘产物（唯一真相）；有 UI 时弹出批准选择框（可留在规划继续改）。
+  // 聊天草稿 → 磁盘产物（唯一真相）；有 UI 时弹出批准框（批准 / 自动级联分发 / 修改；关掉框不分发）。
   const flatReason = flatPathRejectReason(session.planPath);
   if (flatReason) {
     ctx.ui.notify(`同步失败（旧平铺路径）：${flatReason}`, "error");
@@ -356,7 +361,7 @@ export interface ExplicitApproveDeps {
 /**
  * 批准选择框 + 分发。主路径：每次 Tasks/revise sync 后由 runPlanTurn 调用（自动级联分发关时）。
  * 备份：`/plan approve`（无 UI 或模式外）也走这里；无 UI 时直接按当前 rev 分发。
- * 瘦身：无「级联」「先核对待办」；待办看 show/status/todos 面板。
+ * 选项：批准分发、自动级联分发（须确认后开启并分发本轮）、修改计划；无「先核对待办」「留在规划模式」。关掉框不分发。待办看 /plan show、status、todos 面板。
  */
 export async function runExplicitApproveFlow(
   ctx: Pick<ExtensionContext, "ui" | "hasUI">,
@@ -384,12 +389,40 @@ export async function runExplicitApproveFlow(
     return false;
   };
 
+  const enableAutoCascadeOrAbort = async (): Promise<boolean> => {
+    const cwd = deps.getCwd();
+    try {
+      if (loadTodos(cwd, artefact.planId).yolo === true) return true;
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      ctx.ui.notify(`待办拒载，无法开启自动级联分发：${msg}`, "error");
+      return false;
+    }
+    const ok = await confirmEnableYolo(ctx.ui);
+    if (!ok) {
+      ctx.ui.notify("已取消，自动级联分发仍关。", "info");
+      return false;
+    }
+    try {
+      setYolo(cwd, artefact.planId, true);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      ctx.ui.notify(`待办写入失败：${msg}`, "error");
+      return false;
+    }
+    ctx.ui.notify(
+      "已开自动级联分发：回传后推进；有新 Tasks 将自动批准分发（仍 ≠ 无头 env）。",
+      "warning",
+    );
+    return true;
+  };
+
   let choice: string | undefined;
   if (ctx.hasUI) {
-    const options = [approveLabelFor(artefact), DISPATCH_STAY, DISPATCH_REVISE];
+    const options = [approveLabelFor(artefact), DISPATCH_AUTO_CASCADE, DISPATCH_REVISE];
     if (session.lastFailedRunId) options.splice(1, 0, DISPATCH_RESUME_LAST);
     choice = await ctx.ui.select(
-      `${formatApproveSummary(artefact, deps.getCwd())}\n\n钉住当前 rev；改完会再弹。可选留在规划/修改。`,
+      `${formatApproveSummary(artefact)}\n\n钉住当前 rev；改完会再弹。`,
       options,
     );
   } else {
@@ -416,7 +449,10 @@ export async function runExplicitApproveFlow(
     }
     return;
   }
-  if (kind === "dispatch") {
+  if (kind === "auto-cascade") {
+    const enabled = await enableAutoCascadeOrAbort();
+    if (!enabled) return;
+  } else if (kind === "dispatch") {
     if (ctx.hasUI && !matchesApprovedRef(choice, artefact)) {
       ctx.ui.notify("批准已过期或文案不匹配：请重新选择当前 planId@rev。", "warning");
       return;

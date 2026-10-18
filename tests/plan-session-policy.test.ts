@@ -14,6 +14,7 @@ import {
   classifyDispatchChoice,
   DISPATCH_NOW,
   DISPATCH_STAY,
+  DISPATCH_AUTO_CASCADE,
 } from "../src/plan/session/turn.js";
 import { planStateText } from "../src/plan/session/context.js";
 
@@ -66,6 +67,7 @@ test("classifyDispatchChoice still maps labels", () => {
   assert.equal(classifyDispatchChoice(DISPATCH_NOW), "dispatch");
   assert.equal(classifyDispatchChoice(DISPATCH_STAY), "stay");
   assert.equal(classifyDispatchChoice(undefined), "stay");
+  assert.equal(classifyDispatchChoice(DISPATCH_AUTO_CASCADE), "auto-cascade");
 });
 
 test("planStateText mentions handoff and session-only permission", () => {
@@ -80,7 +82,7 @@ test("planStateText mentions handoff and session-only permission", () => {
   assert.match(text, /this session only/i);
   assert.match(text, /authoring \+ approve/i);
   assert.match(text, /never after first authoring/i);
-  assert.match(text, /stay\/revise/i);
+  assert.match(text, /revise or dismiss/i);
   assert.match(text, /UI approve each Tasks sync/i);
   assert.match(text, /backup/i);
   assert.match(text, /WORKFLOW COMPLETE/);

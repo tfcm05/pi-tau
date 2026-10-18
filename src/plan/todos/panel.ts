@@ -40,7 +40,7 @@ type PanelUI = Pick<ExtensionUIContext, "select" | "notify"> & {
   confirm?: ExtensionUIContext["confirm"];
 };
 
-async function confirmEnableYolo(ui: PanelUI): Promise<boolean> {
+export async function confirmEnableYolo(ui: PanelUI): Promise<boolean> {
   if (typeof ui.confirm === "function") {
     return Boolean(await ui.confirm(YOLO_ENABLE_CONFIRM_TITLE, YOLO_ENABLE_CONFIRM_BODY));
   }
