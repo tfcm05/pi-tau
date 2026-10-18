@@ -87,7 +87,7 @@ function sampleDoc(cwd: string, overrides?: { task?: string; tasks?: { descripti
   return doc;
 }
 
-/** 加载 poison fixture 并物化为可证明包。 */
+/** 加载 poison fixture 并经 materialize 落成可证明包。 */
 function materializePoison(cwd: string) {
   const fixture = readFileSync(
     join(process.cwd(), "tests/fixtures/provable-dispatch/poison-metadata.md"),
@@ -475,7 +475,7 @@ test("缺 capsule / 坏 capsuleId / 路径穿越 → 拒绝（不裸奔）", () 
     // args 含 capsuleId 但文件缺失 → loadCapsuleById 抛（不降级 undefined）
     const missingId = "00000000-0000-4000-8000-000000000001";
     assert.throws(
-      () => loadCapsuleById(capsulesDir(), missingId),
+      () => loadCapsuleById(capsulesDir(cwd), missingId),
       (err: unknown) => err instanceof WorkflowError && /missing|unreadable/.test(err.message),
     );
 

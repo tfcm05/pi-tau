@@ -838,7 +838,7 @@ test("N1：自动级联分发 materialize 失败 → 有 UI 弹回 select", asyn
       },
     );
     assert.equal(selects.length, 1, "must fall back to approve select");
-    assert.ok(notices.some((n) => /自动级联分发失败/.test(n) || /物化计划失败/.test(n)), notices.join("|"));
+    assert.ok(notices.some((n) => /自动级联分发失败/.test(n) || /计划落成失败/.test(n)), notices.join("|"));
   } finally {
     __dispatchTestHooks.materializePlan = realMaterialize;
     rmSync(cwd, { recursive: true, force: true });

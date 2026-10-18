@@ -21,6 +21,7 @@ export interface WorkflowProjectPaths {
   rootDir: string;
   runsDir: string;
   savedDir: string;
+  capsulesDir: string;
   settingsPath: string;
   modelTiersPath: string;
 }
@@ -50,6 +51,7 @@ export function workflowProjectPaths(cwd: string): WorkflowProjectPaths {
     rootDir,
     runsDir: join(rootDir, "runs"),
     savedDir: join(rootDir, "saved"),
+    capsulesDir: join(rootDir, "capsules"),
     settingsPath: join(rootDir, "settings.json"),
     modelTiersPath: join(rootDir, "model-tiers.json"),
   };
