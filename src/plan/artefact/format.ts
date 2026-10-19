@@ -1,6 +1,6 @@
-/** 把 PlanArtefact 写成可读的 Markdown（含 YAML 头）。 */
+/** 把 PlanArtefact 写成可读的 Markdown（含 YAML 头）。永不写 ## 待办。 */
 
-import type { PlanArtefact, PlanTodo } from "./types.js";
+import type { PlanArtefact } from "./types.js";
 
 function yamlScalar(value: string): string {
   if (/[:#\[\]{}",'\n]/.test(value) || value !== value.trim()) {
@@ -9,13 +9,7 @@ function yamlScalar(value: string): string {
   return value;
 }
 
-function renderTodo(todo: PlanTodo): string {
-  const mark = todo.done ? "x" : " ";
-  const ref = todo.fileRef ? ` @${todo.fileRef}` : "";
-  return `- [${mark}] ${todo.text}${ref}`;
-}
-
-/** 生成 `.pi/plans/*.md` 正文。 */
+/** 生成 `.pi/plans/<planId>/plan.md` 正文（契约；无待办节）。 */
 export function formatPlanArtefact(doc: PlanArtefact): string {
   const lines: string[] = ["---"];
   lines.push(`planId: ${yamlScalar(doc.planId)}`);
@@ -44,14 +38,6 @@ export function formatPlanArtefact(doc: PlanArtefact): string {
     lines.push("## 设计", doc.design.trim(), "");
   }
 
-  lines.push("## 待办");
-  if (doc.todos.length) {
-    for (const todo of doc.todos) lines.push(renderTodo(todo));
-  } else {
-    lines.push("- [ ] （规划者可在此勾选步骤，批准前请核对）");
-  }
-  lines.push("");
-
   if (doc.files.length) {
     lines.push("## 文件");
     for (const file of doc.files) lines.push(`- \`${file}\``);
@@ -75,4 +61,12 @@ export function formatPlanArtefact(doc: PlanArtefact): string {
     : `Script: ${doc.scriptTemplate || "plan"}`;
   lines.push(scriptLine, "");
   return lines.join("\n");
+}
+
+/**
+ * 从磁盘 md 去掉残留 `## 待办` 节，供 contentSha256（MF1）。
+ * 与 parse 一致：节不进入契约真相。
+ */
+export function stripTodoSection(markdown: string): string {
+  return markdown.replace(/\n##\s*待办\s*\n[\s\S]*?(?=\n##\s|\n#\s|$)/gi, "\n");
 }

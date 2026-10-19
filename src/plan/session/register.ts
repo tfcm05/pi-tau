@@ -1,5 +1,5 @@
 /**
- * 规划模式注册：会话生命周期、命令、tool hook、分发触发。
+ * 规划模式注册：会话生命周期、命令、tool hook、批准后的分发触发。
  */
 
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -10,11 +10,21 @@ import { isPlanningArtefactPath, isWriteTool } from "../policy/write.js";
 import { planningPrompt, planRefinePrompt } from "../parse/prompts.js";
 import { needsClarification } from "../artefact/complexity.js";
 import {
+  flatPathRejectReason,
   formatApproveSummary,
+  formatTodosStatusLine,
   loadPlanArtefact,
-  listPlanArtefacts,
+  listPlanArtefactsDetailed,
   parsePlanRefId,
 } from "../artefact/index.js";
+import {
+  clearYolo,
+  loadTodosWithMeta,
+  setYolo,
+  YOLO_ENABLE_CONFIRM_BODY,
+  YOLO_ENABLE_CONFIRM_TITLE,
+  YOLO_HEADLESS_FLAG,
+} from "../todos/index.js";
 import {
   PLAN_SESSION_ENTRY,
   clearPermissionOnResume,
@@ -25,7 +35,7 @@ import {
 } from "./persist.js";
 import { shapePlanContext } from "./context.js";
 import { startPlanDispatch } from "./dispatch.js";
-import { runPlanTurn } from "./turn.js";
+import { runExplicitApproveFlow, runPlanTurn } from "./turn.js";
 import {
   PLAN_COMMAND_ARGUMENT_HINT,
   planSlashListDescription,
@@ -42,9 +52,10 @@ export interface PlanModeOptions {
   getStorage: () => WorkflowStorage | undefined;
 }
 
-// 计划会话是持续的规划-分发循环：/plan <任务> 进入，子命令见 slash.ts；
-// 逐轮分发工作流并根据回传结果继续规划，直至模型输出 [PLAN COMPLETE]
-// 或 /plan exit 退出。状态经 plan-session custom entry 持久化，session_start 时恢复。
+// 计划会话：编写 与 批准分发 分阶段。/plan <任务> 进入，子命令见 slash.ts；
+// 每次 Tasks/revise sync 后有 UI 再弹批准框（主路径；批准 / 自动级联分发 / 修改；关掉框不分发）。
+// /plan approve 为无 UI / 规划模式外入口。 [PLAN COMPLETE]=结束规划阶段；[WORKFLOW COMPLETE]=整段收工（均须无待批 Tasks）。
+// 状态经 plan-session custom entry 持久化，session_start 时恢复。
 type PlanSession = PlanSessionState;
 
 export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): void {
@@ -80,6 +91,8 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
     ctx: { ui: { setStatus(key: string, value: unknown): void; notify(message: string, type?: "info" | "warning" | "error"): void } },
     notify: string,
   ): void {
+    // COMPLETE / WORKFLOW COMPLETE / /plan exit：关 yolo（≠ 清 HEADLESS）。
+    if (session?.planId) clearYolo(getCwd(), session.planId);
     session = null;
     persistSession();
     ctx.ui.setStatus("plan-mode", undefined);
@@ -92,7 +105,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
     const clarifyFirst = needsClarification(task);
     session = {
       task,
-      cascade: initial?.cascade ?? false,
+      cascade: false, // 产品面已删；忽略 initial.cascade，勿升级为自动级联分发
       round: initial?.round ?? 0,
       allowPermission: initial?.allowPermission ?? false,
       // 简单任务视为已澄清；复杂任务等 [PLAN ASK]/CHOOSE 回答后再 true
@@ -218,19 +231,32 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
     const plan =
       s.planId && s.planRev != null
         ? `${s.planId}@${s.planRev}${s.planPath ? ` · ${s.planPath}` : ""}${s.savedName ? ` → saved ${s.savedName}` : ""}`
-        : "（尚未绑定 — 先写出 Tasks 或 .pi/plans）";
+        : "（尚未绑定 — 先写出 Tasks 或 .pi/plans/<id>/plan.md）";
     const perm = s.allowPermission
       ? "已放开（仅规划主会话；不影响子代理 TaskPolicy；/plan unlock off 可关）"
       : "限制中（shell 只读 · 写入仅规划产物；/plan unlock on 仅放开规划主会话）";
     const run = s.activeRunId ? s.activeRunId : "无";
     const fail = s.lastFailedRunId ? s.lastFailedRunId : "无";
+    let yoloLine = "自动级联分发：关";
+    if (s.planId) {
+      try {
+        const meta = loadTodosWithMeta(getCwd(), s.planId);
+        if (meta.clearedLegacyYolo) {
+          /* status 只展示；迁移通知由面板/回合负责 */
+        }
+        yoloLine = meta.state.yolo ? "自动级联分发：开" : "自动级联分发：关";
+      } catch {
+        yoloLine = "自动级联分发：（待办不可用）";
+      }
+    }
     return [
       "规划会话",
       `  任务：${task}`,
       `  产物：${plan}`,
       `  澄清：${s.clarified ? "是" : "否（复杂任务请先 ASK/CHOOSE）"}`,
       `  权限：${perm}`,
-      `  轮次：${s.round}${s.cascade ? " · 级联分发开" : ""}`,
+      `  轮次：${s.round}`,
+      `  ${yoloLine}`,
       `  进行中：${run}`,
       `  可重跑：${fail}`,
       "",
@@ -239,22 +265,72 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
   }
 
   function formatPlanList(cwd: string): string {
-    const listed = listPlanArtefacts(cwd);
-    if (!listed.length) return "还没有 .pi/plans 产物。\n\n" + formatPlanUsageLine();
+    const { plans: listed, flatWarning } = listPlanArtefactsDetailed(cwd);
+    if (!listed.length) {
+      const empty = "还没有 .pi/plans 产物（仅认 <id>/plan.md）。\n\n" + formatPlanUsageLine();
+      return flatWarning ? flatWarning + "\n\n" + empty : empty;
+    }
     const lines = listed.map((p) => {
       const task = p.task.length > 40 ? p.task.slice(0, 40) + "…" : p.task;
       return `· ${p.planId}@${p.rev}  ${p.path}  ${task}`;
     });
-    return ["计划产物：", ...lines, "", formatPlanUsageLine()].join("\n");
+    const head = flatWarning ? [flatWarning, "", "计划产物："] : ["计划产物："];
+    return [...head, ...lines, "", formatPlanUsageLine()].join("\n");
   }
 
   async function approveFromSlash(ctx: ExtensionCommandContext, refArg?: string): Promise<void> {
+    const cwd = getCwd();
+
+    // MF4：模式外强制显式 id@rev；不进规划、不 persist。
     if (!session) {
-      ctx.ui.notify("当前不在规划模式。先 /plan <任务>，或看 /plan help。", "warning");
+      const parsed = refArg ? parsePlanRefId(refArg) : undefined;
+      if (!parsed) {
+        ctx.ui.notify(
+          "当前不在规划模式。批准须带显式引用：/plan approve <id@rev>。",
+          "warning",
+        );
+        return;
+      }
+      const doc = loadPlanArtefact(cwd, parsed.planId);
+      if (!doc) {
+        ctx.ui.notify(`找不到计划 ${parsed.planId}`, "warning");
+        return;
+      }
+      if (doc.rev !== parsed.rev) {
+        ctx.ui.notify(
+          `磁盘上是 ${doc.planId}@${doc.rev}，不是你指定的 @${parsed.rev}。请按当前 rev 再批。`,
+          "warning",
+        );
+        return;
+      }
+      const ephemeral: PlanSession = {
+        task: doc.task || doc.planId,
+        cascade: false,
+        round: 0,
+        allowPermission: false,
+        clarified: true,
+        planId: doc.planId,
+        planPath: doc.path,
+        planRev: doc.rev,
+      };
+      await startPlanDispatch(
+        {
+          getManager,
+          getCwd,
+          getStorage: options.getStorage,
+          persistSession: () => {
+            /* 模式外瞬时会话：不落 plan-session */
+          },
+        },
+        ctx,
+        ephemeral,
+        doc,
+        { issuer: "user-approve" },
+      );
       return;
     }
-    const active = session;
-    const cwd = getCwd();
+
+    // 模式内：可无 ref（用绑定）或显式 id@rev。
     let doc = undefined as ReturnType<typeof loadPlanArtefact>;
     if (refArg) {
       const parsed = parsePlanRefId(refArg);
@@ -271,7 +347,12 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
         doc = loadPlanArtefact(cwd, refArg);
       }
     } else {
-      const id = active.planId;
+      const flatReason = flatPathRejectReason(session.planPath);
+      if (flatReason) {
+        ctx.ui.notify(`批准失败（旧平铺路径）：${flatReason}`, "error");
+        return;
+      }
+      const id = session.planId;
       if (!id) {
         ctx.ui.notify("还没有绑定产物。先让模型写出 Tasks，或 /plan list 后 /plan approve <id@rev>。", "warning");
         return;
@@ -282,9 +363,10 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
       ctx.ui.notify(refArg ? `找不到计划 ${refArg}` : "找不到当前绑定的计划文件。", "warning");
       return;
     }
-    if (active.activeRunId) {
+
+    if (session.activeRunId) {
       const manager = getManager();
-      const runId = active.activeRunId;
+      const runId = session.activeRunId;
       const status =
         manager.getRun(runId)?.status ??
         manager.listRuns().find((run) => run.runId === runId)?.status;
@@ -293,12 +375,14 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
         return;
       }
     }
-    await startPlanDispatch(
-      { getManager, getCwd, getStorage: options.getStorage, persistSession },
-      ctx,
-      active,
-      doc,
-    );
+
+    await runExplicitApproveFlow(ctx, session, doc, {
+      pi,
+      getManager,
+      getCwd,
+      getStorage: options.getStorage,
+      persistSession,
+    });
   }
 
   // argumentHint：pi-tui SlashCommand / 内置命令官方字段；扩展 RegisteredCommand 类型未声明，
@@ -347,7 +431,74 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
             }
             const doc = loadPlanArtefact(getCwd(), id);
             if (!doc) return ctx.ui.notify(`找不到计划 ${id}`, "warning");
-            await printPlan(formatApproveSummary(doc) + "\n\n" + formatPlanUsageLine());
+            await printPlan(`${formatApproveSummary(doc)}\n${formatTodosStatusLine(doc, getCwd())}\n\n${formatPlanUsageLine()}`);
+            return;
+          }
+          case "auto-cascade": {
+            if (intent.mode === "invalid") {
+              ctx.ui.notify(
+                `用法：/plan auto-cascade on|off [${YOLO_HEADLESS_FLAG}]（别名 cascade-auto / yolo）。开启须确认或带旗。`,
+                "warning",
+              );
+              return;
+            }
+            const id = session?.planId;
+            if (!id) {
+              ctx.ui.notify("当前无绑定产物，无法切换自动级联分发。", "warning");
+              return;
+            }
+            if (intent.mode === "off") {
+              setYolo(getCwd(), id, false);
+              ctx.ui.notify("已关自动级联分发。", "info");
+              return;
+            }
+            // on
+            const hasUI = Boolean((ctx as ExtensionCommandContext & { hasUI?: boolean }).hasUI);
+            // ExtensionCommandContext 通常有 UI；无 UI / 明确 hasUI===false 时须旗
+            const uiPresent =
+              typeof (ctx as { hasUI?: boolean }).hasUI === "boolean"
+                ? Boolean((ctx as { hasUI?: boolean }).hasUI)
+                : typeof ctx.ui?.confirm === "function" || typeof ctx.ui?.select === "function";
+            if (!uiPresent) {
+              if (!intent.understandAutoDispatch) {
+                ctx.ui.notify(
+                  `无 UI 开启自动级联分发须带 ${YOLO_HEADLESS_FLAG}（将跳过批准框并自动 materialize/start）。`,
+                  "warning",
+                );
+                return;
+              }
+              setYolo(getCwd(), id, true);
+              ctx.ui.notify("已开自动级联分发（无头确认旗）。有新 Tasks 且设 HEADLESS env 才会自动批。", "warning");
+              return;
+            }
+            // 有 UI：二次确认
+            let ok = false;
+            if (typeof ctx.ui.confirm === "function") {
+              ok = Boolean(await ctx.ui.confirm(YOLO_ENABLE_CONFIRM_TITLE, YOLO_ENABLE_CONFIRM_BODY));
+            } else if (typeof ctx.ui.select === "function") {
+              const choice = await ctx.ui.select(
+                `${YOLO_ENABLE_CONFIRM_TITLE}\n${YOLO_ENABLE_CONFIRM_BODY}`,
+                ["确认开启（跳过批准框并自动分发）", "取消"],
+              );
+              ok = choice === "确认开启（跳过批准框并自动分发）";
+            } else if (intent.understandAutoDispatch) {
+              ok = true;
+            } else {
+              ctx.ui.notify(
+                `开启自动级联分发须确认；无确认框时请带 ${YOLO_HEADLESS_FLAG}。`,
+                "warning",
+              );
+              return;
+            }
+            if (!ok) {
+              ctx.ui.notify("已取消，自动级联分发仍关。", "info");
+              return;
+            }
+            setYolo(getCwd(), id, true);
+            ctx.ui.notify(
+              "已开自动级联分发：回传后推进；有新 Tasks 将自动批准分发（仍 ≠ 无头 env）。",
+              "warning",
+            );
             return;
           }
           case "approve":
@@ -393,7 +544,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
       if (!isSafeCommand(command)) {
         return {
           block: true,
-          reason: `Plan mode: shell is restricted to read-only commands (this command was blocked). Output Tasks/Agents/Script for dispatch, or output [PLAN COMPLETE] to end planning.\nCommand: ${command}`,
+          reason: `Plan mode: shell read-only — blocked. See /plan help.\nCommand: ${command}`,
         };
       }
       return;
@@ -403,7 +554,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
       if (!isPlanningArtefactPath(path, getCwd())) {
         return {
           block: true,
-          reason: `Plan mode: writes are limited to planning artefacts (.pi/agents/*.md, ~/.pi/agent/agents/*.md, saved scripts *.json, .pi/plans/*.md, .pi/plans/**/*.workflow.js). Source-code changes are done by sub-agents at dispatch time.\nPath: ${path}`,
+          reason: `Plan mode: writes limited to planning artefacts — blocked. See /plan help.\nPath: ${path}`,
         };
       }
     }

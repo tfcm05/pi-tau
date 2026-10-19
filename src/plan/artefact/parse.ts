@@ -1,8 +1,8 @@
-/** 解析 `.pi/plans/*.md`：YAML 头 + 待办 / 文件 / 分发草稿。 */
+/** 解析 `.pi/plans/<planId>/plan.md`：YAML 头 + 文件 / 分发草稿。忽略残留 ## 待办。 */
 
 import { extractTasks, sectionOf, type PlannedDispatchTask } from "../parse/parse.js";
 import { parseScriptLine } from "../parse/dispatch.js";
-import type { PlanArtefact, PlanBudget, PlanTodo } from "./types.js";
+import type { PlanArtefact, PlanBudget } from "./types.js";
 
 const FRONT_MATTER = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/;
 
@@ -72,25 +72,6 @@ function unquote(value: string): string {
   return value;
 }
 
-function parseTodos(body: string): PlanTodo[] {
-  const section = body.match(/##\s*待办\s*\n([\s\S]*?)(?=\n##\s|\n#\s|$)/i)?.[1] ?? "";
-  const todos: PlanTodo[] = [];
-  for (const line of section.split(/\r?\n/)) {
-    const m = line.match(/^\s*-\s*\[([ xX])\]\s+(.+?)\s*$/);
-    if (!m) continue;
-    let text = m[2].trim();
-    let fileRef: string | undefined;
-    const at = text.match(/\s+@(\S+)\s*$/);
-    if (at) {
-      fileRef = at[1];
-      text = text.slice(0, at.index).trim();
-    }
-    if (text.includes("规划者可在此勾选")) continue;
-    todos.push({ text, done: m[1].toLowerCase() === "x", ...(fileRef ? { fileRef } : {}) });
-  }
-  return todos;
-}
-
 function parseFiles(body: string): string[] {
   const section = body.match(/##\s*文件\s*\n([\s\S]*?)(?=\n##\s|\n#\s|$)/i)?.[1] ?? "";
   const files: string[] = [];
@@ -125,7 +106,7 @@ function parseDispatchDraft(body: string): {
   };
 }
 
-/** 从 Markdown 解析规划产物；缺字段用 fallback 补齐。 */
+/** 从 Markdown 解析规划产物；缺字段用 fallback 补齐。残留 ## 待办忽略丢弃。 */
 export function parsePlanArtefact(
   markdown: string,
   fallback: { path: string; task?: string; planId?: string },
@@ -134,11 +115,7 @@ export function parsePlanArtefact(
   const head = fm ? parseSimpleYaml(fm[1]) : {};
   const body = fm ? markdown.slice(fm[0].length) : markdown;
   const draft = parseDispatchDraft(body);
-  const todos = parseTodos(body);
   const files = parseFiles(body);
-  for (const todo of todos) {
-    if (todo.fileRef && !files.includes(todo.fileRef)) files.push(todo.fileRef);
-  }
 
   const planId =
     (typeof head.planId === "string" && head.planId.trim()) ||
@@ -195,7 +172,6 @@ export function parsePlanArtefact(
     budget,
     phases,
     design: draft.design,
-    todos,
     files,
     tasks: draft.tasks,
     agentsNote: draft.agentsNote,
@@ -211,7 +187,7 @@ export function formatPlanRefId(planId: string, rev: number): string {
 }
 
 export function parsePlanRefId(label: string): { planId: string; rev: number } | undefined {
-  const m = label.trim().match(/^([A-Za-z0-9][A-Za-z0-9._-]*)@(\d+)$/);
+  const m = label.trim().match(/^([\p{L}\p{N}][\p{L}\p{N}._-]*)@(\d+)$/u);
   if (!m) return undefined;
   return { planId: m[1], rev: Number(m[2]) };
 }
