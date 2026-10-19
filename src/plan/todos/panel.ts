@@ -23,7 +23,7 @@ import {
 
 const ACT_TOGGLE = "勾选/取消当前项";
 const ACT_NEXT = "下一项";
-const ACT_YOLO = "切换自动级联分发（回传后自动推进并再分发；危险）";
+const ACT_YOLO = "切换自动级联分发（回传后自动推进并再分发）";
 const ACT_EXPORT = "导出只读摘要";
 const ACT_DONE = "完成核对";
 const ACT_YOLO_CONFIRM = "确认开启（跳过批准框并自动分发）";

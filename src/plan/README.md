@@ -3,7 +3,7 @@
 `/plan` **不是**第二套工作流引擎。编写与批准分发是两阶段：
 
 1. **编写**（可多轮）：把任务写成版本化产物（`.pi/plans/<planId>/plan.md`，含文件 / 预算 / 分发草稿），并写出可审脚本 `.pi/plans/<planId>/workflow.js`；待办在同目录 `todos.json`；可反复 [PLAN ASK]/CHOOSE、改 Tasks、直接编辑计划文件。
-2. **批准分发（主路径）**：每次 Tasks/revise sync 出可批准产物后，有 UI **再弹**选择框（「批准分发」「自动级联分发」或「修改计划」；关掉框不分发）。`/plan approve [id@rev]` 仅为无 UI / 模式外**备份**。批准后 `materialize` 优先用该磁盘脚本落成 saved 工作流 `plan--<planId>`，再交给 `WorkflowManager`
+2. **批准分发（主路径）**：每次 Tasks/revise sync 出可批准产物后，有 UI **再弹**选择框（「批准分发」「自动级联分发」或「修改计划」；关掉框不分发）。`/plan approve [id@rev]` 为无 UI / 规划模式外的批准入口。批准后 `materialize` 优先用该磁盘脚本落成 saved 工作流 `plan--<planId>`，再交给 `WorkflowManager`
 
 子代理、journal、resume、预算上限全部仍走 `manager` / `workflow`——和 `/workflows`、工具入口是同一条执行链。
 
@@ -51,9 +51,9 @@ WorkflowManager.startInBackground(script, args, { tokenBudget, costBudget, maxAg
 
 - 两道闸门（bash / write）**只罩规划主会话**；分发出去的子代理走 [`../policy/`](../policy/README.md) 的 Capsule / TaskPolicy（Provable Dispatch），**不是** plan bash/write 白名单。
 - `/plan unlock`（别名 `permission`）**仅主会话**：放开规划会话的 bash/写入钩子；**不**写入子代理 TaskPolicy，也没有 `inherit-unlock`。resume/reload 后不保持。
-- 每次产物就绪 UI **再弹**批准（主路径；批准、自动级联分发或修改；关掉框不分发）；`/plan approve [id@rev]` 为备份（无 UI / 模式外），同套分发。已批准的 `planId[@rev]` 可用 `/workflows run` 重跑（不弹框、不改 plan 文件）；密封复核见 [`artefact/README.md`](artefact/README.md)。
+- 每次产物就绪 UI **再弹**批准（主路径；批准、自动级联分发或修改；关掉框不分发）；`/plan approve [id@rev]` 为无 UI / 规划模式外入口，同套分发。已批准的 `planId[@rev]` 可用 `/workflows run` 重跑（不弹框、不改 plan 文件）；密封复核见 [`artefact/README.md`](artefact/README.md)。
 - 无 UI 默认不分发；`PI_PLAN_HEADLESS_AUTO_DISPATCH=1` 才按当前 rev 自动批准。
-- 有 UI 时必须点中当前 `planId@rev`，不会静默 `DISPATCH_NOW`。
+- 有 UI 时必须点中当前「批准分发 planId@rev」；未知/旧文案不分发。
 - 续轮默认再弹批准；**自动级联分发**（批准框选项、面板或 `/plan auto-cascade on`，须确认）= 回传推进 + 自动再批。自动级联分发 ≠ `PI_PLAN_HEADLESS_AUTO_DISPATCH`（无 UI 仍须 env）。
 - `[PLAN COMPLETE]`（无待批 Tasks）结束**规划阶段**；整段分发收工用 `[WORKFLOW COMPLETE]`。
 

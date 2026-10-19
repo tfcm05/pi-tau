@@ -8,7 +8,6 @@ export type PlanSubcommandName =
   | "status"
   | "list"
   | "show"
-  | "todos"
   | "auto-cascade"
   | "approve"
   | "unlock"
@@ -30,18 +29,17 @@ export const PLAN_SUBCOMMANDS: readonly PlanSubcommandSpec[] = [
   { name: "help", aliases: ["?", "用法"], summary: "显示本页", usage: "" },
   { name: "status", aliases: ["st"], summary: "当前会话与绑定产物", usage: "" },
   { name: "list", aliases: ["ls"], summary: "列出 .pi/plans", usage: "" },
-  { name: "show", aliases: [], summary: "查看产物摘要（默认当前绑定）", usage: "[id]" },
-  { name: "todos", aliases: ["todo"], summary: "打开待办面板", usage: "[id]" },
+  { name: "show", aliases: [], summary: "查看产物摘要与待办（默认当前绑定）", usage: "[id]" },
   {
     name: "auto-cascade",
     aliases: ["cascade-auto", "yolo"],
-    summary: "开/关自动级联分发（回传后自动推进并再分发；危险）",
+    summary: "开/关自动级联分发（回传后自动推进并再分发）",
     usage: "on|off [--i-understand-auto-dispatch]",
   },
   {
     name: "approve",
     aliases: [],
-    summary: "备份批准分发（模式外须 id@rev）",
+    summary: "批准分发（规划模式外须 id@rev）",
     usage: "[id@rev]",
   },
   {
@@ -58,7 +56,7 @@ export const PLAN_SUBCOMMANDS: readonly PlanSubcommandSpec[] = [
  * 约定与官方 prompt-template 一致：`<>` 必填、`[]` 可选。
  */
 export const PLAN_COMMAND_ARGUMENT_HINT =
-  "[<任务>|status|list|show|todos|auto-cascade on|off|approve|unlock [on|off]|exit]";
+  "[<任务>|status|list|show|auto-cascade on|off|approve [id@rev]|unlock [on|off]|exit]";
 
 /**
  * 斜杠列表短说明（不含参数；参数走 argumentHint）。
@@ -80,7 +78,6 @@ export type PlanSlashIntent =
   | { kind: "status" }
   | { kind: "list" }
   | { kind: "show"; id?: string }
-  | { kind: "todos"; id?: string }
   | { kind: "auto-cascade"; mode: "on" | "off" | "invalid"; understandAutoDispatch: boolean }
   | { kind: "approve"; ref?: string }
   | { kind: "unlock"; mode: "on" | "off" | "toggle" }
@@ -127,8 +124,6 @@ export function parsePlanSlashArgs(args: string): PlanSlashIntent {
       return { kind: "list" };
     case "show":
       return { kind: "show", id: rest[0] };
-    case "todos":
-      return { kind: "todos", id: rest[0] };
     case "auto-cascade": {
       const modeRaw = (rest[0] ?? "").toLowerCase();
       if (modeRaw !== "on" && modeRaw !== "off") {
@@ -167,12 +162,11 @@ export function formatPlanHelp(): string {
     "exit ← off / quit",
     "list ← ls",
     "status ← st",
-    "todos ← todo",
     "auto-cascade ← cascade-auto / yolo",
   ].join(" · ");
 
   return [
-    "规划 — 编写（可多轮）→ Tasks 后 UI 批准（可选自动级联分发）→ 启动；已开则自动再批。/plan approve 为备份。",
+    "规划 — 编写（可多轮）→ Tasks 后 UI 批准（可选自动级联分发）→ 启动；已开则自动再批。规划模式外批准须 /plan approve <id@rev>。",
     "",
     "用法",
     body,

@@ -69,7 +69,7 @@ test("快照往返 activeRunId，缺省则不写", () => {
 test("选择框取消或旧「留在规划模式」文案仍 stay", () => {
   assert.equal(classifyDispatchChoice(undefined), "stay");
   assert.equal(classifyDispatchChoice("留在规划模式"), "stay");
-  assert.equal(classifyDispatchChoice("立即分发（本轮）"), "dispatch");
+  assert.equal(classifyDispatchChoice("立即分发（本轮）"), "stay");
   assert.equal(classifyDispatchChoice("级联（结果回传后继续规划并再弹批准）"), "stay");
   assert.equal(classifyDispatchChoice("修改计划"), "revise");
   assert.equal(classifyDispatchChoice(DISPATCH_AUTO_CASCADE), "auto-cascade");

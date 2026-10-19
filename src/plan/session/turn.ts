@@ -1,7 +1,7 @@
 /**
  * agent_end 回合引擎：完成 / 澄清 / 同步产物。
  * 每次 sync 出可批准产物后：默认有 UI 再弹批准选择框；自动级联分发开时自动再批（issuer yolo-auto）。
- * `/plan approve` 仅为无 UI / 模式外备份。自动级联分发 ≠ HEADLESS：无 UI 仍须 env。
+ * `/plan approve` 为无 UI / 规划模式外入口。自动级联分发 ≠ HEADLESS：无 UI 仍须 env。
  * [PLAN COMPLETE] = 结束规划阶段；[WORKFLOW COMPLETE] = 整段分发收工。
  *
  * plan 不另起运行时：批准只是把版本化产物交进管理器。
@@ -44,11 +44,21 @@ import {
 import { planClarifyRequiredPrompt, planRefinePrompt } from "../parse/prompts.js";
 import type { PlanSessionState } from "./persist.js";
 
-export const DISPATCH_NOW = "立即分发（本轮）"; // 兼容旧测试文案；有 UI 时不再展示
-export const DISPATCH_STAY = "留在规划模式"; // 选择框不再列出；取消或未知返回值仍按 stay 处理
 export const DISPATCH_REVISE = "修改计划";
 export const DISPATCH_AUTO_CASCADE =
   "自动级联分发（按待办继续规划并自动分发）";
+/** 旧选项文案，不列入 approveSelectOptions；classify 未知值（含本字串）一律 stay。测例用来断言缺席。 */
+export const DISPATCH_STAY = "留在规划模式";
+
+/** 批准框当前选项的唯一来源。摘要/注释不得另列一份，以免再出现「写了瘦身、框上还在」。 */
+export function approveSelectOptions(
+  artefact: PlanArtefact,
+  opts?: { lastFailedRunId?: string },
+): string[] {
+  const options = [approveLabelFor(artefact), DISPATCH_AUTO_CASCADE, DISPATCH_REVISE];
+  if (opts?.lastFailedRunId) options.splice(1, 0, DISPATCH_RESUME_LAST);
+  return options;
+}
 
 import {
   PLAN_HEADLESS_AUTO_DISPATCH_ENV,
@@ -56,14 +66,13 @@ import {
 } from "./headless.js";
 export { PLAN_HEADLESS_AUTO_DISPATCH_ENV, resolveHeadlessDispatchChoice };
 
-/** 选择框取消或未知返回值都留在规划模式。 */
+/** 选择框取消或未知/旧文案都留在规划模式。仅 APPROVE_PREFIX 与当前选项会分发。 */
 export function classifyDispatchChoice(
   choice: string | undefined,
 ): "dispatch" | "revise" | "stay" | "resume" | "auto-cascade" {
   if (!choice) return "stay";
   if (choice === DISPATCH_RESUME_LAST) return "resume";
   if (choice.startsWith(APPROVE_PREFIX)) return "dispatch";
-  if (choice === DISPATCH_NOW) return "dispatch"; // 无头/旧路径
   if (choice === DISPATCH_REVISE) return "revise";
   if (choice === DISPATCH_AUTO_CASCADE) return "auto-cascade";
   return "stay";
@@ -343,7 +352,7 @@ export function formatArtefactReadyNotify(
   opts?: { headless?: boolean },
 ): string {
   const ref = `${artefact.planId}@${artefact.rev}`;
-  const base = `产物已就绪 ${ref}（${artefact.path}）。备份：/plan approve ${ref}。`;
+  const base = `产物已就绪 ${ref}（${artefact.path}）。无 UI 或规划模式外：/plan approve ${ref}。`;
   if (opts?.headless) {
     return base + ` 无 UI 默认不分发；要自动批准，请设 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}=1。`;
   }
@@ -360,8 +369,8 @@ export interface ExplicitApproveDeps {
 
 /**
  * 批准选择框 + 分发。主路径：每次 Tasks/revise sync 后由 runPlanTurn 调用（自动级联分发关时）。
- * 备份：`/plan approve`（无 UI 或模式外）也走这里；无 UI 时直接按当前 rev 分发。
- * 选项：批准分发、自动级联分发（须确认后开启并分发本轮）、修改计划；无「先核对待办」「留在规划模式」。关掉框不分发。待办看 /plan show、status、todos 面板。
+ * `/plan approve`（无 UI 或模式外）也走这里；无 UI 时直接按当前 rev 分发。
+ * 选项只来自 approveSelectOptions；关掉框 / 未知文案不分发。待办看 /plan show、status。
  */
 export async function runExplicitApproveFlow(
   ctx: Pick<ExtensionContext, "ui" | "hasUI">,
@@ -419,8 +428,9 @@ export async function runExplicitApproveFlow(
 
   let choice: string | undefined;
   if (ctx.hasUI) {
-    const options = [approveLabelFor(artefact), DISPATCH_AUTO_CASCADE, DISPATCH_REVISE];
-    if (session.lastFailedRunId) options.splice(1, 0, DISPATCH_RESUME_LAST);
+    const options = approveSelectOptions(artefact, {
+      lastFailedRunId: session.lastFailedRunId,
+    });
     choice = await ctx.ui.select(
       `${formatApproveSummary(artefact)}\n\n钉住当前 rev；改完会再弹。`,
       options,

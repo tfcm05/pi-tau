@@ -4,7 +4,7 @@
 export const PLAN_HEADLESS_AUTO_DISPATCH_ENV = "PI_PLAN_HEADLESS_AUTO_DISPATCH";
 
 /**
- * 无交互 UI 时的分发策略。默认 stay，避免无头环境静默 DISPATCH_NOW。
+ * 无交互 UI 时的分发策略。默认 stay，避免无头环境静默批准。
  * 仅当 PI_PLAN_HEADLESS_AUTO_DISPATCH 为 1/true/yes/on 时才 dispatch。
  */
 export function resolveHeadlessDispatchChoice(
