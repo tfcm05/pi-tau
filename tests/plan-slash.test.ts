@@ -44,9 +44,7 @@ test("unlock / permission modes", () => {
   assert.deepEqual(parsePlanSlashArgs("PERMISSION ON"), { kind: "unlock", mode: "on" });
 });
 
-test("todos and auto-cascade subcommands", () => {
-  assert.deepEqual(parsePlanSlashArgs("todos"), { kind: "todos", id: undefined });
-  assert.deepEqual(parsePlanSlashArgs("todo demo"), { kind: "todos", id: "demo" });
+test("auto-cascade subcommands", () => {
   assert.deepEqual(parsePlanSlashArgs("auto-cascade off"), {
     kind: "auto-cascade",
     mode: "off",
@@ -88,12 +86,17 @@ test("non-reserved first word starts planning with the full task string", () => 
     kind: "start",
     task: "show-all routes",
   });
+  assert.deepEqual(parsePlanSlashArgs("todos"), { kind: "start", task: "todos" });
+  assert.deepEqual(parsePlanSlashArgs("todo demo"), { kind: "start", task: "todo demo" });
 });
 
 test("catalog is the single source for help rows", () => {
   const help = formatPlanHelp();
   assert.match(help, /规划 —/);
-  assert.match(help, /\/plan approve 为备份/);
+  assert.match(help, /规划模式外批准须 \/plan approve/);
+  assert.doesNotMatch(help, /为备份/);
+  assert.doesNotMatch(help, /\/plan todos/);
+  assert.doesNotMatch(help, /危险/);
   assert.match(help, /自动级联分发/);
   assert.doesNotMatch(help, /每次产物更新后/);
   assert.match(help, /\/plan <任务>/);
@@ -109,6 +112,8 @@ test("catalog is the single source for help rows", () => {
 
 test("slash list uses concise description + official argumentHint shape", () => {
   assert.match(PLAN_COMMAND_ARGUMENT_HINT, /unlock \[on\|off\]/);
+  assert.match(PLAN_COMMAND_ARGUMENT_HINT, /approve \[id@rev\]/);
+  assert.doesNotMatch(PLAN_COMMAND_ARGUMENT_HINT, /todos/);
   assert.match(PLAN_COMMAND_ARGUMENT_HINT, /<任务>/);
   assert.equal(PLAN_COMMAND_DESCRIPTION, "规划");
   assert.equal(planSlashListDescription(), `规划 ${PLAN_COMMAND_ARGUMENT_HINT}`);
@@ -121,6 +126,8 @@ test("reserved token helper matches aliases", () => {
   assert.equal(isPlanSubcommandToken("exit"), true);
   assert.equal(isPlanSubcommandToken("OFF"), true);
   assert.equal(isPlanSubcommandToken("审计"), false);
+  assert.equal(isPlanSubcommandToken("todos"), false);
+  assert.equal(isPlanSubcommandToken("todo"), false);
 });
 
 test("argument completions: empty prefix lists all canonical subcommands", () => {

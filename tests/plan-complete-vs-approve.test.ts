@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { parsePlanRefId, syncArtefactFromDispatchPlan } from "../src/plan/artefact/index.js";
+import { approveLabelFor, parsePlanRefId, syncArtefactFromDispatchPlan } from "../src/plan/artefact/index.js";
 import { registerPlanMode } from "../src/plan/session/register.js";
 import {
   runPlanTurn,
@@ -17,6 +17,7 @@ import {
   formatArtefactReadyNotify,
   DISPATCH_STAY,
   DISPATCH_AUTO_CASCADE,
+  DISPATCH_REVISE,
   runExplicitApproveFlow,
 } from "../src/plan/session/turn.js";
 import type { PlanSessionState } from "../src/plan/session/persist.js";
@@ -66,13 +67,12 @@ test("runPlanTurn: Tasks + [PLAN COMPLETE] stays in plan and offers approve UI",
         ui: {
           select: async (prompt: string, options: string[]) => {
             selects.push(prompt);
-            assert.ok(options.some((o) => o.startsWith("批准分发")), options.join("|"));
-            assert.ok(options.includes("修改计划"), options.join("|"));
-            assert.ok(options.includes(DISPATCH_AUTO_CASCADE), options.join("|"));
+            assert.match(options[0]!, /^批准分发 /);
+            assert.deepEqual(options.slice(1), [DISPATCH_AUTO_CASCADE, DISPATCH_REVISE]);
             assert.ok(!options.includes(DISPATCH_STAY), options.join("|"));
             assert.doesNotMatch(prompt, /待办：/);
             assert.doesNotMatch(prompt, /自动级联/);
-            return DISPATCH_STAY;
+            return undefined;
           },
           notify: () => {},
           setStatus: () => {},
@@ -120,7 +120,7 @@ test("runPlanTurn: each Tasks sync pops approve UI again after stay", async () =
       select: async (_p: string, options: string[]) => {
         selects.push(1);
         assert.ok(options.some((o) => o.startsWith("批准分发")));
-        return DISPATCH_STAY;
+        return undefined;
       },
       notify: () => {},
       setStatus: () => {},
@@ -224,14 +224,15 @@ test("runExplicitApproveFlow: hasUI shows approve select", async () => {
   }
 });
 
-test("formatArtefactReadyNotify is headless backup hint", () => {
+test("formatArtefactReadyNotify is headless approve hint", () => {
   const base = formatArtefactReadyNotify({
     planId: "demo",
     rev: 2,
     path: ".pi/plans/demo/plan.md",
   } as never);
   assert.match(base, /产物已就绪 demo@2/);
-  assert.match(base, /备份：/);
+  assert.match(base, /无 UI 或规划模式外/);
+  assert.doesNotMatch(base, /备份：/);
   assert.match(base, /\/plan approve/);
   assert.doesNotMatch(base, /要自动批准/);
 
@@ -260,7 +261,7 @@ test("runPlanTurn: [PLAN COMPLETE] alone exits plan mode", async () => {
     { messages: [assistantText("[PLAN COMPLETE]")] } as never,
     {
       hasUI: true,
-      ui: { select: async () => DISPATCH_STAY, notify: () => {}, setStatus: () => {} },
+      ui: { select: async () => undefined, notify: () => {}, setStatus: () => {} },
     } as unknown as ExtensionContext,
     {
       pi: { sendMessage: () => {} } as unknown as ExtensionAPI,
@@ -291,7 +292,7 @@ test("runPlanTurn: [WORKFLOW COMPLETE] alone exits with workflow message", async
     { messages: [assistantText("[WORKFLOW COMPLETE]")] } as never,
     {
       hasUI: true,
-      ui: { select: async () => DISPATCH_STAY, notify: () => {}, setStatus: () => {} },
+      ui: { select: async () => undefined, notify: () => {}, setStatus: () => {} },
     } as unknown as ExtensionContext,
     {
       pi: { sendMessage: () => {} } as unknown as ExtensionAPI,
@@ -410,7 +411,7 @@ test("default re-prompt: cascade field ignored; still pops approve UI (no silent
           select: async (_p: string, options: string[]) => {
             selects.push(1);
             assert.ok(options.some((o) => o.startsWith("批准分发")));
-            return DISPATCH_STAY;
+            return undefined;
           },
           notify: () => {},
           setStatus: () => {},
@@ -476,8 +477,11 @@ test("approve select has auto-cascade, no 核对待办/留在规划; 批准分�
           hasUI: true,
           ui: {
             select: async (prompt: string, options: string[]) => {
-              assert.ok(options.includes(DISPATCH_AUTO_CASCADE), options.join("|"));
-              assert.ok(!options.some((o) => /核对待办/.test(o)), options.join("|"));
+              assert.deepEqual(options, [
+                approveLabelFor(art),
+                DISPATCH_AUTO_CASCADE,
+                DISPATCH_REVISE,
+              ]);
               assert.ok(!options.includes(DISPATCH_STAY), options.join("|"));
               assert.doesNotMatch(prompt, /待办：/);
               assert.doesNotMatch(prompt, /自动级联/);
@@ -539,7 +543,7 @@ test("MF2: sync failure with COMPLETE stays in plan (no exit)", async () => {
       {
         hasUI: true,
         ui: {
-          select: async () => DISPATCH_STAY,
+          select: async () => undefined,
           notify: () => {},
           setStatus: () => {},
         },
@@ -582,7 +586,7 @@ test("MF3: active run blocks further approve UI dispatch path", async () => {
         ui: {
           select: async () => {
             selects.push(1);
-            return DISPATCH_STAY;
+            return undefined;
           },
           notify: (m: string) => notices.push(m),
           setStatus: () => {},
@@ -741,7 +745,7 @@ test("legacy cascade + headless without env: no silent auto-approve", async () =
       {
         hasUI: false,
         ui: {
-          select: async () => DISPATCH_STAY,
+          select: async () => undefined,
           notify: (m: string) => notices.push(m),
           setStatus: () => {},
         },

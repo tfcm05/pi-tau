@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import {
   approveLabelFor,
   formatApproveSummary,
+  formatTodosStatusLine,
   formatPlanArtefact,
   matchesApprovedRef,
   materializePlan,
@@ -17,6 +18,7 @@ import {
   workflowScriptRelativePath,
   writeWorkflowScript,
 } from "../src/plan/artefact/index.js";
+import { todosRelativePath } from "../src/plan/todos/index.js";
 import type { DispatchPlan } from "../src/plan/parse/parse.js";
 import { isPlanningArtefactPath } from "../src/plan/policy/write.js";
 import { sha256Text } from "../src/policy/index.js";
@@ -158,6 +160,58 @@ test("批准文案必须钉住当前 planId@rev", () => {
   assert.match(summary, /计划 x@2/);
   assert.doesNotMatch(summary, /待办/);
   assert.doesNotMatch(summary, /自动级联/);
+});
+
+test("/plan show 待办块含清单与自动级联；损坏 fail-closed", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "plan-show-todos-"));
+  try {
+    const doc = {
+      planId: "x",
+      rev: 2,
+      task: "t",
+      createdAt: "",
+      updatedAt: "",
+      budget: {},
+      phases: [],
+      design: "",
+      files: [],
+      tasks: [{ description: "a" }],
+      agentsNote: "",
+      scriptTemplate: "plan",
+      path: ".pi/plans/x/plan.md",
+    };
+    assert.equal(formatTodosStatusLine(doc), "待办：无");
+    assert.equal(formatTodosStatusLine(doc, cwd), "待办：无");
+
+    const abs = join(cwd, todosRelativePath("x"));
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(
+      abs,
+      `${JSON.stringify({
+        v: 2,
+        planId: "x",
+        revAtSync: 1,
+        items: [
+          { id: "a", text: "写测试", done: true },
+          { id: "b", text: "改 slash", done: false },
+        ],
+        currentIndex: 1,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        yolo: true,
+      }, null, 2)}\n`,
+      "utf8",
+    );
+    const block = formatTodosStatusLine(doc, cwd);
+    assert.match(block, /待办：1\/2 已勾选，尚余 1 项（待办相对契约落后）/);
+    assert.match(block, /自动级联分发：开/);
+    assert.match(block, /✓ 写测试/);
+    assert.match(block, /○ 改 slash ←/);
+
+    writeFileSync(abs, "{not json", "utf8");
+    assert.equal(formatTodosStatusLine(doc, cwd), "待办：不可用");
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
 });
 
 

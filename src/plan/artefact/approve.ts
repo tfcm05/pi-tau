@@ -5,7 +5,6 @@ import type { PlanArtefact } from "./types.js";
 import {
   formatTodosChecklistFromState,
   loadTodos,
-  TodosStoreError,
   type PlanTodoState,
 } from "../todos/index.js";
 
@@ -27,17 +26,7 @@ export function matchesApprovedRef(
   return ref.planId === doc.planId && ref.rev === doc.rev;
 }
 
-function tryLoadTodos(cwd: string | undefined, planId: string): PlanTodoState | null {
-  if (!cwd) return null;
-  try {
-    return loadTodos(cwd, planId);
-  } catch (error) {
-    if (error instanceof TodosStoreError) return null;
-    return null;
-  }
-}
-
-/** 批准框摘要（不含待办、自动级联；那些看 `/plan show`、status、todos 面板）。 */
+/** 批准框摘要（不含待办、自动级联；那些看 `/plan show`、status）。 */
 export function formatApproveSummary(doc: PlanArtefact): string {
   const files =
     doc.files.length === 0
@@ -59,18 +48,22 @@ export function formatApproveSummary(doc: PlanArtefact): string {
   ].join("\n");
 }
 
-/** `/plan show` 的待办一行（不含自动级联；status / todos 面板已有）。 */
+/** `/plan show` 的待办块（摘要 + 清单）。 */
 export function formatTodosStatusLine(doc: PlanArtefact, cwd?: string): string {
-  const todos = tryLoadTodos(cwd, doc.planId);
-  if (!todos || todos.items.length === 0) return "待办：无";
+  if (!cwd) return "待办：无";
+  let todos: PlanTodoState;
+  try {
+    todos = loadTodos(cwd, doc.planId);
+  } catch {
+    return "待办：不可用";
+  }
+  if (todos.items.length === 0) return "待办：无";
   const open = todos.items.filter((t) => !t.done).length;
   const done = todos.items.filter((t) => t.done).length;
   const lag = todos.revAtSync !== doc.rev ? "（待办相对契约落后）" : "";
-  return `待办：${done}/${todos.items.length} 已勾选，尚余 ${open} 项${lag}`;
-}
-
-export function formatTodosChecklist(doc: PlanArtefact, cwd?: string): string {
-  const todos = tryLoadTodos(cwd, doc.planId);
-  if (!todos) return "（待办不可用）";
-  return formatTodosChecklistFromState(todos);
+  const yolo = todos.yolo ? "自动级联分发：开" : "自动级联分发：关";
+  return [
+    `待办：${done}/${todos.items.length} 已勾选，尚余 ${open} 项${lag} · ${yolo}`,
+    formatTodosChecklistFromState(todos),
+  ].join("\n");
 }

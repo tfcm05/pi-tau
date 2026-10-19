@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
+  approveLabelFor,
+  DISPATCH_RESUME_LAST,
   formatPlanArtefact,
   listPlanArtefacts,
   listPlanArtefactsDetailed,
@@ -19,8 +21,10 @@ import {
 import {
   canYoloAutoDispatch,
   classifyDispatchChoice,
+  approveSelectOptions,
   DISPATCH_STAY,
   DISPATCH_AUTO_CASCADE,
+  DISPATCH_REVISE,
   runExplicitApproveFlow,
   runPlanTurn,
 } from "../src/plan/session/turn.js";
@@ -174,6 +178,7 @@ test("批准 select 无核对待办/留在规划；含批准/自动级联分发/
       planId: artefact.planId,
       planPath: artefact.path,
       planRev: artefact.rev,
+      lastFailedRunId: "run-fail",
     };
     let seen: string[] | undefined;
     await runExplicitApproveFlow(
@@ -185,7 +190,7 @@ test("批准 select 无核对待办/留在规划；含批准/自动级联分发/
             assert.doesNotMatch(prompt, /待办：/);
             assert.doesNotMatch(prompt, /自动级联/);
             assert.doesNotMatch(prompt, /留在规划/);
-            return DISPATCH_STAY;
+            return undefined;
           },
           editor: async () => undefined,
         } as any,
@@ -201,12 +206,21 @@ test("批准 select 无核对待办/留在规划；含批准/自动级联分发/
         persistSession: () => {},
       },
     );
-    assert.ok(seen);
-    assert.ok(seen!.some((o) => o.startsWith("批准分发")));
-    assert.ok(!seen!.includes(DISPATCH_STAY), seen!.join("|"));
-    assert.ok(seen!.includes("修改计划"));
-    assert.ok(seen!.includes(DISPATCH_AUTO_CASCADE), seen!.join("|"));
-    assert.ok(!seen!.some((o) => /核对待办/.test(o)), seen!.join("|"));
+    assert.deepEqual(seen, [
+      approveLabelFor(artefact),
+      DISPATCH_RESUME_LAST,
+      DISPATCH_AUTO_CASCADE,
+      DISPATCH_REVISE,
+    ]);
+    assert.deepEqual(approveSelectOptions(artefact, { lastFailedRunId: "run-fail" }), seen);
+    for (const dead of [
+      DISPATCH_STAY,
+      "立即分发（本轮）",
+      "先核对待办",
+      "级联（结果回传后继续规划并再弹批准）",
+    ]) {
+      assert.ok(!seen!.includes(dead), dead);
+    }
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
@@ -608,7 +622,7 @@ test("AC3：经确认 yolo 开 + 有 UI + Tasks sync → 1× dispatch（不弹 s
             notify: () => {},
             select: async () => {
               selects.push(1);
-              return DISPATCH_STAY;
+              return undefined;
             },
             setStatus: () => {},
             editor: async () => "",
@@ -673,7 +687,7 @@ test("AC5：yolo 开 + 无 UI + 无 HEADLESS → 不自动批", async () => {
       { messages: [assistantText("Design: d\n\nTasks:\n1. 一步\n\nScript: plan")] } as never,
       {
         hasUI: false,
-        ui: { notify: (m: string) => notices.push(m), select: async () => DISPATCH_STAY, setStatus: () => {} },
+        ui: { notify: (m: string) => notices.push(m), select: async () => undefined, setStatus: () => {} },
       } as unknown as ExtensionContext,
       {
         pi: { sendMessage: () => {} } as unknown as ExtensionAPI,
@@ -780,7 +794,7 @@ test("R-MF1：yolo_legacy_true_cleared_on_upgrade_no_auto_dispatch", async () =>
             notify: (m: string) => notices.push(m),
             select: async () => {
               selects.push(1);
-              return DISPATCH_STAY;
+              return undefined;
             },
             setStatus: () => {},
             editor: async () => "",
@@ -933,7 +947,7 @@ test("旧 cascade=true 不升级为 yolo；仍弹 select", async () => {
         ui: {
           select: async () => {
             selects.push(1);
-            return DISPATCH_STAY;
+            return undefined;
           },
           notify: () => {},
           setStatus: () => {},
@@ -1000,7 +1014,7 @@ test("N1：自动级联分发 materialize 失败 → 有 UI 弹回 select", asyn
           notify: (m: string) => notices.push(m),
           select: async () => {
             selects.push(1);
-            return DISPATCH_STAY;
+            return undefined;
           },
           setStatus: () => {},
           editor: async () => "",

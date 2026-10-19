@@ -48,7 +48,6 @@ export {
   approveLabelFor,
   formatApproveSummary,
   formatTodosStatusLine,
-  formatTodosChecklist,
   matchesApprovedRef,
 } from "./approve.js";
 export {

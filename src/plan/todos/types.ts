@@ -42,6 +42,6 @@ export const YOLO_ENABLE_CONFIRM_TITLE = "开启自动级联分发";
 export const YOLO_ENABLE_CONFIRM_PHRASE =
   "将跳过批准框，在后续 Tasks sync 时自动 materialize 并 start";
 
-export const YOLO_ENABLE_CONFIRM_BODY = `${YOLO_ENABLE_CONFIRM_PHRASE}。危险；可随时用面板或 /plan auto-cascade off 关闭。`;
+export const YOLO_ENABLE_CONFIRM_BODY = `${YOLO_ENABLE_CONFIRM_PHRASE}。可随时 /plan auto-cascade off 关闭。`;
 
 export const YOLO_HEADLESS_FLAG = "--i-understand-auto-dispatch";

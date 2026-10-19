@@ -21,7 +21,6 @@ import {
   clearYolo,
   loadTodosWithMeta,
   setYolo,
-  showTodosPanel,
   YOLO_ENABLE_CONFIRM_BODY,
   YOLO_ENABLE_CONFIRM_TITLE,
   YOLO_HEADLESS_FLAG,
@@ -55,7 +54,7 @@ export interface PlanModeOptions {
 
 // 计划会话：编写 与 批准分发 分阶段。/plan <任务> 进入，子命令见 slash.ts；
 // 每次 Tasks/revise sync 后有 UI 再弹批准框（主路径；批准 / 自动级联分发 / 修改；关掉框不分发）。
-// /plan approve 仅为备份。 [PLAN COMPLETE]=结束规划阶段；[WORKFLOW COMPLETE]=整段收工（均须无待批 Tasks）。
+// /plan approve 为无 UI / 规划模式外入口。 [PLAN COMPLETE]=结束规划阶段；[WORKFLOW COMPLETE]=整段收工（均须无待批 Tasks）。
 // 状态经 plan-session custom entry 持久化，session_start 时恢复。
 type PlanSession = PlanSessionState;
 
@@ -331,7 +330,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
       return;
     }
 
-    // 模式内备份：可无 ref（用绑定）或显式 id@rev。
+    // 模式内：可无 ref（用绑定）或显式 id@rev。
     let doc = undefined as ReturnType<typeof loadPlanArtefact>;
     if (refArg) {
       const parsed = parsePlanRefId(refArg);
@@ -433,19 +432,6 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
             const doc = loadPlanArtefact(getCwd(), id);
             if (!doc) return ctx.ui.notify(`找不到计划 ${id}`, "warning");
             await printPlan(`${formatApproveSummary(doc)}\n${formatTodosStatusLine(doc, getCwd())}\n\n${formatPlanUsageLine()}`);
-            return;
-          }
-          case "todos": {
-            const id = intent.id || session?.planId;
-            if (!id) {
-              ctx.ui.notify("请指定计划 id，或先绑定产物后再 /plan todos。", "warning");
-              return;
-            }
-            const uiPresent =
-              typeof (ctx as { hasUI?: boolean }).hasUI === "boolean"
-                ? Boolean((ctx as { hasUI?: boolean }).hasUI)
-                : true;
-            await showTodosPanel(ctx.ui, getCwd(), id, uiPresent);
             return;
           }
           case "auto-cascade": {
