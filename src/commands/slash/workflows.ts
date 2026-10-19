@@ -1,6 +1,8 @@
 /**
- * `/workflows` 斜杠命令：列出、查看和控制后台 workflow 运行。
- * 与扩展里唯一的 WorkflowManager 共用，后台运行可在这里查看和操作。
+ * `/workflows` 斜杠命令：执行与运维层——列出、查看和控制已有 workflow 运行；
+ * save / 按名跑走 saved 路径；`run <planId[@rev]>` 重跑已批准的 plan 脚本。
+ * 新开编排请用 `/plan`（不提供内联开跑旁路）。
+ * 与扩展里唯一的 WorkflowManager 共用。
  */
 
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
@@ -27,6 +29,8 @@ import {
 import { listDockerSandboxContainers, pruneDockerSandboxContainers } from "../../policy/docker-diagnose.js";
 import { findOrphanCapsuleIds } from "../../policy/capsule.js";
 import { capsulesDir } from "../../policy/paths.js";
+import { parseRunRef, resolveApprovedPlan } from "../../plan/artefact/index.js";
+import { startPlanDispatch } from "../../plan/session/dispatch.js";
 
 const STATUS_ICON: Record<string, string> = {
   pending: "·",
@@ -38,7 +42,7 @@ const STATUS_ICON: Record<string, string> = {
 };
 
 const USAGE =
-  "用法：/workflows [list] | status <id> | watch <id> | stop <id> | pause <id> | resume <id> | rerun <id> <callId|checkpoint:<id>> | rerun-failed <id> | reset-checkpoint <id> <checkpointId> | signal <id> <name> [json] | rm <id> | save <name> [runId] | docker-sandboxes [prune] | capsules";
+  "用法：/workflows [list] | status <id> | watch <id> | stop <id> | pause <id> | resume <id> | rerun <id> <callId|checkpoint:<id>> | rerun-failed <id> | reset-checkpoint <id> <checkpointId> | signal <id> <name> [json] | rm <id> | save <name> [runId] | run <planId[@rev]> | docker-sandboxes [prune] | capsules";
 
 
 function summarizeRun(run: PersistedRunState): string {
@@ -157,7 +161,7 @@ export function registerWorkflowCommands(
 
   pi.registerCommand("workflows", {
     description:
-      "管理工作流运行：无参数打开导航器；status/stop/pause/resume/rerun-failed <id>｜reset-checkpoint <id> <checkpointId>｜rm <id>｜save <name> [runId]｜docker-sandboxes [prune]（列表只读；prune 需确认）｜capsules",
+      "执行与运维层：无参数打开导航器；管控已有 run（status/stop/pause/resume/rerun/rerun-failed/reset-checkpoint/signal/rm）；save 入库；run <planId[@rev]> 重跑已批准的 plan 脚本；按名跑见 saved 斜杠。新开编排请用 /plan。docker-sandboxes [prune]｜capsules",
     async handler(args: string, ctx: ExtensionCommandContext) {
       const manager = getManager();
       const parts = args.trim().split(/\s+/).filter(Boolean);
@@ -185,7 +189,7 @@ export function registerWorkflowCommands(
           }
           const runs = manager.listRuns();
           if (!runs.length) {
-            await print("还没有 workflow 运行。可用 /deep-research、/plan 批准后的分发，或 workflow 工具（background: true）启动。");
+            await print("还没有 workflow 运行。请用 /plan 编写并批准后分发（已批准的可 /workflows run <planId>），或先 /workflows save 再按名启动；也可用已有 saved 斜杠或 /deep-research。");
             return;
           }
           await print(["workflow 运行：", ...runs.map(summarizeRun), "", USAGE].join("\n"));
@@ -464,6 +468,51 @@ export function registerWorkflowCommands(
           return;
         }
 
+        case "run": {
+          const ref = parseRunRef(id);
+          if (!ref || parts.length > 2) {
+            ctx.ui.notify("用法：/workflows run <planId[@rev]>（重跑已批准的 plan 脚本）", "warning");
+            return;
+          }
+          const approved = resolveApprovedPlan(getCwd(), ref, capsulesDir(getCwd()));
+          if (!approved.ok) {
+            ctx.ui.notify(`拒绝运行：${approved.reason}`, "warning");
+            return;
+          }
+          // 与批准分发同一条；issuer 沿用批准记录；把批准哈希钉进 pin，落成后再核一次。
+          await startPlanDispatch(
+            {
+              getManager,
+              getCwd,
+              getStorage,
+              persistSession: () => {
+                /* 瞬时会话：不落 plan-session */
+              },
+            },
+            ctx,
+            {
+              task: approved.doc.task || approved.doc.planId,
+              cascade: false,
+              round: 0,
+              allowPermission: false,
+              clarified: true,
+              planId: approved.doc.planId,
+              planPath: approved.doc.path,
+              planRev: approved.doc.rev,
+            },
+            approved.doc,
+            {
+              issuer: approved.capsule.issuer,
+              notice: "rerun",
+              pin: {
+                contentSha256: approved.capsule.planRef.contentSha256,
+                scriptSha256: approved.capsule.script.scriptSha256,
+              },
+            },
+          );
+          return;
+        }
+
         case "docker-sandboxes": {
           // 默认只读；`prune` 须 ui.confirm，无 UI → fail-closed
           if (id === "prune") {
@@ -521,10 +570,11 @@ export function registerWorkflowCommands(
         case "capsules": {
           // 只读 orphan 发现；文案勿暗示可删
           const runs = manager.listRuns().slice(0, 300);
-          const report = findOrphanCapsuleIds({ capsulesDir: capsulesDir(), recentRuns: runs });
+          const dir = capsulesDir(getCwd());
+          const report = findOrphanCapsuleIds({ capsulesDir: dir, recentRuns: runs });
           const lines: string[] = [
             "Capsule 文件一览（只读；orphan = 近 300 条 run 的 args.capsuleId 未引用，不是可删；本命令无删除）",
-            `目录：${capsulesDir()}`,
+            `目录：${dir}`,
             `合计 ${report.rows.length} · 未引用 ${report.orphans.length} · 损坏/无法解析 ${report.corrupt} · 近 300 已引用 ${report.referenced.size}`,
             "",
             "id	未引用	解析	bytes	mtime",

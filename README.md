@@ -8,11 +8,13 @@
 /plan 审计 src/routes/ 下所有路由，找出缺失鉴权检查的路由
 ```
 
-`/plan` 是工作流的**编写与批准前端**，不是另一套运行时。复杂任务会先澄清（`[PLAN ASK]` / `[PLAN CHOOSE]`）；随后把设计、待办、文件引用和分发草稿落到 `.pi/plans/<planId>.md`，并写出可审脚本 `.pi/plans/<planId>.workflow.js`。你按 **planId@rev** 批准后（可先改磁盘上的脚本），扩展优先用该脚本 **materialize** 成 saved 工作流 `plan--<planId>`（可带 tokenBudget / costBudget / maxAgents / phases），再交给同一个 `WorkflowManager` 启动——和 `/workflows`、后台 `workflow` 工具走同一条链。运行记录里能看到 `plan id@rev`；失败可用「重跑上一轮」或 `/workflows resume`（journal 重放）。
+`/plan` 是工作流的**编写与批准前端**，不是另一套运行时。复杂任务会先澄清（`[PLAN ASK]` / `[PLAN CHOOSE]`）；随后把设计、文件引用和分发草稿落到 `.pi/plans/<planId>/plan.md`，并写出可审脚本 `.pi/plans/<planId>/workflow.js`；进度在待办面板 / `todos.json`（勿提交）。你按 **planId@rev** 批准后（可先改磁盘上的脚本），扩展优先用该脚本 **materialize** 成 saved 工作流 `plan--<planId>`（可带 tokenBudget / costBudget / maxAgents / phases），再交给同一个 `WorkflowManager` 启动——和 `/workflows`、后台 `workflow` 工具走同一条链。运行记录里能看到 `plan id@rev`；失败可用「重跑上一轮」或 `/workflows resume`（journal 重放）。
 
-主会话只允许写规划产物（agentType、saved 脚本、`.pi/plans`）；源码改动由分发后的子代理完成。多轮级联仍留在规划模式内，直到 `[PLAN COMPLETE]`。
+主会话只允许写规划产物（agentType、saved 脚本、`.pi/plans`）；源码改动由分发后的子代理完成。多轮续跑仍留在规划模式内；`[PLAN COMPLETE]` 结束规划阶段，整段收工用 `[WORKFLOW COMPLETE]`。
 
-进入用 `/plan <任务>`；直接敲 `/plan` 看子命令（`status` / `list` / `show` / `approve` / `unlock` / `exit`）。`unlock` 仅放开**规划主会话**的 bash/写入限制（不传给分发子代理）。正文里出现 plan 不会进入。`/deep-research` 与 `workflow` 工具是另外的入口。
+进入用 `/plan <任务>`；直接敲 `/plan` 看子命令（`status` / `list` / `show` / `approve` / `unlock` / `exit`）。`unlock` 仅放开**规划主会话**的 bash/写入限制（不传给分发子代理）。正文里出现 plan 不会进入。
+
+**三层：** `/plan` 负责编写与修改；`workflow` 是执行层（批准后单次分发，以及 resume 等运维）；`saved` 是独立按名路径（`/workflows save`、按名斜杠、builtin）。有 UI 时不可经 `workflow` tool 内联 `script` 直跑——先 `/plan` 批准，或先 save 再按名。`/workflows` 只管执行与运维（含 `/workflows run <planId[@rev]>` 重跑已批准的 plan 脚本），新开编排用 `/plan`。`/deep-research` 仍是 builtin 斜杠。
 
 ## 工作原理
 
@@ -54,7 +56,8 @@ return await agent(
 - **并行编排**——一次脚本最多同时扇出 16 个、全程累计 1000 个子代理。
 - **按 agent 路由模型**——用 `small`、`medium` 或 `big` 档位，或指定确切的 provider/model 与思考层级。
 - **带日志的恢复（Journaled resume）**——中断后重放已完成的 agent，无需重跑、也无需再花它们的 token（前提是 journal 侧文件完整，即 `journalStatus: complete`）。侧文件写入失败会记进运行日志并标 `journalFragile`，恢复时按 `partial` 重跑缺口。编排器还能用**编辑过的脚本**恢复（`resumeFromRunId`）。缺省 `resumeMode` 是 `prefix`：未改动的 `agent()` 调用从缓存重放，第一个改过、新加或没跑完的调用之后全部重跑。`replay-completed` 多一件事：同一次 `parallel()` / `pipeline()` 里已经做完的调用可以跨过没跑完的缺口；改过的调用仍会让它后面全部重跑。
-- **Git worktree 隔离**——用 `isolation: "worktree"` 让并行 agent 在一次性分支上安全编辑。创建失败会带 `reason` 抛错，不会悄悄共用主工作目录。`keepWorktree` 默认 `true`（留给后续合并）；设为 `false` 则在调用结束后删除。残留树可在 `/workflows` 导航器按 **`w`** 打开清理面板：默认全保留；只有运行日志或持久化清单（`worktrees[]`）能对上的树可勾选删除；单靠目录名前缀猜的只展示不可删。删除遵守密封规则（拒 symlink 密封根；只删严格子目录；禁删密封根自身）。**业务仓建议**在 `.gitignore` 加入 `.pi/worktrees/`（worktree 检出树大，易被 `git add -A` 误加）；勿用同一规则忽略 `.pi/plans`（人审产物）。
+- **Git worktree 隔离**——用 `isolation: "worktree"` 让并行 agent 在一次性分支上安全编辑。创建失败会带 `reason` 抛错，不会悄悄共用主工作目录。`keepWorktree` 默认 `true`（留给后续合并）；设为 `false` 则在调用结束后删除。残留树可在 `/workflows` 导航器按 **`w`** 打开清理面板：默认全保留；只有运行日志或持久化清单（`worktrees[]`）能对上的树可勾选删除；单靠目录名前缀猜的只展示不可删。删除遵守密封规则（拒 symlink 密封根；只删严格子目录；禁删密封根自身）。**业务仓建议**在 `.gitignore` 加入 `.pi/worktrees/`（worktree 检出树大，易被 `git add -A` 误加）。
+- **规划产物**：勿整体 ignore `.pi/plans`（人审）；建议忽略运行态 `**/.pi/plans/**/todos.json`。
 - **用量可量化**——报告每个子代理会话的真实 token 与费用；只在需要时添加 run/phase/agent 预算。
 - **后台运行可见**——从进度面板或 `/workflows` 导航器查看阶段、agent、模型、fresh/缓存 token、费用和实时 tok/s。
 - **质量模式**——用 `verify()`、`judgePanel()`、`loopUntilDry()` 和 `completenessCheck()` 组合，而不用自己重建评审循环。
@@ -69,7 +72,7 @@ flowchart TD
     EXT["pi-extension.ts<br/>扩展入口（注册工具/命令）"] --> CMD["commands/<br/>斜杠命令 · workflow 工具"]
     CMD --> MGR["manager/<br/>运行生命周期：启动/暂停/恢复/事件"]
     CMD --> UI["ui/<br/>进度面板 · 导航器 · 结果投递"]
-    PLAN["plan/<br/>/plan 规划分发（旁路）"] --> MGR
+    PLAN["plan/<br/>/plan 规划（旁路）"] --> MGR
     MGR --> WF["workflow/<br/>脚本解析 + vm 沙箱执行器"]
     WF --> AG["agents/<br/>子代理执行单元"]
     UI -.读取状态.-> MGR
@@ -83,7 +86,7 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    A["workflow 工具<br/>（script / saved 名 / 内置名）"] --> B["parseWorkflowScript<br/>静态解析 meta 与调用"]
+    A["workflow 执行层<br/>（name / resume；内联仅无头）"] --> B["parseWorkflowScript<br/>静态解析 meta 与调用"]
     B --> M["WorkflowManager<br/>生命周期 · 预算 · 租约 · 暂停/恢复"]
     M --> C["runWorkflow<br/>vm 沙箱"]
     C -->|"agent()"| E["WorkflowAgent<br/>隔离子会话 + 模型路由"]
@@ -105,7 +108,7 @@ flowchart LR
 | 库 API | `src/index.ts` 汇总导出 | 执行（`parseWorkflowScript` / `runWorkflow`）、运行管理（`WorkflowManager`）、持久化（`createRunPersistence` / settings / saved / paths）、模型路由（tier / spec / pre-spawn）、UI（display / navigator / panel）、规划模式（`registerPlanMode` 等）、能力契约（`WORKFLOW_CAPABILITY_CONTRACT`）。**未导出的文件视为内部实现** |
 | 生命周期事件 | `pi.events` 订阅 `workflow:lifecycle` | `started` / `resumed` / `paused` / `completed` / `failed` / `stopped` |
 | 设置文件 | 三档叠加（后者胜出） | 全局默认 `~/.pi/workflows/settings.json` → 仓内 `<cwd>/.pi/workflows/settings.json` → 项目 `~/.pi/workflows/projects/<slug>-<hash>/settings.json`；模型档位 `model-tiers.json`（全局 + 项目两档）。`PI_CODING_AGENT_DIR` 非空时，`~/.pi/workflows` 改为该配置目录下的 `workflows/`，仓内路径不变。项目键见下文 |
-| 运行存储 | `~/.pi/workflows/projects/<slug>-<hash>/` | 版本化运行记录（头 + 增量事件日志）、journal 侧文件、锁、项目级 saved；仓库之外，已结束运行每项目保留最近 300 条。`<slug>` 是工作目录 basename（小写，非 `[a-z0-9._-]` 折成 `-`，最长 48），`<hash>` 是绝对路径 sha256 的前 12 位。用户级 saved 在 `~/.pi/workflows/saved/`。落盘约定见 [`src/infra/persistence/README.md`](./src/infra/persistence/README.md) |
+| 运行存储 | `~/.pi/workflows/projects/<slug>-<hash>/` | 版本化运行记录（头 + 增量事件日志）、journal 侧文件、锁、项目级 saved 与 capsules；仓库之外，已结束运行每项目保留最近 300 条。`<slug>` 是工作目录 basename（小写，非 `[a-z0-9._-]` 折成 `-`，最长 48），`<hash>` 是绝对路径 sha256 的前 12 位。用户级 saved 在 `~/.pi/workflows/saved/`。旧的全局 `~/.pi/workflows/capsules` 不再读。落盘约定见 [`src/infra/persistence/README.md`](./src/infra/persistence/README.md) |
 | 脚本侧接口 | 沙箱全局函数 | `agent()` / `parallel()` / `phase()` / `verify()` 等，完整签名见下文「支持的工作流能力」 |
 
 ## 支持的工作流能力
@@ -161,9 +164,9 @@ flowchart LR
 - **`deep-research`**——`{ question, angles?, minSupport? }`：用交叉核验的网络来源研究一个问题。研究 agent 会带上两个真正能联网的工具——`web_search`（Bing 检索，`count` 默认 6、最多 10 条）和 `web_fetch`（抓取 URL、剥掉 HTML 返回正文，默认截断到 6000 字符）。它们尽力把请求做好，同时也守住边界：只允许公网 `http`/`https`（私网、环回、链路本地一概拒绝），重定向最多跟 5 跳且每跳复查，响应体最多 2MB，单次请求超时 15 秒。
 - **`plan`**——「主会话规划、工作流执行」的执行层：`{ tasks: [...], context? }` 把已规划好的任务并行扇出，返回逐任务 ledger。
 
-`/plan <任务>` 是同一概念的交互入口：它为一个任务进入规划模式（参照官方 plan-mode 示例改造，适配分发）——会话可自由读取和搜索代码库，但写入被限制为规划产物（agentType 定义和 saved 工作流脚本）；shell 默认只读白名单（`curl`/`wget` 仅允许公网 `http`/`https` 字面目标）。每轮先输出一份 `Design:` 文档——规划者写明整体方案、带理由的关键决策和约束——随后是 `Tasks:` / `Agents:` / `Script:` 计划；所有分段都被自动提取，设计文档作为共享上下文传给每个被分发的 agent。在敲定计划之前，规划者还能与你交互：`[PLAN CHOOSE]` 请求会弹出选择面板，供你在候选方案（含推荐）间选择；`[PLAN ASK]` 请求会弹出输入框用于澄清——你的回答会被回传（`plan-mode-answer`），规划继续。有 UI 时 pi 会询问是否分发；**无 UI 默认留在规划模式**，只有设置 `PI_PLAN_HEADLESS_AUTO_DISPATCH=1` 才自动分发。分发后规划模式保持激活：回传的结果驱动下一轮，直到 `[PLAN COMPLETE]` 或 `/plan exit`。`/plan unlock`（别名 `permission`）放开**规划主会话**的 bash/写入限制（resume 后会清掉，不会跨会话静默保持；**不**传给分发子代理的 TaskPolicy）。菜单还能开启**自动级联**；也可 `/plan approve [id@rev]` 从斜杠批准。
+`/plan <任务>` 是同一概念的交互入口：它为一个任务进入规划模式（参照官方 plan-mode 示例改造，适配分发）——会话可自由读取和搜索代码库，但写入被限制为规划产物（agentType 定义和 saved 工作流脚本）；shell 默认只读白名单（`curl`/`wget` 仅允许公网 `http`/`https` 字面目标）。每轮先输出一份 `Design:` 文档——规划者写明整体方案、带理由的关键决策和约束——随后是 `Tasks:` / `Agents:` / `Script:` 计划；所有分段都被自动提取，设计文档作为共享上下文传给每个被分发的 agent。在敲定计划之前，规划者还能与你交互：`[PLAN CHOOSE]` 请求会弹出选择面板，供你在候选方案（含推荐）间选择；`[PLAN ASK]` 请求会弹出输入框用于澄清——你的回答会被回传（`plan-mode-answer`），规划继续。有 UI 时 pi 会询问是否**批准并分发**（选项含「批准分发 id@rev」「自动级联分发」「修改计划」；关掉框不分发）；**无 UI 默认留在规划模式**，只有设置 `PI_PLAN_HEADLESS_AUTO_DISPATCH=1` 才自动批准并分发。分发后规划模式保持激活：回传的结果驱动下一轮；`[PLAN COMPLETE]` / `[WORKFLOW COMPLETE]`（无待批 Tasks）或 `/plan exit` 离模。`/plan unlock`（别名 `permission`）放开**规划主会话**的 bash/写入限制（resume 后会清掉，不会跨会话静默保持；**不**传给分发子代理的 TaskPolicy）。默认可再弹批准；**自动级联分发**（须确认）可自动再批。也可 `/plan approve [id@rev]` 从斜杠批准。
 
-规划态持久化：进入/退出、权限与轮次变更时向 transcript 追加 `plan-session` 快照（`task`、`cascade`、`round`、`allowPermission`）。`session_start` 从最新 `active: true` 快照恢复，但会**清掉** `allowPermission`。无快照或 `active: false` 则规划模式关闭。
+规划态持久化：进入/退出、权限与轮次变更时向 transcript 追加 `plan-session` 快照（`task`、`round`、`allowPermission` 等；`cascade` 已废弃恒 false）。`session_start` 从最新 `active: true` 快照恢复，但会**清掉** `allowPermission`。无快照或 `active: false` 则规划模式关闭。
 
 **信任边界：** plan 的 tool 钩子只约束规划主会话；分发出去的子代理另走 **Provable Dispatch**（`DispatchCapsule` + 密封 `TaskPolicy` + fail-closed gate），不受 `/plan unlock` 影响——源码改动本就发生在分发阶段。详见下文「可证明分发」与 [`src/policy/README.md`](./src/policy/README.md)。
 
@@ -175,15 +178,16 @@ Pi 可以直接用 `workflow_control` 工具管理后台运行，而不必让你
 
 | 命令 | 用途 |
 | --- | --- |
-| `/workflows` | 打开运行导航器 |
+| `/workflows` | 执行/运维导航器（新开编排用 `/plan`） |
 | `/workflows status <id>` | 观察一次运行，完成时打印其结果 |
 | `/workflows pause\|resume\|stop\|rm <id>` | 控制一次运行 |
 | `/workflows signal <id> <name> [json]` | 向运行中/暂停的 run 投递 DW 进程内信号（唤醒 `waitForSignal`；**不是** Pi `waitForEvent`） |
 | `/workflows rerun-failed <id>` | 从失败步 forceLive（仅 failed；无确认框则取消） |
 | `/workflows reset-checkpoint <id> <checkpointId> [--yes]` | 清除未结算人工闸（保持 paused；须确认框或 `--yes`；≠ forceLive） |
 | `/workflows save <name>` | 把最新脚本保存为可复用命令 |
+| `/workflows run <planId[@rev]>` | 重跑已批准的 plan 脚本（不弹批准框、不改 plan 文件；无批准记录、rev 不符、plan.md 缺失、plan.md / workflow.js 批准后被改动则拒绝；省略 `@rev` 取最近一次批准） |
 | `/plan` / `/plan help` | 子命令帮助卡 |
-| `/plan <任务>` | 进入规划（复杂任务先澄清；级联直到 `[PLAN COMPLETE]` / `/plan exit`） |
+| `/plan <任务>` | 进入规划（复杂任务先澄清；默认可再弹批准；自动级联分发=自动再批；`[PLAN COMPLETE]` / `[WORKFLOW COMPLETE]` / `/plan exit` 离模） |
 | `/plan status` | 当前会话与绑定产物 |
 | `/plan list` | 列出 `.pi/plans` |
 | `/plan show [id]` | 查看产物摘要（默认当前绑定） |
@@ -273,7 +277,7 @@ function parseOrFlag(text, requiredKeys) {
 扩展状态默认位于仓库之外的 `~/.pi/workflows`。`PI_CODING_AGENT_DIR` 非空时，主目录改为该配置目录下的 `workflows/`（经 `getAgentDir()`），已有文件不搬家，仓内 `<cwd>/.pi/workflows` 不变：
 
 - 全局设置与档位：`~/.pi/workflows/settings.json` 和 `model-tiers.json`
-- 项目运行、日志、锁、项目级 saved 与可选档位覆盖：`~/.pi/workflows/projects/<slug>-<hash>/`（键算法见「对外接口」）。用户级 saved：`~/.pi/workflows/saved/`
+- 项目运行、日志、锁、项目级 saved、capsules 与可选档位覆盖：`~/.pi/workflows/projects/<slug>-<hash>/`（键算法见「对外接口」）。用户级 saved：`~/.pi/workflows/saved/`
 - 仓内本地 `<cwd>/.pi/workflows/settings.json` 也会被读取作为共享默认值，位置在全局设置与外部项目覆盖之间。该路径相对于传入的项目 cwd，不向上搜索父目录；缺失、损坏或非法的文件都被忽略。保存设置仍然只指向全局或外部项目覆盖，绝不写进仓内文件。
 
 子代理默认在内存中。设置 `persistAgentSessions: true` 可把完整转录保留在 Pi 的标准会话目录。这会为每个 agent 生成一个文件，且可能存放 agent 读到的敏感材料，所以要刻意启用。

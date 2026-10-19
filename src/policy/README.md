@@ -54,7 +54,7 @@ HMAC 与 Studio 红条：**本地同权**防手滑/无钥篡改，**不是**跨�
 
 | 文件 | 职责 |
 | --- | --- |
-| `capsule.ts` | 签发 / 落盘 / 加载 capsule（UUID 净化、读失败抛错） |
+| `capsule.ts` | 签发 / 落盘 / 加载 capsule（UUID 净化、读失败抛错；目录按项目键，旧全局 `capsules/` 不读） |
 | `derive.ts` | 从计划产物推导 TaskPolicy |
 | `seal.ts` / `bind.ts` | 密封写盘；bySession 绑定 |
 | `prepare-agent.ts` | `agent()` 前：断言 gate、密封、哈希复核；async 串联真 loader |
@@ -136,6 +136,6 @@ createCodingTools 的 read/bash/…、options.tools、systemTools、structured_o
 
 ## 依赖
 
-- → `infra/persistence`（runs 目录）、`infra/net/public-url`、`infra/runtime/errors`；真 host loader → `@mariozechner/pi-coding-agent` loader
+- → `infra/persistence`（runs / capsules 目录）、`infra/net/public-url`、`infra/runtime/errors`；真 host loader → `@mariozechner/pi-coding-agent` loader
 - ← `workflow/agent-call`（prepare）、`plan/artefact`（签发）、`ui/navigator/studio`（只读 sidecar）
 - **不**与 `plan/policy` 共用判定函数

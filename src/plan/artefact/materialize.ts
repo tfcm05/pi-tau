@@ -15,17 +15,13 @@ import {
   type DispatchCapsule,
 } from "../../policy/index.js";
 import type { PlanArtefact, PlanDispatchPackage, PlanRef } from "./types.js";
+import { workflowScriptRelativePath } from "./paths.js";
+import { formatPlanArtefact, stripTodoSection } from "./format.js";
 
 /** saved 名与 planId 绑定，便于 /workflows 与重跑对上。 */
 export function savedNameForPlan(planId: string): string {
   const safe = planId.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
   return `plan--${safe || "untitled"}`;
-}
-
-/** 可审 workflow 源文件相对路径（与 `.md` 产物同目录）。 */
-export function workflowScriptRelativePath(planId: string): string {
-  const safe = planId.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "untitled";
-  return `.pi/plans/${safe}.workflow.js`;
 }
 
 /** 写盘与 capsule 共用：保证尾换行，避免 rematerialize 漂移 scriptSha256。 */
@@ -134,11 +130,13 @@ export function materializePlan(doc: PlanArtefact, options: MaterializeOptions =
   // 运行记录里靠它反链计划；不要被 scriptArgs 盖掉。
   args.planRef = planRef;
 
+  // MF1：contentSha256 仅契约字节；strip 残留 ## 待办；禁 todos.json。
+  // 优先磁盘（与 prepare-agent 复核一致），缺文件回落 format。
   let planContent = "";
   try {
-    planContent = readFileSync(join(projectRoot, doc.path), "utf8");
+    planContent = stripTodoSection(readFileSync(join(projectRoot, doc.path), "utf8"));
   } catch {
-    planContent = `${doc.planId}@${doc.rev}\n${doc.task}\n${JSON.stringify(doc.tasks)}`;
+    planContent = formatPlanArtefact(doc);
   }
 
   const capsule = issueCapsule({

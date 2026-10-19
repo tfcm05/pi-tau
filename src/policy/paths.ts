@@ -6,7 +6,7 @@
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { workflowHomeDir } from "../infra/persistence/paths.js";
+import { workflowProjectPaths } from "../infra/persistence/paths.js";
 
 /** 包根（src/policy → ../..；dist/policy-gate.js → ..）。 */
 function packageRootFromHere(): string {
@@ -37,8 +37,9 @@ export function resolvePolicyGateExtensionPath(): string {
   return resolve(join(root, "extensions", "policy-gate.ts"));
 }
 
-export function capsulesDir(): string {
-  return join(workflowHomeDir(), "capsules");
+/** 项目键下的 capsules 目录。旧的全局 `~/.pi/workflows/capsules` 不再读。 */
+export function capsulesDir(cwd: string): string {
+  return workflowProjectPaths(cwd).capsulesDir;
 }
 
 /** 规范绝对路径后相等才算同一 gate。 */

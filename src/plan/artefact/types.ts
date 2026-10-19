@@ -1,6 +1,6 @@
 /**
- * 规划产物的数据模型：`.pi/plans/*.md` 是人可改的源；
- * `.workflow.js` 是可审的分发脚本（sync/materialize 默认写扁平 `.pi/plans/<id>.workflow.js`；写策略允许 `.pi/plans/` 下任意深度的 `*.workflow.js`）。
+ * 规划产物的数据模型：`.pi/plans/<planId>/plan.md` 是人可改的契约源；
+ * 同目录 `workflow.js` 是可审分发脚本；`todos.json` 是运行态（不进 sha）。
  * 批准后经 materialize 落成 saved 工作流，再交给 WorkflowManager。
  * plan 不做第二套运行时——只做编写与批准的前端。
  */
@@ -11,7 +11,7 @@ import type { PlannedDispatchTask } from "../parse/parse.js";
 export interface PlanRef {
   planId: string;
   rev: number;
-  /** 相对 cwd 的路径，通常 `.pi/plans/<planId>.md`。 */
+  /** 相对 cwd 的路径，通常 `.pi/plans/<planId>/plan.md`。 */
   path: string;
 }
 
@@ -20,13 +20,6 @@ export interface PlanBudget {
   /** 软成本预算；materialize 落到运行级 costBudget。 */
   costBudget?: number;
   maxAgents?: number;
-}
-
-export interface PlanTodo {
-  text: string;
-  done: boolean;
-  /** 可选文件引用，如 `@src/routes/`。 */
-  fileRef?: string;
 }
 
 export interface PlanArtefact {
@@ -39,8 +32,7 @@ export interface PlanArtefact {
   /** meta.phases；缺省时 materialize 用内置 Dispatch/Summarize。 */
   phases: Array<{ title: string; detail?: string }>;
   design: string;
-  todos: PlanTodo[];
-  /** 计划里点名的路径（不含 todo 行内 @）。 */
+  /** 计划里点名的路径。 */
   files: string[];
   tasks: PlannedDispatchTask[];
   agentsNote: string;
@@ -58,7 +50,7 @@ export interface PlanDispatchPackage {
   planRef: PlanRef;
   savedName: string;
   script: string;
-  /** 相对 cwd 的可审源路径；materialize 默认 `.pi/plans/<planId>.workflow.js`（写策略允许多层）。 */
+  /** 相对 cwd 的可审源路径；默认 `.pi/plans/<planId>/workflow.js`。 */
   workflowScriptPath: string;
   args: Record<string, unknown>;
   description: string;

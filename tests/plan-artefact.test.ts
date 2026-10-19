@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   approveLabelFor,
+  formatApproveSummary,
+  formatTodosStatusLine,
   formatPlanArtefact,
   matchesApprovedRef,
   materializePlan,
@@ -16,6 +18,7 @@ import {
   workflowScriptRelativePath,
   writeWorkflowScript,
 } from "../src/plan/artefact/index.js";
+import { todosRelativePath } from "../src/plan/todos/index.js";
 import type { DispatchPlan } from "../src/plan/parse/parse.js";
 import { isPlanningArtefactPath } from "../src/plan/policy/write.js";
 import { sha256Text } from "../src/policy/index.js";
@@ -76,14 +79,13 @@ test("materialize 产出 saved 名、脚本与 args.planRef，并落盘可审 .w
         budget: { tokenBudget: 12000, costBudget: 3.5, maxAgents: 8 },
         phases: [{ title: "Scan" }, { title: "Fix" }],
         design: "简",
-        todos: [{ text: "一步", done: false, fileRef: "src/a.ts" }],
         files: ["src/a.ts"],
         tasks: [{ description: "改 a", agentType: "Implement" }],
         agentsNote: "- Implement: 改代码",
         scriptTemplate: "plan",
-        path: ".pi/plans/demo-plan.md",
+        path: ".pi/plans/demo-plan/plan.md",
       }),
-      { path: ".pi/plans/demo-plan.md", planId: "demo-plan", task: "演示" },
+      { path: ".pi/plans/demo-plan/plan.md", planId: "demo-plan", task: "演示" },
     );
     const pack = materializePlan(doc, { projectRoot: cwd });
     assert.equal(pack.savedName, savedNameForPlan("demo-plan"));
@@ -115,12 +117,11 @@ test("materialize 优先使用人手改过的 .workflow.js", () => {
       budget: {},
       phases: [{ title: "Dispatch" }],
       design: "",
-      todos: [],
       files: [],
       tasks: [{ description: "a" }],
       agentsNote: "",
       scriptTemplate: "plan",
-      path: ".pi/plans/edited.md",
+      path: ".pi/plans/edited/plan.md",
     };
     const custom = `export const meta = { name: "custom-edited", description: "hand", phases: [{ title: "Hand" }] };
 return { ok: true };
@@ -145,17 +146,72 @@ test("批准文案必须钉住当前 planId@rev", () => {
     budget: {},
     phases: [],
     design: "",
-    todos: [],
     files: [],
     tasks: [{ description: "a" }],
     agentsNote: "",
     scriptTemplate: "plan",
-    path: ".pi/plans/x.md",
+    path: ".pi/plans/x/plan.md",
   };
   assert.equal(approveLabelFor(doc), "批准分发 x@2");
   assert.equal(matchesApprovedRef("批准分发 x@2", doc), true);
   assert.equal(matchesApprovedRef("批准分发 x@1", doc), false);
   assert.equal(matchesApprovedRef("立即分发（本轮）", doc), false);
+  const summary = formatApproveSummary(doc);
+  assert.match(summary, /计划 x@2/);
+  assert.doesNotMatch(summary, /待办/);
+  assert.doesNotMatch(summary, /自动级联/);
+});
+
+test("/plan show 待办块含清单与自动级联；损坏 fail-closed", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "plan-show-todos-"));
+  try {
+    const doc = {
+      planId: "x",
+      rev: 2,
+      task: "t",
+      createdAt: "",
+      updatedAt: "",
+      budget: {},
+      phases: [],
+      design: "",
+      files: [],
+      tasks: [{ description: "a" }],
+      agentsNote: "",
+      scriptTemplate: "plan",
+      path: ".pi/plans/x/plan.md",
+    };
+    assert.equal(formatTodosStatusLine(doc), "待办：无");
+    assert.equal(formatTodosStatusLine(doc, cwd), "待办：无");
+
+    const abs = join(cwd, todosRelativePath("x"));
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(
+      abs,
+      `${JSON.stringify({
+        v: 2,
+        planId: "x",
+        revAtSync: 1,
+        items: [
+          { id: "a", text: "写测试", done: true },
+          { id: "b", text: "改 slash", done: false },
+        ],
+        currentIndex: 1,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        yolo: true,
+      }, null, 2)}\n`,
+      "utf8",
+    );
+    const block = formatTodosStatusLine(doc, cwd);
+    assert.match(block, /待办：1\/2 已勾选，尚余 1 项（待办相对契约落后）/);
+    assert.match(block, /自动级联分发：开/);
+    assert.match(block, /✓ 写测试/);
+    assert.match(block, /○ 改 slash ←/);
+
+    writeFileSync(abs, "{not json", "utf8");
+    assert.equal(formatTodosStatusLine(doc, cwd), "待办：不可用");
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
 });
 
 
@@ -171,19 +227,18 @@ test("materialize：无尾 NL 人手脚本两次签发同 scriptSha256 且等于
       budget: {},
       phases: [{ title: "Dispatch" }],
       design: "",
-      todos: [],
       files: [],
       tasks: [{ description: "a" }],
       agentsNote: "",
       scriptTemplate: "plan",
-      path: ".pi/plans/nl-hash.md",
+      path: ".pi/plans/nl-hash/plan.md",
     };
     // 人手落盘：故意无尾换行，绕过 writeWorkflowScript
     const custom = `export const meta = { name: "nl-hand", description: "hand", phases: [{ title: "Hand" }] };
 return { ok: true };`;
     assert.equal(custom.endsWith("\n"), false);
     const abs = join(cwd, workflowScriptRelativePath("nl-hash"));
-    mkdirSync(join(cwd, ".pi/plans"), { recursive: true });
+    mkdirSync(dirname(abs), { recursive: true });
     writeFileSync(abs, custom, "utf8");
 
     const pack1 = materializePlan(doc, { projectRoot: cwd });
@@ -211,12 +266,11 @@ test("materialize：首次生成（无磁盘源）两次签发 scriptSha256 稳�
       budget: {},
       phases: [{ title: "Scan" }],
       design: "",
-      todos: [],
       files: [],
       tasks: [{ description: "a" }],
       agentsNote: "",
       scriptTemplate: "plan",
-      path: ".pi/plans/gen-nl.md",
+      path: ".pi/plans/gen-nl/plan.md",
     };
     const pack1 = materializePlan(doc, { projectRoot: cwd });
     const pack2 = materializePlan(doc, { projectRoot: cwd });
@@ -254,10 +308,16 @@ return 1;
   }
 });
 
-test("write 策略放行 .pi/plans/**/*.workflow.js（含嵌套）", () => {
+test("write 策略仅放行子目录 plan.md / workflow.js / todos.json（拒平铺）", () => {
   const cwd = "/tmp/plan-write-root";
-  assert.equal(isPlanningArtefactPath(".pi/plans/demo.workflow.js", cwd), true);
-  assert.equal(isPlanningArtefactPath(".pi/plans/team/a.workflow.js", cwd), true);
+  assert.equal(isPlanningArtefactPath(".pi/plans/demo/plan.md", cwd), true);
+  assert.equal(isPlanningArtefactPath(".pi/plans/demo/workflow.js", cwd), true);
+  assert.equal(isPlanningArtefactPath(".pi/plans/demo/todos.json", cwd), true);
+  // 硬切：拒平铺与嵌套 *.workflow.js
+  assert.equal(isPlanningArtefactPath(".pi/plans/demo.md", cwd), false);
+  assert.equal(isPlanningArtefactPath(".pi/plans/demo.workflow.js", cwd), false);
+  assert.equal(isPlanningArtefactPath(".pi/plans/team/a.workflow.js", cwd), false);
+  assert.equal(isPlanningArtefactPath(".pi/plans/demo/extra.md", cwd), false);
   assert.equal(isPlanningArtefactPath(".pi/plans/demo.js", cwd), false);
   assert.equal(isPlanningArtefactPath("src/demo.workflow.js", cwd), false);
 });
@@ -272,21 +332,20 @@ test("frontmatter costBudget：parse/format/materialize 往返", () => {
     budget: { tokenBudget: 1000, costBudget: 2.25, maxAgents: 4 },
     phases: [],
     design: "",
-    todos: [],
     files: [],
     tasks: [{ description: "跑成本预算检查" }],
     agentsNote: "",
     scriptTemplate: "plan",
-    path: ".pi/plans/cost-fm.md",
+    path: ".pi/plans/cost-fm/plan.md",
   });
   assert.match(md, /costBudget: 2\.25/);
-  const doc = parsePlanArtefact(md, { path: ".pi/plans/cost-fm.md", planId: "cost-fm", task: "带成本" });
+  const doc = parsePlanArtefact(md, { path: ".pi/plans/cost-fm/plan.md", planId: "cost-fm", task: "带成本" });
   assert.equal(doc.budget.costBudget, 2.25);
   assert.equal(doc.budget.tokenBudget, 1000);
   const cwd = mkdtempSync(join(tmpdir(), "plan-cost-fm-"));
   try {
-    mkdirSync(join(cwd, ".pi/plans"), { recursive: true });
-    writeFileSync(join(cwd, ".pi/plans/cost-fm.md"), md, "utf8");
+    mkdirSync(join(cwd, ".pi/plans/cost-fm"), { recursive: true });
+    writeFileSync(join(cwd, ".pi/plans/cost-fm/plan.md"), md, "utf8");
     const pack = materializePlan(doc, { projectRoot: cwd });
     assert.equal(pack.costBudget, 2.25);
   } finally {

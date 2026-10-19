@@ -20,12 +20,12 @@ import { createWorkflowStorage, type WorkflowStorage } from "../../infra/persist
 import { loadWorkflowSettings } from "../../infra/persistence/settings.js";
 
 export const WORKFLOW_GATE_GUIDELINE =
-  "The `workflow` tool fans work out to parallel subagents — fits repo-wide inspection, independent research/checks, multi-perspective review, or fan-out/fan-in synthesis. Prefer it inside /plan, where the planning prompt teaches dispatch (Design:/Tasks:/Agents:/Script:). In ordinary conversation, do not call it directly — even when it clearly fits; offer it (with a rough cost) and let the user enter /plan instead. `/deep-research` is a separate slash command. This preference is a prompt guideline, not an execute-time lock.";
+  "Three layers: /plan authors and edits scripts; workflow executes (approve→dispatch, or run by saved/builtin name / resume); saved is the named path. Inline `script` via the workflow tool is an execute-time reject when hasUI is true or omitted — use /plan then approve, or /workflows save then `name`. `name` (saved/builtin), `resumeFromRunId`, and plan dispatch are allowed. `/deep-research` is a separate slash. Nested `workflow(savedNameOrScript)` inside a running script is unchanged.";
 const workflowToolSchema = Type.Object({
   script: Type.Optional(
     Type.String({
       description: [
-        "The workflow script (plain JavaScript, without Markdown fences). Required when `name` is not provided.",
+        "The workflow script (plain JavaScript, without Markdown fences). Required when `name` is not provided. With UI (or when hasUI is omitted), inline script alone is rejected at execute time — author via /plan and approve, or /workflows save then pass `name`.",
         "The first line declares: export const meta = { name: 'short_snake_case', description: 'non-empty description' }. Add phases: ['Scan', { title: 'Analyze' }] only when the workflow has named phases (string shorthand or { title }), and list only the phases actually used. For multi-phase workflows, call phase('exact title') before the work of each phase, or set `phase` in the agent options.",
         "Use `await workflow(savedNameOrScript, childArgs)` to run a saved workflow or an inline script body. An unknown name throws and built-in names are not resolved here. Nesting is one level deep and shares the parent run's concurrency, agent, and token limits.",
         "Optional quality helpers: verify(), judgePanel(), loopUntilDry(), completenessCheck().",
@@ -209,7 +209,7 @@ export function createWorkflowTool(options: WorkflowToolOptions = {}): ToolDefin
     name: "workflow",
     label: "Workflow",
     description:
-      "Run a JavaScript workflow that delegates work to subagents via agent(), and can be combined with parallel() and pipeline(). Prefer /plan, where the planning prompt guides dispatch. That preference is a prompt guideline, not an execute-time lock; /deep-research is a separate slash command.",
+      "Execute layer: run a saved/builtin workflow by `name`, resume with `resumeFromRunId`, or (only when hasUI is explicitly false) start an inline `script`. With UI or omitted hasUI, inline script is rejected — author via /plan then approve (dispatch), or save then `name`. Subagents via agent()/parallel()/pipeline(). `/deep-research` is a separate slash.",
     promptSnippet:
       "Delegate substantive independent or staged work to subagents via a JavaScript workflow; parallel()/pipeline() optional",
     get promptGuidelines() {
@@ -306,6 +306,22 @@ export function createWorkflowTool(options: WorkflowToolOptions = {}): ToolDefin
           },
           { runId, status: "resumed" },
         );
+      }
+
+      // M1：有 UI / hasUI 缺省 → 拒内联 script 直 start（fail-closed）。
+      // `!resumeFromRunId` 仅为保险：resume 已在上方早退。
+      // 已 resolve 的 name 亦不套本闸；仅显式 hasUI===false 可内联（测例/无头）。
+      if (!params.name && !params.resumeFromRunId) {
+        const uiFlag = (ctx as CheckpointUiContext | undefined)?.hasUI;
+        if (uiFlag !== false) {
+          throw new Error(
+            [
+              "内联 script 不能经 workflow tool 直接执行。",
+              "请先 /plan 编写并批准，由 workflow 层单次分发；",
+              "或 /workflows save 后按 name 走 saved 路径。",
+            ].join("\n"),
+          );
+        }
       }
 
       // checkpoint() 仅在带 UI 的前台运行中征求人类答复，后台运行是分离的，因此
@@ -545,16 +561,16 @@ export function resumeFailureText(manager: WorkflowManager, runId: string, reque
   }
   const persisted = manager.getPersistence().load(runId);
   if (!persisted) {
-    return `Cannot resume workflow run "${runId}": no run with that ID was found. Use the runId from a prior workflow result, or omit resumeFromRunId to start a new run.`;
+    return `Cannot resume workflow run "${runId}": no run with that ID was found. Use the runId from a prior workflow result. To start fresh, use /plan then approve (dispatch), or /workflows save then pass \`name\`.`;
   }
   if (persisted.status === "completed") {
-    return `Cannot resume workflow run "${runId}": it already completed. Start a new run instead (omit resumeFromRunId).`;
+    return `Cannot resume workflow run "${runId}": it already completed. To start fresh, use /plan then approve (dispatch), or /workflows save then pass \`name\`.`;
   }
   if (persisted.status === "aborted" || active?.status === "aborted") {
-    return `Cannot resume workflow run "${runId}": it was stopped/aborted and is not resumable. Start a new run instead (omit resumeFromRunId).`;
+    return `Cannot resume workflow run "${runId}": it was stopped/aborted and is not resumable. To start fresh, use /plan then approve (dispatch), or /workflows save then pass \`name\`.`;
   }
   if (!persisted.script) {
-    return `Cannot resume workflow run "${runId}": it has no persisted script to resume. Start a new run instead (omit resumeFromRunId).`;
+    return `Cannot resume workflow run "${runId}": it has no persisted script to resume. To start fresh, use /plan then approve (dispatch), or /workflows save then pass \`name\`.`;
   }
   if (typeof requestedMaxAgents === "number" && Number.isFinite(requestedMaxAgents)) {
     const effectivePrior = persisted.maxAgents ?? MAX_AGENTS_PER_RUN;
@@ -562,7 +578,7 @@ export function resumeFailureText(manager: WorkflowManager, runId: string, reque
       return `Cannot resume workflow run "${runId}": cannot lower or keep maxAgents at ${effectivePrior}; pass maxAgents > ${effectivePrior}.`;
     }
   }
-  return `Cannot resume workflow run "${runId}": it is not currently resumable (it may be busy under another process). Try again shortly, or start a new run.`;
+  return `Cannot resume workflow run "${runId}": it is not currently resumable (it may be busy under another process). Try again shortly. To start fresh, use /plan then approve (dispatch), or /workflows save then pass \`name\`.`;
 }
 
 function normalizeWorkflowToolArgs(args: unknown): WorkflowToolInput {

@@ -1,6 +1,6 @@
 /**
  * 批准后的唯一执行入口：materialize → capsule → saved → WorkflowManager。
- * turn（交互批准）与 /plan approve（斜杠）共用，避免两套分发语义。
+ * turn（交互批准）、`/plan approve`、`/workflows run` 共用，避免两套分发语义。
  */
 
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -8,10 +8,15 @@ import { createCodingTools } from "@earendil-works/pi-coding-agent";
 import type { WorkflowManager } from "../../manager/index.js";
 import type { WorkflowStorage } from "../../infra/persistence/saved.js";
 import { createWebTools } from "../../workflow/patterns/research/index.js";
-import { materializePlan, type PlanArtefact } from "../artefact/index.js";
+import { materializePlan as materializePlanDefault, type PlanArtefact } from "../artefact/index.js";
 import { capsulesDir, writeCapsule, assertCapsulePresent } from "../../policy/index.js";
 import type { PlanSessionState } from "./persist.js";
 import { PLAN_HEADLESS_AUTO_DISPATCH_ENV, resolveHeadlessDispatchChoice } from "./headless.js";
+
+/** @internal 测试可替换 materialize；生产默认真实现。 */
+export const __dispatchTestHooks = {
+  materializePlan: materializePlanDefault,
+};
 
 export interface PlanDispatchDeps {
   getManager(): WorkflowManager;
@@ -28,13 +33,20 @@ export function bindArtefactToSession(session: PlanSessionState, doc: PlanArtefa
 
 export interface StartPlanDispatchOptions {
   /** 无 UI 自动批准时必须为 headless-auto。 */
-  issuer?: "user-approve" | "headless-auto" | "cascade";
+  issuer?: "user-approve" | "headless-auto" | "yolo-auto" | "cascade";
   /** 测试可注入；缺省 process.env 判定。 */
   headless?: boolean;
+  /** 成功通知文案：approve（缺省，批准分发）或 rerun（`/workflows run` 重跑已批准版）。 */
+  notice?: "approve" | "rerun";
+  /**
+   * 批准记录的契约/脚本哈希。`notice: "rerun"` 时必填；
+   * 落成后必须一致，否则拒启（防校验到落成之间的 TOCTOU / 哈希漂移）。
+   */
+  pin?: { contentSha256: string; scriptSha256: string };
 }
 
 /**
- * 物化并启动。成功返回 runId；失败已 notify，返回 undefined。
+ * 落成并启动。成功返回 runId；失败已 notify，返回 undefined。
  * Headless 缺 capsule → 拒绝（不裸奔）。
  */
 export async function startPlanDispatch(
@@ -50,15 +62,21 @@ export async function startPlanDispatch(
     return undefined;
   }
 
+  if (options.notice === "rerun") {
+    if (!options.pin?.contentSha256 || !options.pin.scriptSha256) {
+      ctx.ui.notify("分发拒绝：重跑已批准计划必须钉上批准时的计划/脚本哈希。", "error");
+      return undefined;
+    }
+  }
 
   let pack;
   try {
-    pack = materializePlan(doc, {
+    pack = __dispatchTestHooks.materializePlan(doc, {
       projectRoot: deps.getCwd(),
-      issuer: options.issuer ?? (session.cascade ? "cascade" : "user-approve"),
+      issuer: options.issuer ?? "user-approve",
     });
   } catch (error) {
-    ctx.ui.notify(`物化计划失败：${error instanceof Error ? error.message : error}`, "error");
+    ctx.ui.notify(`计划落成失败：${error instanceof Error ? error.message : error}`, "error");
     return undefined;
   }
 
@@ -76,6 +94,17 @@ export async function startPlanDispatch(
     return undefined;
   }
 
+  if (options.pin) {
+    if (pack.capsule.planRef.contentSha256 !== options.pin.contentSha256) {
+      ctx.ui.notify("分发拒绝：落成后的计划内容与批准记录不一致。", "error");
+      return undefined;
+    }
+    if (pack.capsule.script.scriptSha256 !== options.pin.scriptSha256) {
+      ctx.ui.notify("分发拒绝：落成后的 workflow.js 与批准记录不一致。", "error");
+      return undefined;
+    }
+  }
+
   // headless 自动分发与 Gate 同契约：无 capsule 已在上方拒；此处再钉 issuer
   const headlessAuto =
     options.headless === true ||
@@ -89,7 +118,7 @@ export async function startPlanDispatch(
   }
 
   try {
-    writeCapsule(capsulesDir(), pack.capsule);
+    writeCapsule(capsulesDir(deps.getCwd()), pack.capsule);
   } catch (error) {
     ctx.ui.notify(
       `写入 capsule 失败：${error instanceof Error ? error.message : error}`,
@@ -131,8 +160,12 @@ export async function startPlanDispatch(
     bindArtefactToSession(session, doc);
     deps.persistSession();
     const cards = pack.capsule.policies.length;
+    const chain = `${pack.workflowScriptPath} → capsule ${pack.capsule.capsuleId.slice(0, 8)}…（${cards} 张策略卡）→ saved「${pack.savedName}」→ 运行 ${runId}`;
+    const ref = `${pack.planRef.planId}@${pack.planRef.rev}`;
     ctx.ui.notify(
-      `已批准 ${pack.planRef.planId}@${pack.planRef.rev} → ${pack.workflowScriptPath} → capsule ${pack.capsule.capsuleId.slice(0, 8)}…（${cards} 张策略卡）→ saved「${pack.savedName}」→ 运行 ${runId}（第 ${session.round} 轮）。`,
+      options.notice === "rerun"
+        ? `重跑已批准 ${ref} → ${chain}。`
+        : `已批准 ${ref} → ${chain}（第 ${session.round} 轮）。`,
       "info",
     );
     return runId;
