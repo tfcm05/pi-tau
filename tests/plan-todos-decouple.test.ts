@@ -340,6 +340,71 @@ test("批准框选自动级联分发：确认取消则不分发、不开启", as
   }
 });
 
+test("批准框选自动级联分发：todos 损坏则不分发、不开启", async () => {
+  const cwd = tmp();
+  try {
+    const plan: DispatchPlan = {
+      task: "t",
+      tasks: [{ description: "a", label: "A" }],
+      script: "plan",
+      agentsNote: "",
+    };
+    const artefact = syncArtefactFromDispatchPlan(cwd, "t", plan, null);
+    writeFileSync(join(cwd, todosRelativePath(artefact.planId)), "{not json", "utf8");
+    const session: PlanSessionState = {
+      task: "t",
+      cascade: false,
+      round: 0,
+      allowPermission: false,
+      clarified: true,
+      planId: artefact.planId,
+      planPath: artefact.path,
+      planRev: artefact.rev,
+    };
+    let started = 0;
+    const notes: string[] = [];
+    await runExplicitApproveFlow(
+      {
+        ui: {
+          notify: (msg: string) => {
+            notes.push(msg);
+          },
+          select: async () => DISPATCH_AUTO_CASCADE,
+          confirm: async () => {
+            throw new Error("confirm must not run when todos are corrupt");
+          },
+          editor: async () => undefined,
+        } as any,
+        hasUI: true,
+      },
+      session,
+      artefact,
+      {
+        pi: { sendMessage: () => {} } as any,
+        getManager: () =>
+          ({
+            getRun: () => undefined,
+            listRuns: () => [],
+            resume: async () => false,
+            startInBackground: async () => {
+              started += 1;
+              return { runId: "r1" };
+            },
+          }) as any,
+        getCwd: () => cwd,
+        getStorage: () => undefined,
+        persistSession: () => {},
+      },
+    );
+    assert.equal(started, 0);
+    assert.match(notes.join("\n"), /待办拒载/);
+    assert.throws(() => loadTodos(cwd, artefact.planId));
+    assert.equal(session.round, 0);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
 test("批准框选自动级联分发：确认后开启并分发本轮", async () => {
   const cwd = tmp();
   const home = mkdtempSync(join(tmpdir(), "plan-approve-cascade-"));
