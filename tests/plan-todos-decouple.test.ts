@@ -15,6 +15,7 @@ import {
   materializePlan,
   parsePlanArtefact,
   planRelativePath,
+  resolveApprovedPlan,
   syncArtefactFromDispatchPlan,
   workflowScriptRelativePath,
 } from "../src/plan/artefact/index.js";
@@ -50,7 +51,7 @@ import {
   YOLO_V2_MIGRATED_NOTIFY,
 } from "../src/plan/todos/index.js";
 import { stripTodoSection } from "../src/plan/artefact/format.js";
-import { sha256Text } from "../src/policy/index.js";
+import { capsulesDir, listCapsuleFiles, readCapsule, sha256Text } from "../src/policy/index.js";
 import type { PlanSessionState } from "../src/plan/session/persist.js";
 import type { DispatchPlan } from "../src/plan/parse/parse.js";
 import { parsePlanSlashArgs } from "../src/plan/session/slash.js";
@@ -726,9 +727,82 @@ test("AC3：两闸开 + hasUI===true + Tasks sync → 1× dispatch（不弹 sele
       assert.equal(started.length, 1);
       assert.ok(materializeSpy.mock.callCount() >= 1);
       assert.equal(session.activeRunId, "yolo-run");
+      const approved = resolveApprovedPlan(cwd, { planId: a.planId }, capsulesDir(cwd));
+      assert.equal(approved.ok, true, approved.ok ? "" : approved.reason);
+      if (approved.ok) assert.equal(approved.capsule.issuer, "auto-dispatch");
     });
   } finally {
     __dispatchTestHooks.materializePlan = realMaterialize;
+    rmSync(cwd, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("闸关 + HEADLESS → capsule issuer 为 headless-auto", async () => {
+  const cwd = tmp();
+  const home = mkdtempSync(join(tmpdir(), "plan-headless-issuer-"));
+  const prev = process.env.PI_PLAN_HEADLESS_AUTO_DISPATCH;
+  process.env.PI_PLAN_HEADLESS_AUTO_DISPATCH = "1";
+  try {
+    await withFakeHomeAsync(home, async () => {
+      const a = syncArtefactFromDispatchPlan(
+        cwd,
+        "无头issuer",
+        {
+          task: "无头issuer",
+          tasks: [{ description: "一步" }],
+          script: "plan",
+          agentsNote: "",
+          design: "d",
+        },
+        null,
+      );
+      // 两闸保持默认关
+      assert.equal(loadTodos(cwd, a.planId).cascade, false);
+      assert.equal(loadTodos(cwd, a.planId).dispatchPerm, false);
+      const started: string[] = [];
+      const session: PlanSessionState = {
+        task: "无头issuer",
+        cascade: false,
+        round: 0,
+        allowPermission: false,
+        clarified: true,
+        planId: a.planId,
+        planPath: a.path,
+        planRev: a.rev,
+      };
+      await runPlanTurn(
+        { messages: [assistantText("Design: d\n\nTasks:\n1. 一步\n\nScript: plan")] } as never,
+        {
+          hasUI: false,
+          ui: { notify: () => {}, select: async () => undefined, setStatus: () => {}, editor: async () => "" },
+        } as unknown as ExtensionContext,
+        {
+          pi: { sendMessage: () => {} } as unknown as ExtensionAPI,
+          session,
+          getManager: () =>
+            ({
+              getRun: () => undefined,
+              listRuns: () => [],
+              startInBackground: () => {
+                started.push("yes");
+                return { runId: "headless-run" };
+              },
+            }) as never,
+          getCwd: () => cwd,
+          getStorage: () => ({ save: () => {} }) as never,
+          exitPlan: () => {},
+          persistSession: () => {},
+        },
+      );
+      assert.equal(started.length, 1);
+      const rows = listCapsuleFiles(capsulesDir(cwd)).filter((r) => r.parseOk);
+      assert.equal(rows.length, 1);
+      assert.equal(readCapsule(rows[0]!.path).issuer, "headless-auto");
+    });
+  } finally {
+    if (prev === undefined) delete process.env.PI_PLAN_HEADLESS_AUTO_DISPATCH;
+    else process.env.PI_PLAN_HEADLESS_AUTO_DISPATCH = prev;
     rmSync(cwd, { recursive: true, force: true });
     rmSync(home, { recursive: true, force: true });
   }
@@ -1553,3 +1627,130 @@ test("AC12：auto_dispatch_hasUI_undefined_without_headless_no_start", async () 
   }
 });
 
+
+test("AC6：COMPLETE/exit 后两闸均为 false", async () => {
+  const cwd = tmp();
+  const prevHeadless = process.env.PI_PLAN_HEADLESS_AUTO_DISPATCH;
+  try {
+    const a = syncArtefactFromDispatchPlan(
+      cwd,
+      "完成关闸",
+      { task: "完成关闸", tasks: [{ description: "一步" }], script: "plan", agentsNote: "", design: "d" },
+      null,
+    );
+    setGates(cwd, a.planId, { cascade: true, dispatchPerm: true });
+    assert.equal(loadTodos(cwd, a.planId).cascade, true);
+    assert.equal(loadTodos(cwd, a.planId).dispatchPerm, true);
+
+    const exits: string[] = [];
+    const session: PlanSessionState = {
+      task: "完成关闸",
+      cascade: false,
+      round: 0,
+      allowPermission: false,
+      clarified: true,
+      planId: a.planId,
+      planPath: a.path,
+      planRev: a.rev,
+    };
+    await runPlanTurn(
+      { messages: [assistantText("[PLAN COMPLETE]")] } as never,
+      {
+        hasUI: true,
+        ui: { select: async () => undefined, notify: () => {}, setStatus: () => {}, editor: async () => "" },
+      } as unknown as ExtensionContext,
+      {
+        pi: { sendMessage: () => {} } as unknown as ExtensionAPI,
+        session,
+        getManager: () => ({ getRun: () => undefined, listRuns: () => [] }) as never,
+        getCwd: () => cwd,
+        getStorage: () => undefined,
+        exitPlan: (_ctx, msg) => {
+          exits.push(msg);
+        },
+        persistSession: () => {},
+      },
+    );
+    assert.equal(exits.length, 1);
+    assert.match(exits[0]!, /规划阶段结束/);
+    assert.equal(loadTodos(cwd, a.planId).cascade, false);
+    assert.equal(loadTodos(cwd, a.planId).dispatchPerm, false);
+    assert.equal(process.env.PI_PLAN_HEADLESS_AUTO_DISPATCH, prevHeadless);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("runExplicitApproveFlow：hasUI 真值非 true 不弹 select", async () => {
+  const cwd = tmp();
+  const home = mkdtempSync(join(tmpdir(), "plan-hasui-truthy-"));
+  try {
+    await withFakeHomeAsync(home, async () => {
+      const art = syncArtefactFromDispatchPlan(
+        cwd,
+        "真值UI",
+        {
+          task: "真值UI",
+          tasks: [{ description: "一步" }],
+          script: "plan",
+          agentsNote: "",
+          design: "d",
+        },
+        null,
+      );
+      const session: PlanSessionState = {
+        task: "真值UI",
+        cascade: false,
+        round: 0,
+        allowPermission: false,
+        clarified: true,
+        planId: art.planId,
+        planPath: art.path,
+        planRev: art.rev,
+      };
+      const selects: number[] = [];
+      const editors: number[] = [];
+      const started: string[] = [];
+      await runExplicitApproveFlow(
+        {
+          hasUI: 1 as unknown as boolean,
+          ui: {
+            select: async () => {
+              selects.push(1);
+              return undefined;
+            },
+            editor: async () => {
+              editors.push(1);
+              return "";
+            },
+            notify: () => {},
+            setStatus: () => {},
+          },
+        } as unknown as ExtensionContext,
+        session,
+        art,
+        {
+          pi: { sendMessage: () => {} } as unknown as ExtensionAPI,
+          getManager: () =>
+            ({
+              getRun: () => undefined,
+              listRuns: () => [],
+              startInBackground: () => {
+                started.push("yes");
+                return { runId: "truthy-ui-run" };
+              },
+            }) as never,
+          getCwd: () => cwd,
+          getStorage: () => ({ save: () => {} }) as never,
+          persistSession: () => {},
+        },
+      );
+      assert.equal(selects.length, 0, "truthy non-true hasUI must not open select");
+      assert.equal(editors.length, 0);
+      assert.equal(started.length, 1, "no-UI path still dispatches current rev");
+    });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  }
+});

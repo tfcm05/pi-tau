@@ -542,7 +542,7 @@ export async function runExplicitApproveFlow(
   };
 
   let choice: string | undefined;
-  if (ctx.hasUI) {
+  if (ctx.hasUI === true) {
     const gates = loadGatesOrAbort();
     const cascade = gates.ok ? gates.cascade : false;
     const dispatchPerm = gates.ok ? gates.dispatchPerm : false;
@@ -566,7 +566,7 @@ export async function runExplicitApproveFlow(
     return;
   }
   if (kind === "revise") {
-    if (ctx.hasUI) {
+    if (ctx.hasUI === true) {
       const refinement = await ctx.ui.editor(
         "修改计划（作为补充指令发回；也可直接改 .pi/plans/<id>/plan.md）：",
         "",
@@ -587,7 +587,7 @@ export async function runExplicitApproveFlow(
   } else if (kind === "enable-auto") {
     if (!(await enableDispatchPermOrAbort())) return;
   } else if (kind === "dispatch") {
-    if (ctx.hasUI && !matchesApprovedRef(choice, artefact)) {
+    if (ctx.hasUI === true && !matchesApprovedRef(choice, artefact)) {
       ctx.ui.notify("批准已过期或文案不匹配：请重新选择当前 planId@rev。", "warning");
       return;
     }
