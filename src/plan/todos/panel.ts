@@ -1,33 +1,36 @@
 /**
- * 待办面板：勾选 / 下一项 / 自动级联分发 / 导出。
+ * 待办面板：勾选 / 下一项 / 导出。两闸只读展示；开启仅批准框或 slash。
  * 勾选与下一项永不 materialize / start。
- * 自动级联分发开（须确认）= 回传推进 + Tasks sync 自动再批；仍 ≠ HEADLESS（无 UI 还须 env）。
  */
 
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import {
   advanceCurrent,
+  formatGateLines,
   formatTodosChecklistFromState,
   formatTodosExport,
   loadTodosWithMeta,
   setTodoDone,
-  setYolo,
   TodosStoreError,
 } from "./store.js";
 import {
-  YOLO_ENABLE_CONFIRM_BODY,
-  YOLO_ENABLE_CONFIRM_TITLE,
+  AUTO_CASCADE_ENABLE_CONFIRM_BODY,
+  AUTO_CASCADE_ENABLE_CONFIRM_TITLE,
+  CASCADE_ENABLE_CONFIRM_BODY,
+  CASCADE_ENABLE_CONFIRM_TITLE,
+  DISPATCH_PERM_ENABLE_CONFIRM_BODY,
+  DISPATCH_PERM_ENABLE_CONFIRM_TITLE,
   YOLO_LEGACY_CLEARED_NOTIFY,
+  YOLO_V2_MIGRATED_NOTIFY,
   type PlanTodoState,
 } from "./types.js";
 
 const ACT_TOGGLE = "勾选/取消当前项";
 const ACT_NEXT = "下一项";
-const ACT_YOLO = "切换自动级联分发（回传后自动推进并再分发）";
 const ACT_EXPORT = "导出只读摘要";
 const ACT_DONE = "完成核对";
-const ACT_YOLO_CONFIRM = "确认开启（跳过批准框并自动分发）";
-const ACT_YOLO_CANCEL = "取消";
+const ACT_CONFIRM = "确认开启";
+const ACT_CANCEL = "取消";
 
 export interface TodosPanelResult {
   state: PlanTodoState | null;
@@ -40,20 +43,49 @@ type PanelUI = Pick<ExtensionUIContext, "select" | "notify"> & {
   confirm?: ExtensionUIContext["confirm"];
 };
 
-export async function confirmEnableYolo(ui: PanelUI): Promise<boolean> {
+async function confirmWithFallback(
+  ui: PanelUI,
+  title: string,
+  body: string,
+): Promise<boolean> {
   if (typeof ui.confirm === "function") {
-    return Boolean(await ui.confirm(YOLO_ENABLE_CONFIRM_TITLE, YOLO_ENABLE_CONFIRM_BODY));
+    return Boolean(await ui.confirm(title, body));
   }
-  // 无 confirm 时用 select 二次确认（文案仍含必含短语）
-  const choice = await ui.select(`${YOLO_ENABLE_CONFIRM_TITLE}\n${YOLO_ENABLE_CONFIRM_BODY}`, [
-    ACT_YOLO_CONFIRM,
-    ACT_YOLO_CANCEL,
-  ]);
-  return choice === ACT_YOLO_CONFIRM;
+  const choice = await ui.select(`${title}\n${body}`, [ACT_CONFIRM, ACT_CANCEL]);
+  return choice === ACT_CONFIRM;
+}
+
+/** 弱确认：开级联（不含跳过批准框）。 */
+export async function confirmEnableCascade(ui: PanelUI): Promise<boolean> {
+  return confirmWithFallback(ui, CASCADE_ENABLE_CONFIRM_TITLE, CASCADE_ENABLE_CONFIRM_BODY);
+}
+
+/** 强确认：开分发权限。 */
+export async function confirmEnableDispatchPerm(ui: PanelUI): Promise<boolean> {
+  return confirmWithFallback(
+    ui,
+    DISPATCH_PERM_ENABLE_CONFIRM_TITLE,
+    DISPATCH_PERM_ENABLE_CONFIRM_BODY,
+  );
+}
+
+/** 强确认：联开两闸（旧 auto-cascade）。 */
+export async function confirmEnableAutoCascade(ui: PanelUI): Promise<boolean> {
+  return confirmWithFallback(
+    ui,
+    AUTO_CASCADE_ENABLE_CONFIRM_TITLE,
+    AUTO_CASCADE_ENABLE_CONFIRM_BODY,
+  );
+}
+
+/** @deprecated 用 confirmEnableAutoCascade */
+export async function confirmEnableYolo(ui: PanelUI): Promise<boolean> {
+  return confirmEnableAutoCascade(ui);
 }
 
 /**
  * 交互待办面板。损坏 store → fail-closed 拒载 + notify，不静默重建。
+ * 两闸只读；禁止面板一键无确认开闸。
  */
 export async function showTodosPanel(
   ui: PanelUI,
@@ -67,6 +99,8 @@ export async function showTodosPanel(
     state = meta.state;
     if (meta.clearedLegacyYolo) {
       ui.notify(YOLO_LEGACY_CLEARED_NOTIFY, "warning");
+    } else if (meta.migratedYoloToGates) {
+      ui.notify(YOLO_V2_MIGRATED_NOTIFY, "info");
     }
   } catch (error) {
     const msg =
@@ -85,19 +119,19 @@ export async function showTodosPanel(
   }
 
   for (;;) {
-    const yoloLabel = state.yolo ? "自动级联分发：开" : "自动级联分发：关";
+    const gates = formatGateLines(state);
     const cur =
       state.currentIndex >= 0 && state.currentIndex < state.items.length
         ? state.items[state.currentIndex]
         : undefined;
     const header = [
-      `待办 ${planId} · revAtSync ${state.revAtSync} · ${yoloLabel}`,
+      `待办 ${planId} · revAtSync ${state.revAtSync} · ${gates.cascade} · ${gates.dispatch}`,
       cur ? `当前：${cur.done ? "✓" : "○"} ${cur.text}` : "当前：无",
       "",
       formatTodosChecklistFromState(state),
     ].join("\n");
 
-    const choice = await ui.select(header, [ACT_TOGGLE, ACT_NEXT, ACT_YOLO, ACT_EXPORT, ACT_DONE]);
+    const choice = await ui.select(header, [ACT_TOGGLE, ACT_NEXT, ACT_EXPORT, ACT_DONE]);
     if (choice === undefined || choice === ACT_DONE) {
       return { state, closed: true };
     }
@@ -106,22 +140,6 @@ export async function showTodosPanel(
         if (cur) state = setTodoDone(cwd, planId, cur.id, !cur.done);
       } else if (choice === ACT_NEXT) {
         state = advanceCurrent(cwd, planId);
-      } else if (choice === ACT_YOLO) {
-        if (state.yolo) {
-          state = setYolo(cwd, planId, false);
-          ui.notify("已关自动级联分发。", "info");
-        } else {
-          const ok = await confirmEnableYolo(ui);
-          if (!ok) {
-            ui.notify("已取消，自动级联分发仍关。", "info");
-          } else {
-            state = setYolo(cwd, planId, true);
-            ui.notify(
-              "已开自动级联分发：回传后推进当前项；有新 Tasks 将自动批准分发（仍 ≠ 无头 env）。",
-              "warning",
-            );
-          }
-        }
       } else if (choice === ACT_EXPORT) {
         ui.notify(formatTodosExport(state), "info");
       }

@@ -15,6 +15,9 @@ import {
   approveSelectOptions,
   DISPATCH_STAY,
   DISPATCH_AUTO_CASCADE,
+  DISPATCH_ENABLE_CASCADE,
+  DISPATCH_ENABLE_CASCADE_AND_AUTO,
+  DISPATCH_ENABLE_AUTO,
   DISPATCH_REVISE,
 } from "../src/plan/session/turn.js";
 import { DISPATCH_RESUME_LAST } from "../src/plan/artefact/index.js";
@@ -70,18 +73,30 @@ test("approveSelectOptions lists live labels only", () => {
   const artefact = { planId: "demo", rev: 3 } as PlanArtefact;
   assert.deepEqual(approveSelectOptions(artefact), [
     "批准分发 demo@3",
-    DISPATCH_AUTO_CASCADE,
+    DISPATCH_ENABLE_CASCADE,
+    DISPATCH_ENABLE_CASCADE_AND_AUTO,
     DISPATCH_REVISE,
   ]);
   assert.deepEqual(approveSelectOptions(artefact, { lastFailedRunId: "run-1" }), [
     "批准分发 demo@3",
     DISPATCH_RESUME_LAST,
-    DISPATCH_AUTO_CASCADE,
+    DISPATCH_ENABLE_CASCADE,
+    DISPATCH_ENABLE_CASCADE_AND_AUTO,
+    DISPATCH_REVISE,
+  ]);
+  assert.deepEqual(approveSelectOptions(artefact, { cascade: true }), [
+    "批准分发 demo@3（级联已开）",
+    DISPATCH_ENABLE_AUTO,
+    DISPATCH_REVISE,
+  ]);
+  assert.deepEqual(approveSelectOptions(artefact, { cascade: true, dispatchPerm: true }), [
+    "批准分发 demo@3",
     DISPATCH_REVISE,
   ]);
   const live = approveSelectOptions(artefact, { lastFailedRunId: "run-1" });
   for (const dead of [
     DISPATCH_STAY,
+    DISPATCH_AUTO_CASCADE,
     "立即分发（本轮）",
     "先核对待办",
     "级联（结果回传后继续规划并再弹批准）",
@@ -95,7 +110,10 @@ test("classifyDispatchChoice maps live labels; unknown/legacy stay", () => {
   assert.equal(classifyDispatchChoice(DISPATCH_STAY), "stay");
   assert.equal(classifyDispatchChoice("立即分发（本轮）"), "stay");
   assert.equal(classifyDispatchChoice("先核对待办"), "stay");
-  assert.equal(classifyDispatchChoice(DISPATCH_AUTO_CASCADE), "auto-cascade");
+  assert.equal(classifyDispatchChoice(DISPATCH_AUTO_CASCADE), "stay");
+  assert.equal(classifyDispatchChoice(DISPATCH_ENABLE_CASCADE), "enable-cascade");
+  assert.equal(classifyDispatchChoice(DISPATCH_ENABLE_CASCADE_AND_AUTO), "enable-cascade-and-auto");
+  assert.equal(classifyDispatchChoice(DISPATCH_ENABLE_AUTO), "enable-auto");
   assert.equal(classifyDispatchChoice(DISPATCH_REVISE), "revise");
 });
 
