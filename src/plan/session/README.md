@@ -21,12 +21,12 @@ agent_end ──▶ turn.ts runPlanTurn 判定顺序：
    1. [PLAN ASK] / [PLAN CHOOSE] ──▶ ../ui.js 弹窗收集，答案注入下一轮
    2. 有 Tasks ──▶ 澄清闸门 ──▶ sync 到 `.pi/plans` ──▶ 有 UI 则 runExplicitApproveFlow（选择框）
        · 选修改 / 关掉框 → 不分发，可继续提问与修改
-       · 选批准 → materialize → startInBackground；选自动级联分发 → 确认后开启并分发本轮，之后自动再批（issuer yolo-auto）
-      · 无头自动 env → 直接分发；自动级联分发 ≠ HEADLESS
+       · 选批准 → materialize → startInBackground；选开启级联/分发权限 → 确认后开闸并分发本轮；两闸均开后自动再批（issuer auto-dispatch）
+      · 无头自动 env → 直接分发；两闸 ≠ HEADLESS
       · 同轮带 [PLAN COMPLETE]/[WORKFLOW COMPLETE] 忽略退出（先弹批准）
    3. 无 Tasks 且 [PLAN COMPLETE] ──▶ 结束规划阶段并退出
       无 Tasks 且 [WORKFLOW COMPLETE] ──▶ 整段分发收工并退出
-   4. 无任务且上一条是 workflow-result ──▶ 注入 refine（自动级联分发则推进 current；可再写 Tasks）
+   4. 无任务且上一条是 workflow-result ──▶ 注入 refine（级联开则推进 current；可再写 Tasks）
    无 UI / 规划模式外：`/plan approve [id@rev]` → 同一 runExplicitApproveFlow
    会话保持存活，直到 COMPLETE 标记（无 Tasks）或 /plan exit
         │
@@ -38,7 +38,7 @@ agent_end ──▶ turn.ts runPlanTurn 判定顺序：
 
 - `registerCommand("plan")`：斜杠列表用 `description` + `argumentHint`（`[<任务>|status|…|unlock [on|off]|exit]`）；宿主暂未把扩展的 `argumentHint` 拷进补全，故参数提示也写进 `description`。空参 / `help` 打出子命令卡；分层 `getArgumentCompletions` 仍保留。解析见 `slash.ts`。
 - `tool_call`：非 `allowPermission` 时按 `policy/bash` / `policy/write` 阻断。钩子**只约束规划主会话**；分发出去的子代理不在此策略下。
-- `agent_end`：薄接线到 `runPlanTurn`。判定顺序：`[PLAN ASK]`/`[PLAN CHOOSE]` → 有 Tasks 则 sync；自动级联分发开则自动批，否则**再弹**批准框（同轮 COMPLETE 不退出；修改或关掉框后下次 sync 再弹）→ 无 Tasks 时 COMPLETE 退出 → 否则 refine/澄清。`/plan approve` 为无 UI / 规划模式外入口。
+- `agent_end`：薄接线到 `runPlanTurn`。判定顺序：`[PLAN ASK]`/`[PLAN CHOOSE]` → 有 Tasks 则 sync；两闸均开则自动批，否则**再弹**批准框（同轮 COMPLETE 不退出；修改或关掉框后下次 sync 再弹）→ 无 Tasks 时 COMPLETE 退出 → 否则 refine/澄清。`/plan approve` 为无 UI / 规划模式外入口。
   - 依赖以**显式取值器**（`get session()` 等）传入，而非转发 options 对象：新增依赖时编译器在此报错，而 `options.getX?.()` 少一处 `?.` 仍能编译通过。
 - `context`：`session` 为空时拿掉已落盘的规划卡（含旧的 `plan-mode-confirm`，不再注入）；还在规划时只留最近一条 `plan-mode-start`，并在列表末尾附上当次的 `plan-mode-state`。退出不写 `plan-mode-end`。
 

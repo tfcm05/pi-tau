@@ -21,12 +21,14 @@ export function matchesApprovedRef(
   doc: PlanArtefact,
 ): boolean {
   if (!choice?.startsWith(APPROVE_PREFIX)) return false;
-  const ref = parsePlanRefId(choice.slice(APPROVE_PREFIX.length).trim());
-  if (!ref) return false;
-  return ref.planId === doc.planId && ref.rev === doc.rev;
+  const after = choice.slice(APPROVE_PREFIX.length).trim();
+  // 允许副标（如「（级联已开）」）：只取开头的 planId@rev
+  const m = after.match(/^([\p{L}\p{N}][\p{L}\p{N}._-]*)@(\d+)/u);
+  if (!m) return false;
+  return m[1] === doc.planId && Number(m[2]) === doc.rev;
 }
 
-/** 批准框摘要（不含待办、自动级联；那些看 `/plan show`、status）。 */
+/** 批准框摘要（不含待办、两闸；那些看 `/plan show`、status）。 */
 export function formatApproveSummary(doc: PlanArtefact): string {
   const files =
     doc.files.length === 0
@@ -61,9 +63,15 @@ export function formatTodosStatusLine(doc: PlanArtefact, cwd?: string): string {
   const open = todos.items.filter((t) => !t.done).length;
   const done = todos.items.filter((t) => t.done).length;
   const lag = todos.revAtSync !== doc.rev ? "（待办相对契约落后）" : "";
-  const yolo = todos.yolo ? "自动级联分发：开" : "自动级联分发：关";
+  const cascadeOn = todos.cascade === true;
+  const cascade = cascadeOn ? "级联：开" : "级联：关";
+  const dispatch = cascadeOn
+    ? todos.dispatchPerm === true
+      ? "分发权限：开"
+      : "分发权限：关"
+    : "分发权限：—";
   return [
-    `待办：${done}/${todos.items.length} 已勾选，尚余 ${open} 项${lag} · ${yolo}`,
+    `待办：${done}/${todos.items.length} 已勾选，尚余 ${open} 项${lag} · ${cascade} · ${dispatch}`,
     formatTodosChecklistFromState(todos),
   ].join("\n");
 }

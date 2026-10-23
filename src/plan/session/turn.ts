@@ -1,7 +1,7 @@
 /**
  * agent_end 回合引擎：完成 / 澄清 / 同步产物。
- * 每次 sync 出可批准产物后：默认有 UI 再弹批准选择框；自动级联分发开时自动再批（issuer yolo-auto）。
- * `/plan approve` 为无 UI / 规划模式外入口。自动级联分发 ≠ HEADLESS：无 UI 仍须 env。
+ * 每次 sync 出可批准产物后：默认有 UI 再弹批准选择框；级联∧分发权限开时自动再批（issuer auto-dispatch）。
+ * `/plan approve` 为无 UI / 规划模式外入口。两闸 ≠ HEADLESS：无 UI 仍须 env。
  * [PLAN COMPLETE] = 结束规划阶段；[WORKFLOW COMPLETE] = 整段分发收工。
  *
  * plan 不另起运行时：批准只是把版本化产物交进管理器。
@@ -24,12 +24,17 @@ import {
 } from "../artefact/index.js";
 import {
   advanceCurrent,
-  clearYolo,
-  confirmEnableYolo,
+  clearGates,
+  confirmEnableAutoCascade,
+  confirmEnableCascade,
+  confirmEnableDispatchPerm,
   loadTodos,
   loadTodosWithMeta,
-  setYolo,
+  setCascade,
+  setDispatchPerm,
+  setGates,
   YOLO_LEGACY_CLEARED_NOTIFY,
+  YOLO_V2_MIGRATED_NOTIFY,
 } from "../todos/index.js";
 import { bindArtefactToSession, startPlanDispatch } from "./dispatch.js";
 import { type PlanInteraction, showPlanInteraction } from "../ui.js";
@@ -45,18 +50,41 @@ import { planClarifyRequiredPrompt, planRefinePrompt } from "../parse/prompts.js
 import type { PlanSessionState } from "./persist.js";
 
 export const DISPATCH_REVISE = "修改计划";
+/** 关级联时：开启级联（弱确认；本轮一并分发）。 */
+export const DISPATCH_ENABLE_CASCADE = "开启级联（每轮仍确认分发）";
+/** 关级联时：联开两闸（强确认；本轮一并分发）。 */
+export const DISPATCH_ENABLE_CASCADE_AND_AUTO = "开启级联并允许自动分发";
+/** 已开级联且未开分发权限：仅开分发权限（强确认；本轮一并分发）。 */
+export const DISPATCH_ENABLE_AUTO = "允许自动分发";
+/**
+ * 旧单一危险项文案；不列入 approveSelectOptions；classify → stay。
+ * 测例可断言缺席。
+ */
 export const DISPATCH_AUTO_CASCADE =
   "自动级联分发（按待办继续规划并自动分发）";
 /** 旧选项文案，不列入 approveSelectOptions；classify 未知值（含本字串）一律 stay。测例用来断言缺席。 */
 export const DISPATCH_STAY = "留在规划模式";
 
+export const APPROVE_CASCADE_OPEN_SUFFIX = "（级联已开）";
+
 /** 批准框当前选项的唯一来源。摘要/注释不得另列一份，以免再出现「写了瘦身、框上还在」。 */
 export function approveSelectOptions(
   artefact: PlanArtefact,
-  opts?: { lastFailedRunId?: string },
+  opts?: { lastFailedRunId?: string; cascade?: boolean; dispatchPerm?: boolean },
 ): string[] {
-  const options = [approveLabelFor(artefact), DISPATCH_AUTO_CASCADE, DISPATCH_REVISE];
-  if (opts?.lastFailedRunId) options.splice(1, 0, DISPATCH_RESUME_LAST);
+  const cascade = opts?.cascade === true;
+  const dispatchPerm = cascade && opts?.dispatchPerm === true;
+  const approveLabel = cascade && !dispatchPerm
+    ? `${approveLabelFor(artefact)}${APPROVE_CASCADE_OPEN_SUFFIX}`
+    : approveLabelFor(artefact);
+  const options = [approveLabel];
+  if (opts?.lastFailedRunId) options.push(DISPATCH_RESUME_LAST);
+  if (!cascade) {
+    options.push(DISPATCH_ENABLE_CASCADE, DISPATCH_ENABLE_CASCADE_AND_AUTO);
+  } else if (!dispatchPerm) {
+    options.push(DISPATCH_ENABLE_AUTO);
+  }
+  options.push(DISPATCH_REVISE);
   return options;
 }
 
@@ -66,15 +94,25 @@ import {
 } from "./headless.js";
 export { PLAN_HEADLESS_AUTO_DISPATCH_ENV, resolveHeadlessDispatchChoice };
 
+export type DispatchChoiceKind =
+  | "dispatch"
+  | "revise"
+  | "stay"
+  | "resume"
+  | "enable-cascade"
+  | "enable-cascade-and-auto"
+  | "enable-auto";
+
 /** 选择框取消或未知/旧文案都留在规划模式。仅 APPROVE_PREFIX 与当前选项会分发。 */
-export function classifyDispatchChoice(
-  choice: string | undefined,
-): "dispatch" | "revise" | "stay" | "resume" | "auto-cascade" {
+export function classifyDispatchChoice(choice: string | undefined): DispatchChoiceKind {
   if (!choice) return "stay";
   if (choice === DISPATCH_RESUME_LAST) return "resume";
   if (choice.startsWith(APPROVE_PREFIX)) return "dispatch";
   if (choice === DISPATCH_REVISE) return "revise";
-  if (choice === DISPATCH_AUTO_CASCADE) return "auto-cascade";
+  if (choice === DISPATCH_ENABLE_CASCADE) return "enable-cascade";
+  if (choice === DISPATCH_ENABLE_CASCADE_AND_AUTO) return "enable-cascade-and-auto";
+  if (choice === DISPATCH_ENABLE_AUTO) return "enable-auto";
+  // 旧 DISPATCH_AUTO_CASCADE 等未知文案 → stay（fail-closed）
   return "stay";
 }
 
@@ -124,14 +162,27 @@ export function detectPlanModeExit(text: string): "workflow" | "plan" | null {
   return null;
 }
 
-/** 自动级联分发门闩：有 UI 或 HEADLESS env；store.yolo 须为 true（已过 R-MF1）。 */
+/**
+ * 自动批门闩：cascade∧dispatchPerm，且 hasUI === true 或 HEADLESS。
+ * null/undefined/缺省一律不当有 UI（MF1）。
+ */
+export function canAutoDispatch(
+  hasUI: boolean | undefined | null,
+  cascade: boolean | undefined,
+  dispatchPerm: boolean | undefined,
+  headlessChoice: ReturnType<typeof resolveHeadlessDispatchChoice> = resolveHeadlessDispatchChoice(),
+): boolean {
+  if (cascade !== true || dispatchPerm !== true) return false;
+  return hasUI === true || headlessChoice === "dispatch";
+}
+
+/** @deprecated 用 canAutoDispatch */
 export function canYoloAutoDispatch(
   hasUI: boolean,
   yolo: boolean | undefined,
   headlessChoice: ReturnType<typeof resolveHeadlessDispatchChoice> = resolveHeadlessDispatchChoice(),
 ): boolean {
-  if (yolo !== true) return false;
-  return hasUI || headlessChoice === "dispatch";
+  return canAutoDispatch(hasUI, yolo, yolo, headlessChoice);
 }
 
 export async function runPlanTurn(
@@ -181,7 +232,7 @@ export async function runPlanTurn(
   if (!plan || plan.tasks.length === 0) {
     const exitKind = detectPlanModeExit(text);
     if (exitKind === "workflow" || exitKind === "plan") {
-      if (session.planId) clearYolo(deps.getCwd(), session.planId);
+      if (session.planId) clearGates(deps.getCwd(), session.planId);
       exitPlan(
         ctx,
         exitKind === "workflow"
@@ -197,16 +248,24 @@ export async function runPlanTurn(
         session.activeRunId = undefined;
         persistSession();
       }
-      // 自动级联分发：回传先推进 current；随后若 sync 出 Tasks → 自动批（本回合无 Tasks 则仅 refine）。
+      // 级联：回传先推进 current；自动批另看分发权限（本回合无 Tasks 则仅 refine）。
       if (session.planId) {
         try {
           const meta = loadTodosWithMeta(deps.getCwd(), session.planId);
           if (meta.clearedLegacyYolo) {
             ctx.ui.notify(YOLO_LEGACY_CLEARED_NOTIFY, "warning");
+          } else if (meta.migratedYoloToGates) {
+            ctx.ui.notify(YOLO_V2_MIGRATED_NOTIFY, "info");
           }
-          if (meta.state.yolo) {
+          if (meta.state.cascade === true) {
             advanceCurrent(deps.getCwd(), session.planId);
-            ctx.ui.notify("自动级联分发：已推进；有新 Tasks 将自动批准分发", "info");
+            const auto = meta.state.dispatchPerm === true;
+            ctx.ui.notify(
+              auto
+                ? "级联：已推进；有新 Tasks 将自动批准分发"
+                : "级联：已推进；有新 Tasks 仍须确认分发",
+              "info",
+            );
           }
         } catch {
           /* 损坏 store：忽略，继续 refine */
@@ -258,12 +317,14 @@ export async function runPlanTurn(
     ctx.ui.notify(`同步失败（旧平铺路径）：${flatReason}`, "error");
     return;
   }
-  // R-MF1：在 sync（会 loadTodos）前先迁移并通知，避免被 sync 吃掉 cleared 标志
+  // 迁移：在 sync（会 loadTodos）前先迁移并通知，避免被 sync 吃掉标志
   if (session.planId) {
     try {
       const pre = loadTodosWithMeta(deps.getCwd(), session.planId);
       if (pre.clearedLegacyYolo) {
         ctx.ui.notify(YOLO_LEGACY_CLEARED_NOTIFY, "warning");
+      } else if (pre.migratedYoloToGates) {
+        ctx.ui.notify(YOLO_V2_MIGRATED_NOTIFY, "info");
       }
     } catch {
       /* 损坏：sync 侧另处理 */
@@ -282,11 +343,15 @@ export async function runPlanTurn(
   bindArtefactToSession(session, artefact);
   persistSession();
 
-  let yolo = false;
+  let cascade = false;
+  let dispatchPerm = false;
   try {
-    yolo = loadTodos(deps.getCwd(), artefact.planId).yolo === true;
+    const todos = loadTodos(deps.getCwd(), artefact.planId);
+    cascade = todos.cascade === true;
+    dispatchPerm = todos.dispatchPerm === true;
   } catch {
-    yolo = false;
+    cascade = false;
+    dispatchPerm = false;
   }
 
   const approveDeps = {
@@ -297,35 +362,35 @@ export async function runPlanTurn(
     persistSession,
   };
 
-  // 自动级联分发自动批（有 UI，或无 UI + HEADLESS）；失败回落弹 select / notify（N1）。
-  if (canYoloAutoDispatch(ctx.hasUI, yolo)) {
+  // 两闸自动批（hasUI===true，或 HEADLESS）；issuer 恒 auto-dispatch。失败回落弹 select / notify。
+  if (canAutoDispatch(ctx.hasUI, cascade, dispatchPerm)) {
     ctx.ui.notify(
-      `自动级联分发：自动批准 ${artefact.planId}@${artefact.rev}`,
-      ctx.hasUI ? "info" : "warning",
+      `分发权限：自动批准 ${artefact.planId}@${artefact.rev}`,
+      ctx.hasUI === true ? "info" : "warning",
     );
     const outcome = await dispatchPinnedArtefact(deps, ctx, session, artefact, {
-      issuer: "yolo-auto",
+      issuer: "auto-dispatch",
       repopOnDrift: true,
     });
     if (outcome === "dispatched" || outcome === "rev-drift") return;
-    if (ctx.hasUI) {
-      ctx.ui.notify("自动级联分发失败，请手批或留在规划。", "warning");
+    if (ctx.hasUI === true) {
+      ctx.ui.notify("自动分发失败，请手批或留在规划。", "warning");
       await runExplicitApproveFlow(ctx, session, artefact, approveDeps);
       return;
     }
     ctx.ui.notify(
-      `自动级联分发失败。请 /plan approve ${artefact.planId}@${artefact.rev}，或检查 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}。`,
+      `自动分发失败。请 /plan approve ${artefact.planId}@${artefact.rev}，或检查 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}。`,
       "error",
     );
     return;
   }
 
-  if (ctx.hasUI) {
+  if (ctx.hasUI === true) {
     await runExplicitApproveFlow(ctx, session, artefact, approveDeps);
     return;
   }
 
-  // 无头自动批准仅认独立 env（≠ 自动级联分发）。自动级联分发 + 无 UI + 无 env → fail-closed。
+  // 两闸未开 + HEADLESS → headless-auto（不算 /workflows run 已批准）。
   if (resolveHeadlessDispatchChoice() === "dispatch") {
     ctx.ui.notify(
       `无 UI：已按 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}=1 批准 ${artefact.planId}@${artefact.rev}。`,
@@ -335,9 +400,9 @@ export async function runPlanTurn(
     return;
   }
 
-  if (yolo) {
+  if (cascade && dispatchPerm) {
     ctx.ui.notify(
-      `自动级联分发已开但无 UI：不会静默批准。请 /plan approve ${artefact.planId}@${artefact.rev}，或设 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}=1。`,
+      `分发权限已开但无 UI：不会静默批准。请 /plan approve ${artefact.planId}@${artefact.rev}，或设 ${PLAN_HEADLESS_AUTO_DISPATCH_ENV}=1。`,
       "warning",
     );
     return;
@@ -368,7 +433,7 @@ export interface ExplicitApproveDeps {
 }
 
 /**
- * 批准选择框 + 分发。主路径：每次 Tasks/revise sync 后由 runPlanTurn 调用（自动级联分发关时）。
+ * 批准选择框 + 分发。主路径：每次 Tasks/revise sync 后由 runPlanTurn 调用（未开自动批时）。
  * `/plan approve`（无 UI 或模式外）也走这里；无 UI 时直接按当前 rev 分发。
  * 选项只来自 approveSelectOptions；关掉框 / 未知文案不分发。待办看 /plan show、status。
  */
@@ -398,29 +463,79 @@ export async function runExplicitApproveFlow(
     return false;
   };
 
-  const enableAutoCascadeOrAbort = async (): Promise<boolean> => {
-    const cwd = deps.getCwd();
+  const loadGatesOrAbort = ():
+    | { ok: true; cascade: boolean; dispatchPerm: boolean }
+    | { ok: false } => {
     try {
-      if (loadTodos(cwd, artefact.planId).yolo === true) return true;
+      const s = loadTodos(deps.getCwd(), artefact.planId);
+      return { ok: true, cascade: s.cascade === true, dispatchPerm: s.dispatchPerm === true };
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
-      ctx.ui.notify(`待办拒载，无法开启自动级联分发：${msg}`, "error");
-      return false;
+      ctx.ui.notify(`待办拒载，无法切换闸：${msg}`, "error");
+      return { ok: false };
     }
-    const ok = await confirmEnableYolo(ctx.ui);
+  };
+
+  const enableCascadeOrAbort = async (): Promise<boolean> => {
+    if (!loadGatesOrAbort().ok) return false;
+    const ok = await confirmEnableCascade(ctx.ui);
     if (!ok) {
-      ctx.ui.notify("已取消，自动级联分发仍关。", "info");
+      ctx.ui.notify("已取消，级联仍关。", "info");
       return false;
     }
     try {
-      setYolo(cwd, artefact.planId, true);
+      setCascade(deps.getCwd(), artefact.planId, true);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      ctx.ui.notify(`待办写入失败：${msg}`, "error");
+      return false;
+    }
+    ctx.ui.notify("已开级联：回传后推进；每轮仍确认分发。", "info");
+    return true;
+  };
+
+  const enableDispatchPermOrAbort = async (): Promise<boolean> => {
+    const gates = loadGatesOrAbort();
+    if (!gates.ok) return false;
+    if (!gates.cascade) {
+      ctx.ui.notify("须先开启级联，才能允许自动分发。", "warning");
+      return false;
+    }
+    const ok = await confirmEnableDispatchPerm(ctx.ui);
+    if (!ok) {
+      ctx.ui.notify("已取消，分发权限仍关。", "info");
+      return false;
+    }
+    try {
+      setDispatchPerm(deps.getCwd(), artefact.planId, true);
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       ctx.ui.notify(`待办写入失败：${msg}`, "error");
       return false;
     }
     ctx.ui.notify(
-      "已开自动级联分发：回传后推进；有新 Tasks 将自动批准分发（仍 ≠ 无头 env）。",
+      "已允许自动分发：有新 Tasks 将跳过批准框自动 materialize/start（仍 ≠ 无头 env）。",
+      "warning",
+    );
+    return true;
+  };
+
+  const enableBothOrAbort = async (): Promise<boolean> => {
+    if (!loadGatesOrAbort().ok) return false;
+    const ok = await confirmEnableAutoCascade(ctx.ui);
+    if (!ok) {
+      ctx.ui.notify("已取消，两闸仍关。", "info");
+      return false;
+    }
+    try {
+      setGates(deps.getCwd(), artefact.planId, { cascade: true, dispatchPerm: true });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      ctx.ui.notify(`待办写入失败：${msg}`, "error");
+      return false;
+    }
+    ctx.ui.notify(
+      "已开级联并允许自动分发：回传后推进；有新 Tasks 将自动批准分发（仍 ≠ 无头 env）。",
       "warning",
     );
     return true;
@@ -428,13 +543,19 @@ export async function runExplicitApproveFlow(
 
   let choice: string | undefined;
   if (ctx.hasUI) {
+    const gates = loadGatesOrAbort();
+    const cascade = gates.ok ? gates.cascade : false;
+    const dispatchPerm = gates.ok ? gates.dispatchPerm : false;
     const options = approveSelectOptions(artefact, {
       lastFailedRunId: session.lastFailedRunId,
+      cascade,
+      dispatchPerm,
     });
-    choice = await ctx.ui.select(
-      `${formatApproveSummary(artefact)}\n\n钉住当前 rev；改完会再弹。`,
-      options,
-    );
+    const hint =
+      cascade && dispatchPerm
+        ? "分发权限开：关请 /plan dispatch-perm off"
+        : "钉住当前 rev；改完会再弹。";
+    choice = await ctx.ui.select(`${formatApproveSummary(artefact)}\n\n${hint}`, options);
   } else {
     choice = approveLabelFor(artefact);
   }
@@ -459,9 +580,12 @@ export async function runExplicitApproveFlow(
     }
     return;
   }
-  if (kind === "auto-cascade") {
-    const enabled = await enableAutoCascadeOrAbort();
-    if (!enabled) return;
+  if (kind === "enable-cascade") {
+    if (!(await enableCascadeOrAbort())) return;
+  } else if (kind === "enable-cascade-and-auto") {
+    if (!(await enableBothOrAbort())) return;
+  } else if (kind === "enable-auto") {
+    if (!(await enableDispatchPermOrAbort())) return;
   } else if (kind === "dispatch") {
     if (ctx.hasUI && !matchesApprovedRef(choice, artefact)) {
       ctx.ui.notify("批准已过期或文案不匹配：请重新选择当前 planId@rev。", "warning");
@@ -493,7 +617,7 @@ async function dispatchPinnedArtefact(
   session: PlanSessionState,
   artefact: PlanArtefact,
   options?: {
-    issuer?: "user-approve" | "headless-auto" | "yolo-auto" | "cascade";
+    issuer?: "user-approve" | "headless-auto" | "yolo-auto" | "cascade" | "auto-dispatch";
     repopOnDrift?: boolean;
   },
 ): Promise<"dispatched" | "rev-drift" | "failed"> {
@@ -506,7 +630,7 @@ async function dispatchPinnedArtefact(
     );
     bindArtefactToSession(session, latest);
     deps.persistSession();
-    if (options?.repopOnDrift !== false && ctx.hasUI && deps.pi) {
+    if (options?.repopOnDrift !== false && ctx.hasUI === true && deps.pi) {
       await runExplicitApproveFlow(ctx, session, latest, {
         pi: deps.pi,
         getManager: deps.getManager,
