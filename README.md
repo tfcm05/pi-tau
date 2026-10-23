@@ -187,7 +187,7 @@ Pi 可以直接用 `workflow_control` 工具管理后台运行，而不必让你
 | `/workflows save <name>` | 把最新脚本保存为可复用命令 |
 | `/workflows run <planId[@rev]>` | 重跑已批准的 plan 脚本（不弹批准框、不改 plan 文件；无批准记录、rev 不符、plan.md 缺失、plan.md / workflow.js 批准后被改动则拒绝；省略 `@rev` 取最近一次批准） |
 | `/plan` / `/plan help` | 子命令帮助卡 |
-| `/plan <任务>` | 进入规划（复杂任务先澄清；默认可再弹批准；级联∧分发权限=自动再批；`[PLAN COMPLETE]` / `[WORKFLOW COMPLETE]` / `/plan exit` 离模） |
+| `/plan <任务>` | 进入规划（复杂任务先澄清；默认可再弹批准；级联与分发权限均开=自动再批；`[PLAN COMPLETE]` / `[WORKFLOW COMPLETE]` / `/plan exit` 离模） |
 | `/plan status` | 当前会话与绑定产物 |
 | `/plan list` | 列出 `.pi/plans` |
 | `/plan show [id]` | 查看产物摘要（默认当前绑定） |

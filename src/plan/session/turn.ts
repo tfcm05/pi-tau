@@ -1,6 +1,6 @@
 /**
  * agent_end 回合引擎：完成 / 澄清 / 同步产物。
- * 每次 sync 出可批准产物后：默认有 UI 再弹批准选择框；级联∧分发权限开时自动再批（issuer auto-dispatch）。
+ * 每次 sync 出可批准产物后：默认有 UI 再弹批准选择框；级联与分发权限均开时自动再批（issuer auto-dispatch）。
  * `/plan approve` 为无 UI / 规划模式外入口。两闸 ≠ HEADLESS：无 UI 仍须 env。
  * [PLAN COMPLETE] = 结束规划阶段；[WORKFLOW COMPLETE] = 整段分发收工。
  *
@@ -311,7 +311,7 @@ export async function runPlanTurn(
     persistSession();
   }
 
-  // 聊天草稿 → 磁盘产物（唯一真相）；有 UI 时弹出批准框（批准 / 自动级联分发 / 修改；关掉框不分发）。
+  // 聊天草稿 → 磁盘产物（唯一真相）；有 UI 时弹出批准框（批准 / 开启级联·分发权限 / 修改；关掉框不分发）。
   const flatReason = flatPathRejectReason(session.planPath);
   if (flatReason) {
     ctx.ui.notify(`同步失败（旧平铺路径）：${flatReason}`, "error");
@@ -365,7 +365,7 @@ export async function runPlanTurn(
   // 两闸自动批（hasUI===true，或 HEADLESS）；issuer 恒 auto-dispatch。失败回落弹 select / notify。
   if (canAutoDispatch(ctx.hasUI, cascade, dispatchPerm)) {
     ctx.ui.notify(
-      `分发权限：自动批准 ${artefact.planId}@${artefact.rev}`,
+      `自动分发：自动批准 ${artefact.planId}@${artefact.rev}`,
       ctx.hasUI === true ? "info" : "warning",
     );
     const outcome = await dispatchPinnedArtefact(deps, ctx, session, artefact, {

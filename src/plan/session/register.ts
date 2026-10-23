@@ -57,7 +57,7 @@ export interface PlanModeOptions {
 }
 
 // 计划会话：编写 与 批准分发 分阶段。/plan <任务> 进入，子命令见 slash.ts；
-// 每次 Tasks/revise sync 后有 UI 再弹批准框（主路径；批准 / 自动级联分发 / 修改；关掉框不分发）。
+// 每次 Tasks/revise sync 后有 UI 再弹批准框（主路径；批准 / 开启级联·分发权限 / 修改；关掉框不分发）。
 // /plan approve 为无 UI / 规划模式外入口。 [PLAN COMPLETE]=结束规划阶段；[WORKFLOW COMPLETE]=整段收工（均须无待批 Tasks）。
 // 状态经 plan-session custom entry 持久化，session_start 时恢复。
 type PlanSession = PlanSessionState;
@@ -109,7 +109,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
     const clarifyFirst = needsClarification(task);
     session = {
       task,
-      cascade: false, // 产品面已删；忽略 initial.cascade，勿升级为自动级联分发
+      cascade: false, // 产品面已删；忽略 initial.cascade，勿升级为任一门闸（级联/分发权限）
       round: initial?.round ?? 0,
       allowPermission: initial?.allowPermission ?? false,
       // 简单任务视为已澄清；复杂任务等 [PLAN ASK]/CHOOSE 回答后再 true
@@ -543,7 +543,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
             }
             const id = session?.planId;
             if (!id) {
-              ctx.ui.notify("当前无绑定产物，无法切换自动级联。", "warning");
+              ctx.ui.notify("当前无绑定产物，无法切换级联/分发权限。", "warning");
               return;
             }
             if (intent.mode === "off") {
