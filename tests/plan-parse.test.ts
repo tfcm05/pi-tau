@@ -9,7 +9,7 @@ import {
   toPlanSessionSnapshot,
   unconsumedWorkflowResult,
 } from "../src/plan/session/persist.js";
-import { classifyDispatchChoice, DISPATCH_AUTO_CASCADE } from "../src/plan/session/turn.js";
+import { classifyDispatchChoice, DISPATCH_AUTO_CASCADE, DISPATCH_ENABLE_CASCADE, DISPATCH_ENABLE_AUTO } from "../src/plan/session/turn.js";
 
 function custom(customType: string, content = customType): PlanCard {
   return { role: "custom", customType, content, display: false, timestamp: 1 };
@@ -72,7 +72,9 @@ test("选择框取消或旧「留在规划模式」文案仍 stay", () => {
   assert.equal(classifyDispatchChoice("立即分发（本轮）"), "stay");
   assert.equal(classifyDispatchChoice("级联（结果回传后继续规划并再弹批准）"), "stay");
   assert.equal(classifyDispatchChoice("修改计划"), "revise");
-  assert.equal(classifyDispatchChoice(DISPATCH_AUTO_CASCADE), "auto-cascade");
+  assert.equal(classifyDispatchChoice(DISPATCH_AUTO_CASCADE), "stay");
+  assert.equal(classifyDispatchChoice(DISPATCH_ENABLE_CASCADE), "enable-cascade");
+  assert.equal(classifyDispatchChoice(DISPATCH_ENABLE_AUTO), "enable-auto");
 });
 
 test("workflow-result 之后没有回复才需要补 refine", () => {

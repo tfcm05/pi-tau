@@ -203,7 +203,8 @@ test("/plan show 待办块含清单与自动级联；损坏 fail-closed", () => 
     );
     const block = formatTodosStatusLine(doc, cwd);
     assert.match(block, /待办：1\/2 已勾选，尚余 1 项（待办相对契约落后）/);
-    assert.match(block, /自动级联分发：开/);
+    assert.match(block, /级联：开/);
+    assert.match(block, /分发权限：开/);
     assert.match(block, /✓ 写测试/);
     assert.match(block, /○ 改 slash ←/);
 

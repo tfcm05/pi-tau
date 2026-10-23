@@ -44,7 +44,7 @@ interface Env {
     doc: PlanArtefact,
     options?: StartPlanDispatchOptions,
   ): Promise<{ runId: string | undefined; notes: string[] }>;
-  approve(doc: PlanArtefact, issuer?: "user-approve" | "cascade" | "yolo-auto" | "headless-auto"): Promise<void>;
+  approve(doc: PlanArtefact, issuer?: "user-approve" | "cascade" | "yolo-auto" | "headless-auto" | "auto-dispatch"): Promise<void>;
 }
 
 async function withEnv(fn: (env: Env) => Promise<void>): Promise<void> {
@@ -166,7 +166,7 @@ test("run_unapproved_plan_is_rejected_without_start", async () => {
 });
 
 test("run_accepts_auto_cascade_issuers", async () => {
-  for (const issuer of ["yolo-auto", "cascade"] as const) {
+  for (const issuer of ["auto-dispatch", "yolo-auto", "cascade"] as const) {
     await withEnv(async (env) => {
       const doc = syncArtefactFromDispatchPlan(env.cwd, "演示", plan("a"), null);
       await env.approve(doc, issuer);
