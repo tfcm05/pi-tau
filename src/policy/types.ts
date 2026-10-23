@@ -41,7 +41,7 @@ export interface DispatchCapsule {
   budget?: { tokenBudget?: number; maxAgents?: number };
   policies: TaskPolicy[];
   issuedAt: string;
-  issuer: "user-approve" | "headless-auto" | "yolo-auto" | "cascade";
+  issuer: "user-approve" | "headless-auto" | "yolo-auto" | "cascade" | "auto-dispatch";
 }
 
 /** 密封文件内容：单 task 卡 + 回指 capsule。 */

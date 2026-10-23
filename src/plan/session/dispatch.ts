@@ -33,7 +33,7 @@ export function bindArtefactToSession(session: PlanSessionState, doc: PlanArtefa
 
 export interface StartPlanDispatchOptions {
   /** 无 UI 自动批准时必须为 headless-auto。 */
-  issuer?: "user-approve" | "headless-auto" | "yolo-auto" | "cascade";
+  issuer?: "user-approve" | "headless-auto" | "yolo-auto" | "cascade" | "auto-dispatch";
   /** 测试可注入；缺省 process.env 判定。 */
   headless?: boolean;
   /** 成功通知文案：approve（缺省，批准分发）或 rerun（`/workflows run` 重跑已批准版）。 */

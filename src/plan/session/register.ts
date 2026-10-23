@@ -18,11 +18,15 @@ import {
   parsePlanRefId,
 } from "../artefact/index.js";
 import {
-  clearYolo,
+  clearGates,
+  confirmEnableAutoCascade,
+  confirmEnableCascade,
+  confirmEnableDispatchPerm,
+  loadTodos,
   loadTodosWithMeta,
-  setYolo,
-  YOLO_ENABLE_CONFIRM_BODY,
-  YOLO_ENABLE_CONFIRM_TITLE,
+  setCascade,
+  setDispatchPerm,
+  setGates,
   YOLO_HEADLESS_FLAG,
 } from "../todos/index.js";
 import {
@@ -53,7 +57,7 @@ export interface PlanModeOptions {
 }
 
 // 计划会话：编写 与 批准分发 分阶段。/plan <任务> 进入，子命令见 slash.ts；
-// 每次 Tasks/revise sync 后有 UI 再弹批准框（主路径；批准 / 自动级联分发 / 修改；关掉框不分发）。
+// 每次 Tasks/revise sync 后有 UI 再弹批准框（主路径；批准 / 开启级联·分发权限 / 修改；关掉框不分发）。
 // /plan approve 为无 UI / 规划模式外入口。 [PLAN COMPLETE]=结束规划阶段；[WORKFLOW COMPLETE]=整段收工（均须无待批 Tasks）。
 // 状态经 plan-session custom entry 持久化，session_start 时恢复。
 type PlanSession = PlanSessionState;
@@ -91,8 +95,8 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
     ctx: { ui: { setStatus(key: string, value: unknown): void; notify(message: string, type?: "info" | "warning" | "error"): void } },
     notify: string,
   ): void {
-    // COMPLETE / WORKFLOW COMPLETE / /plan exit：关 yolo（≠ 清 HEADLESS）。
-    if (session?.planId) clearYolo(getCwd(), session.planId);
+    // COMPLETE / WORKFLOW COMPLETE / /plan exit：关两闸（≠ 清 HEADLESS）。
+    if (session?.planId) clearGates(getCwd(), session.planId);
     session = null;
     persistSession();
     ctx.ui.setStatus("plan-mode", undefined);
@@ -105,7 +109,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
     const clarifyFirst = needsClarification(task);
     session = {
       task,
-      cascade: false, // 产品面已删；忽略 initial.cascade，勿升级为自动级联分发
+      cascade: false, // 产品面已删；忽略 initial.cascade，勿升级为任一门闸（级联/分发权限）
       round: initial?.round ?? 0,
       allowPermission: initial?.allowPermission ?? false,
       // 简单任务视为已澄清；复杂任务等 [PLAN ASK]/CHOOSE 回答后再 true
@@ -237,16 +241,21 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
       : "限制中（shell 只读 · 写入仅规划产物；/plan unlock on 仅放开规划主会话）";
     const run = s.activeRunId ? s.activeRunId : "无";
     const fail = s.lastFailedRunId ? s.lastFailedRunId : "无";
-    let yoloLine = "自动级联分发：关";
+    let cascadeLine = "级联：关";
+    let dispatchLine = "分发权限：—";
     if (s.planId) {
       try {
         const meta = loadTodosWithMeta(getCwd(), s.planId);
-        if (meta.clearedLegacyYolo) {
-          /* status 只展示；迁移通知由面板/回合负责 */
-        }
-        yoloLine = meta.state.yolo ? "自动级联分发：开" : "自动级联分发：关";
+        const on = meta.state.cascade === true;
+        cascadeLine = on ? "级联：开" : "级联：关";
+        dispatchLine = on
+          ? meta.state.dispatchPerm === true
+            ? "分发权限：开"
+            : "分发权限：关"
+          : "分发权限：—";
       } catch {
-        yoloLine = "自动级联分发：（待办不可用）";
+        cascadeLine = "级联：（待办不可用）";
+        dispatchLine = "分发权限：（待办不可用）";
       }
     }
     return [
@@ -256,7 +265,8 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
       `  澄清：${s.clarified ? "是" : "否（复杂任务请先 ASK/CHOOSE）"}`,
       `  权限：${perm}`,
       `  轮次：${s.round}`,
-      `  ${yoloLine}`,
+      `  ${cascadeLine}`,
+      `  ${dispatchLine}`,
       `  进行中：${run}`,
       `  可重跑：${fail}`,
       "",
@@ -434,69 +444,137 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
             await printPlan(`${formatApproveSummary(doc)}\n${formatTodosStatusLine(doc, getCwd())}\n\n${formatPlanUsageLine()}`);
             return;
           }
-          case "auto-cascade": {
+          case "cascade": {
+            if (intent.mode === "invalid") {
+              ctx.ui.notify("用法：/plan cascade on|off。开启须确认（不含跳过批准框）。", "warning");
+              return;
+            }
+            const id = session?.planId;
+            if (!id) {
+              ctx.ui.notify("当前无绑定产物，无法切换级联。", "warning");
+              return;
+            }
+            if (intent.mode === "off") {
+              setCascade(getCwd(), id, false);
+              ctx.ui.notify("已关级联（分发权限一并关闭）。", "info");
+              return;
+            }
+            const uiPresent =
+              typeof (ctx as { hasUI?: boolean }).hasUI === "boolean"
+                ? (ctx as { hasUI?: boolean }).hasUI === true
+                : typeof ctx.ui?.confirm === "function" || typeof ctx.ui?.select === "function";
+            if (uiPresent) {
+              const ok = await confirmEnableCascade(ctx.ui);
+              if (!ok) {
+                ctx.ui.notify("已取消，级联仍关。", "info");
+                return;
+              }
+            }
+            // 级联弱确认；无 UI 也可直接开（不含自动批）
+            setCascade(getCwd(), id, true);
+            ctx.ui.notify("已开级联：回传后继续规划，每轮仍确认分发。", "info");
+            return;
+          }
+          case "dispatch-perm": {
             if (intent.mode === "invalid") {
               ctx.ui.notify(
-                `用法：/plan auto-cascade on|off [${YOLO_HEADLESS_FLAG}]（别名 cascade-auto / yolo）。开启须确认或带旗。`,
+                `用法：/plan dispatch-perm on|off [${YOLO_HEADLESS_FLAG}]（别名 dispatch）。开启须级联已开，且确认或带旗。`,
                 "warning",
               );
               return;
             }
             const id = session?.planId;
             if (!id) {
-              ctx.ui.notify("当前无绑定产物，无法切换自动级联分发。", "warning");
+              ctx.ui.notify("当前无绑定产物，无法切换分发权限。", "warning");
               return;
             }
             if (intent.mode === "off") {
-              setYolo(getCwd(), id, false);
-              ctx.ui.notify("已关自动级联分发。", "info");
+              setDispatchPerm(getCwd(), id, false);
+              ctx.ui.notify("已关分发权限。", "info");
               return;
             }
-            // on
-            const hasUI = Boolean((ctx as ExtensionCommandContext & { hasUI?: boolean }).hasUI);
-            // ExtensionCommandContext 通常有 UI；无 UI / 明确 hasUI===false 时须旗
+            let cascadeOn = false;
+            try {
+              cascadeOn = loadTodos(getCwd(), id).cascade === true;
+            } catch (error) {
+              const msg = error instanceof Error ? error.message : String(error);
+              ctx.ui.notify(`待办拒载：${msg}`, "error");
+              return;
+            }
+            if (!cascadeOn) {
+              ctx.ui.notify("须先 /plan cascade on，才能开启分发权限。", "warning");
+              return;
+            }
             const uiPresent =
               typeof (ctx as { hasUI?: boolean }).hasUI === "boolean"
-                ? Boolean((ctx as { hasUI?: boolean }).hasUI)
+                ? (ctx as { hasUI?: boolean }).hasUI === true
                 : typeof ctx.ui?.confirm === "function" || typeof ctx.ui?.select === "function";
             if (!uiPresent) {
               if (!intent.understandAutoDispatch) {
                 ctx.ui.notify(
-                  `无 UI 开启自动级联分发须带 ${YOLO_HEADLESS_FLAG}（将跳过批准框并自动 materialize/start）。`,
+                  `无 UI 开启分发权限须带 ${YOLO_HEADLESS_FLAG}（将跳过批准框并自动 materialize/start）。`,
                   "warning",
                 );
                 return;
               }
-              setYolo(getCwd(), id, true);
-              ctx.ui.notify("已开自动级联分发（无头确认旗）。有新 Tasks 且设 HEADLESS env 才会自动批。", "warning");
+              setDispatchPerm(getCwd(), id, true);
+              ctx.ui.notify("已开分发权限（无头确认旗）。有新 Tasks 且设 HEADLESS env 才会自动批。", "warning");
               return;
             }
-            // 有 UI：二次确认
-            let ok = false;
-            if (typeof ctx.ui.confirm === "function") {
-              ok = Boolean(await ctx.ui.confirm(YOLO_ENABLE_CONFIRM_TITLE, YOLO_ENABLE_CONFIRM_BODY));
-            } else if (typeof ctx.ui.select === "function") {
-              const choice = await ctx.ui.select(
-                `${YOLO_ENABLE_CONFIRM_TITLE}\n${YOLO_ENABLE_CONFIRM_BODY}`,
-                ["确认开启（跳过批准框并自动分发）", "取消"],
-              );
-              ok = choice === "确认开启（跳过批准框并自动分发）";
-            } else if (intent.understandAutoDispatch) {
-              ok = true;
-            } else {
+            const ok = await confirmEnableDispatchPerm(ctx.ui);
+            if (!ok) {
+              ctx.ui.notify("已取消，分发权限仍关。", "info");
+              return;
+            }
+            setDispatchPerm(getCwd(), id, true);
+            ctx.ui.notify(
+              "已开分发权限：有新 Tasks 将跳过批准框自动 materialize/start（仍 ≠ 无头 env）。",
+              "warning",
+            );
+            return;
+          }
+          case "auto-cascade": {
+            if (intent.mode === "invalid") {
               ctx.ui.notify(
-                `开启自动级联分发须确认；无确认框时请带 ${YOLO_HEADLESS_FLAG}。`,
+                `用法：/plan auto-cascade on|off [${YOLO_HEADLESS_FLAG}]（别名 cascade-auto / yolo）。联开两闸须确认或带旗。`,
                 "warning",
               );
               return;
             }
-            if (!ok) {
-              ctx.ui.notify("已取消，自动级联分发仍关。", "info");
+            const id = session?.planId;
+            if (!id) {
+              ctx.ui.notify("当前无绑定产物，无法切换级联/分发权限。", "warning");
               return;
             }
-            setYolo(getCwd(), id, true);
+            if (intent.mode === "off") {
+              setGates(getCwd(), id, { cascade: false, dispatchPerm: false });
+              ctx.ui.notify("已关级联与分发权限。", "info");
+              return;
+            }
+            const uiPresent =
+              typeof (ctx as { hasUI?: boolean }).hasUI === "boolean"
+                ? (ctx as { hasUI?: boolean }).hasUI === true
+                : typeof ctx.ui?.confirm === "function" || typeof ctx.ui?.select === "function";
+            if (!uiPresent) {
+              if (!intent.understandAutoDispatch) {
+                ctx.ui.notify(
+                  `无 UI 联开两闸须带 ${YOLO_HEADLESS_FLAG}（将跳过批准框并自动 materialize/start）。`,
+                  "warning",
+                );
+                return;
+              }
+              setGates(getCwd(), id, { cascade: true, dispatchPerm: true });
+              ctx.ui.notify("已开级联并允许自动分发（无头确认旗）。有新 Tasks 且设 HEADLESS env 才会自动批。", "warning");
+              return;
+            }
+            const ok = await confirmEnableAutoCascade(ctx.ui);
+            if (!ok) {
+              ctx.ui.notify("已取消，两闸仍关。", "info");
+              return;
+            }
+            setGates(getCwd(), id, { cascade: true, dispatchPerm: true });
             ctx.ui.notify(
-              "已开自动级联分发：回传后推进；有新 Tasks 将自动批准分发（仍 ≠ 无头 env）。",
+              "已开级联并允许自动分发：回传后推进；有新 Tasks 将自动批准分发（仍 ≠ 无头 env）。",
               "warning",
             );
             return;

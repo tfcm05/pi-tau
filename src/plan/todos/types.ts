@@ -10,12 +10,12 @@ export interface PlanTodoItem {
 }
 
 /**
- * v1：旧「仅推进 current、不自动批」语义（产品曾称 YOLO）。
- * v2：自动级联分发（回传推进 + Tasks sync 自动再批；须确认开启）。
- * 加载 v1 时若 yolo:true → 强制 false 并升 v2（R-MF1）。
+ * v1：旧「仅推进 current、不自动批」语义（产品曾称 YOLO）；加载时两闸强制 false（R-MF1）。
+ * v2：单闸 `yolo`=自动级联分发；仅 v2 + yolo:true → 两闸均 true 并升 v3。
+ * v3：两闸 `cascade` + `dispatchPerm`；写路径停写 yolo。
  */
 export interface PlanTodoState {
-  v: 1 | 2;
+  v: 1 | 2 | 3;
   planId: string;
   revAtSync: number;
   items: PlanTodoItem[];
@@ -23,25 +23,51 @@ export interface PlanTodoState {
   currentIndex: number;
   updatedAt: string;
   /**
-   * 产品名：自动级联分发。磁盘字段名仍为 yolo（便宜兼容；UI/斜杠勿再展示 YOLO）。
-   * 默认 false；COMPLETE/exit 强制 false。
-   * v2 语义：开 = 回传推进 + 有 UI（或 HEADLESS env）时自动批准分发。
-   * 勾选 / 下一项永不 materialize。
+   * 级联：允许多轮回传→再规划；开启确认一次。
+   * 默认 false；关时同一 save 强制 dispatchPerm=false；COMPLETE/exit 强制 false。
+   */
+  cascade?: boolean;
+  /**
+   * 分发权限：级联已开时 Tasks sync 可否静默再批。
+   * 默认 false；孤立 true（无级联）读时 normalize 为 false。
+   */
+  dispatchPerm?: boolean;
+  /**
+   * 仅迁移读；写路径停写。v1/v2 磁盘可能仍带此字段。
+   * @deprecated 用 cascade + dispatchPerm
    */
   yolo?: boolean;
 }
 
-export const PLAN_TODO_STATE_V = 2 as const;
+export const PLAN_TODO_STATE_V = 3 as const;
 
+/** v1 + yolo:true 清零通知（不得继承为静默再批）。 */
 export const YOLO_LEGACY_CLEARED_NOTIFY =
-  "自动级联分发（原 YOLO）已升级为含自动批准，已关闭；若需要请用 /plan auto-cascade 重新打开（须确认）";
+  "自动级联分发（原 YOLO）已升级为级联+分发权限，已关闭；若需要请用 /plan cascade 与 /plan dispatch-perm（或 /plan auto-cascade）重新打开（须确认）";
 
-export const YOLO_ENABLE_CONFIRM_TITLE = "开启自动级联分发";
+/** v2 + yolo:true → 两闸均开。 */
+export const YOLO_V2_MIGRATED_NOTIFY =
+  "已拆成级联+分发权限（均开，等同原自动级联）";
 
-/** 二次确认文案必须含此句（R-MF2 / 测例可断言）。 */
-export const YOLO_ENABLE_CONFIRM_PHRASE =
+export const CASCADE_ENABLE_CONFIRM_TITLE = "开启级联";
+/** 弱确认：不得含「跳过批准框」。 */
+export const CASCADE_ENABLE_CONFIRM_BODY =
+  "回传后继续规划，每轮仍确认分发，除非另开分发权限。可随时 /plan cascade off 关闭。";
+
+export const DISPATCH_PERM_ENABLE_CONFIRM_TITLE = "允许自动分发";
+/** 强确认必含短语（测例可断言）。 */
+export const DISPATCH_PERM_ENABLE_CONFIRM_PHRASE =
   "将跳过批准框，在后续 Tasks sync 时自动 materialize 并 start";
+export const DISPATCH_PERM_ENABLE_CONFIRM_BODY = `${DISPATCH_PERM_ENABLE_CONFIRM_PHRASE}。可随时 /plan dispatch-perm off 关闭。`;
 
-export const YOLO_ENABLE_CONFIRM_BODY = `${YOLO_ENABLE_CONFIRM_PHRASE}。可随时 /plan auto-cascade off 关闭。`;
+export const AUTO_CASCADE_ENABLE_CONFIRM_TITLE = "开启级联并允许自动分发";
+export const AUTO_CASCADE_ENABLE_CONFIRM_BODY = `${DISPATCH_PERM_ENABLE_CONFIRM_PHRASE}。等同同时打开级联与分发权限。可随时 /plan auto-cascade off 关闭。`;
+
+/** @deprecated 旧名；等同 DISPATCH_PERM_ENABLE_CONFIRM_* */
+export const YOLO_ENABLE_CONFIRM_TITLE = AUTO_CASCADE_ENABLE_CONFIRM_TITLE;
+/** @deprecated */
+export const YOLO_ENABLE_CONFIRM_PHRASE = DISPATCH_PERM_ENABLE_CONFIRM_PHRASE;
+/** @deprecated */
+export const YOLO_ENABLE_CONFIRM_BODY = AUTO_CASCADE_ENABLE_CONFIRM_BODY;
 
 export const YOLO_HEADLESS_FLAG = "--i-understand-auto-dispatch";

@@ -24,8 +24,10 @@ export class TodosStoreError extends Error {
 
 export interface LoadTodosMeta {
   state: PlanTodoState;
-  /** R-MF1：旧世代 yolo:true 已强制关闭并 persist。 */
+  /** v1 + yolo:true → 两闸 false 并 persist。 */
   clearedLegacyYolo: boolean;
+  /** v2 + yolo:true → 两闸 true 并 persist。 */
+  migratedYoloToGates: boolean;
 }
 
 function emptyState(planId: string, rev = 0): PlanTodoState {
@@ -36,7 +38,8 @@ function emptyState(planId: string, rev = 0): PlanTodoState {
     items: [],
     currentIndex: -1,
     updatedAt: new Date().toISOString(),
-    yolo: false,
+    cascade: false,
+    dispatchPerm: false,
   };
 }
 
@@ -62,18 +65,33 @@ function parseItems(itemsIn: unknown[]): PlanTodoItem[] {
   return items;
 }
 
+function gatePair(cascade: boolean, dispatchPerm: boolean): {
+  cascade: boolean;
+  dispatchPerm: boolean;
+} {
+  const c = cascade === true;
+  return { cascade: c, dispatchPerm: c && dispatchPerm === true };
+}
+
 /**
- * 规范化磁盘态。v1 + yolo:true → 清 yolo 并标 clearedLegacyYolo（调用方 persist）。
- * 接受 v1 / v2；其它版本抛错。
+ * 规范化磁盘态。接受 v1|v2|v3；未知版本拒载。
+ * - v1（无论 yolo）→ 两闸 false，升 v3；yolo:true 标 clearedLegacyYolo
+ * - v2 + yolo:true → 两闸 true；yolo:false/缺省 → 两闸 false；升 v3
+ * - v3 → 读 cascade/dispatchPerm；孤立 dispatchPerm normalize；停写 yolo
  */
 function normalizeLoaded(
   raw: unknown,
   planId: string,
-): { state: PlanTodoState; clearedLegacyYolo: boolean; needsPersist: boolean } {
+): {
+  state: PlanTodoState;
+  clearedLegacyYolo: boolean;
+  migratedYoloToGates: boolean;
+  needsPersist: boolean;
+} {
   if (!raw || typeof raw !== "object") throw new TodosStoreError("todos.json 格式无效");
   const o = raw as Record<string, unknown>;
   const fileV = o.v;
-  if (fileV !== 1 && fileV !== 2) {
+  if (fileV !== 1 && fileV !== 2 && fileV !== 3) {
     throw new TodosStoreError("todos.json 版本不受支持");
   }
   if (typeof o.planId === "string" && o.planId && o.planId !== planId) {
@@ -84,10 +102,38 @@ function normalizeLoaded(
   if (currentIndex < -1 || currentIndex >= items.length) currentIndex = -1;
 
   const rawYolo = o.yolo === true;
-  // R-MF1：旧世代（v1）上的 true 不得继承成自动批
-  const clearedLegacyYolo = fileV === 1 && rawYolo;
-  const yolo = clearedLegacyYolo ? false : rawYolo;
-  const needsPersist = clearedLegacyYolo || fileV === 1;
+  let cascade = false;
+  let dispatchPerm = false;
+  let clearedLegacyYolo = false;
+  let migratedYoloToGates = false;
+  let needsPersist = false;
+
+  if (fileV === 1) {
+    // R-MF1：旧世代无论 yolo 均两闸 false
+    clearedLegacyYolo = rawYolo;
+    cascade = false;
+    dispatchPerm = false;
+    needsPersist = true;
+  } else if (fileV === 2) {
+    if (rawYolo) {
+      cascade = true;
+      dispatchPerm = true;
+      migratedYoloToGates = true;
+    } else {
+      cascade = false;
+      dispatchPerm = false;
+    }
+    needsPersist = true;
+  } else {
+    const rawCascade = o.cascade === true;
+    const rawDispatch = o.dispatchPerm === true;
+    const normalized = gatePair(rawCascade, rawDispatch);
+    cascade = normalized.cascade;
+    dispatchPerm = normalized.dispatchPerm;
+    // 孤立 dispatchPerm / 残留 yolo → 落盘清掉
+    if (rawDispatch && !rawCascade) needsPersist = true;
+    if ("yolo" in o) needsPersist = true;
+  }
 
   return {
     state: {
@@ -100,9 +146,11 @@ function normalizeLoaded(
       items,
       currentIndex,
       updatedAt: typeof o.updatedAt === "string" ? o.updatedAt : new Date().toISOString(),
-      yolo,
+      cascade,
+      dispatchPerm,
     },
     clearedLegacyYolo,
+    migratedYoloToGates,
     needsPersist,
   };
 }
@@ -111,7 +159,7 @@ function normalizeLoaded(
 export function loadTodosWithMeta(cwd: string, planId: string): LoadTodosMeta {
   const abs = resolve(cwd, todosRelativePath(planId));
   if (!existsSync(abs)) {
-    return { state: emptyState(planId), clearedLegacyYolo: false };
+    return { state: emptyState(planId), clearedLegacyYolo: false, migratedYoloToGates: false };
   }
   let parsed: unknown;
   try {
@@ -119,12 +167,14 @@ export function loadTodosWithMeta(cwd: string, planId: string): LoadTodosMeta {
   } catch {
     throw new TodosStoreError("todos.json 无法解析（损坏）");
   }
-  const { state, clearedLegacyYolo, needsPersist } = normalizeLoaded(parsed, planId);
+  const { state, clearedLegacyYolo, migratedYoloToGates, needsPersist } = normalizeLoaded(
+    parsed,
+    planId,
+  );
   if (needsPersist) {
-    // 升 v2；若清了旧 yolo 一并落盘（幂等）
     saveTodos(cwd, state);
   }
-  return { state, clearedLegacyYolo };
+  return { state, clearedLegacyYolo, migratedYoloToGates };
 }
 
 export function loadTodos(cwd: string, planId: string): PlanTodoState {
@@ -132,11 +182,16 @@ export function loadTodos(cwd: string, planId: string): PlanTodoState {
 }
 
 export function saveTodos(cwd: string, state: PlanTodoState): PlanTodoState {
+  const gates = gatePair(state.cascade === true, state.dispatchPerm === true);
   const next: PlanTodoState = {
-    ...state,
     v: PLAN_TODO_STATE_V,
+    planId: state.planId,
+    revAtSync: state.revAtSync,
+    items: state.items,
+    currentIndex: state.currentIndex,
     updatedAt: new Date().toISOString(),
-    yolo: state.yolo === true,
+    cascade: gates.cascade,
+    dispatchPerm: gates.dispatchPerm,
   };
   const abs = resolve(cwd, todosRelativePath(state.planId));
   mkdirSync(dirname(abs), { recursive: true });
@@ -216,7 +271,8 @@ export function syncTodosFromTasks(
     items,
     currentIndex,
     updatedAt: new Date().toISOString(),
-    yolo: prev.yolo === true,
+    cascade: prev.cascade === true,
+    dispatchPerm: prev.dispatchPerm === true,
   });
 }
 
@@ -244,23 +300,64 @@ export function advanceCurrent(cwd: string, planId: string): PlanTodoState {
   return saveTodos(cwd, { ...state, currentIndex: next });
 }
 
-/**
- * 直接写 yolo 位（产品名：自动级联分发）。开启路径须由批准框/面板确认或 slash `--i-understand-auto-dispatch` 先过门闩；
- * 本函数不做确认（R-MF2 在调用方）。
- */
-export function setYolo(cwd: string, planId: string, yolo: boolean): PlanTodoState {
+/** 写级联；关时同一 save 清分发权限。开启须由批准框/slash 先过确认门闩。 */
+export function setCascade(cwd: string, planId: string, cascade: boolean): PlanTodoState {
   const state = loadTodos(cwd, planId);
-  return saveTodos(cwd, { ...state, yolo });
+  if (!cascade) {
+    return saveTodos(cwd, { ...state, cascade: false, dispatchPerm: false });
+  }
+  return saveTodos(cwd, { ...state, cascade: true });
 }
 
-/** COMPLETE / exit：强制关自动级联分发（yolo 位；不影响 HEADLESS env）。 */
-export function clearYolo(cwd: string, planId: string): void {
+/**
+ * 写分发权限。开启时若级联未开 → normalize 为 false（不偷偷开级联）。
+ * 开启须由批准框/slash 先过强确认门闩。
+ */
+export function setDispatchPerm(cwd: string, planId: string, dispatchPerm: boolean): PlanTodoState {
+  const state = loadTodos(cwd, planId);
+  if (!dispatchPerm) {
+    return saveTodos(cwd, { ...state, dispatchPerm: false });
+  }
+  if (state.cascade !== true) {
+    return saveTodos(cwd, { ...state, dispatchPerm: false });
+  }
+  return saveTodos(cwd, { ...state, dispatchPerm: true });
+}
+
+/** 一次写两闸（联开 / 联关）；cascade=false 时强制 dispatchPerm=false。 */
+export function setGates(
+  cwd: string,
+  planId: string,
+  gates: { cascade: boolean; dispatchPerm: boolean },
+): PlanTodoState {
+  const state = loadTodos(cwd, planId);
+  return saveTodos(cwd, {
+    ...state,
+    cascade: gates.cascade,
+    dispatchPerm: gates.dispatchPerm,
+  });
+}
+
+/** COMPLETE / exit：强制关两闸（≠ 清 HEADLESS env）。 */
+export function clearGates(cwd: string, planId: string): void {
   try {
     const state = loadTodos(cwd, planId);
-    if (state.yolo) saveTodos(cwd, { ...state, yolo: false });
+    if (state.cascade || state.dispatchPerm) {
+      saveTodos(cwd, { ...state, cascade: false, dispatchPerm: false });
+    }
   } catch {
     // 损坏或缺失：忽略（exit 仍继续）
   }
+}
+
+/** @deprecated 用 setGates / setCascade+setDispatchPerm */
+export function setYolo(cwd: string, planId: string, yolo: boolean): PlanTodoState {
+  return setGates(cwd, planId, { cascade: yolo, dispatchPerm: yolo });
+}
+
+/** @deprecated 用 clearGates */
+export function clearYolo(cwd: string, planId: string): void {
+  clearGates(cwd, planId);
 }
 
 export function formatTodosChecklistFromState(state: PlanTodoState): string {
@@ -274,14 +371,28 @@ export function formatTodosChecklistFromState(state: PlanTodoState): string {
     .join("\n");
 }
 
+function formatGateLines(state: PlanTodoState): { cascade: string; dispatch: string } {
+  const cascadeOn = state.cascade === true;
+  return {
+    cascade: cascadeOn ? "级联：开" : "级联：关",
+    dispatch: cascadeOn
+      ? state.dispatchPerm === true
+        ? "分发权限：开"
+        : "分发权限：关"
+      : "分发权限：—",
+  };
+}
+
 /** 只读导出摘要（非源；勿叫 plan.md）。 */
 export function formatTodosExport(state: PlanTodoState): string {
+  const gates = formatGateLines(state);
   const lines = [
     `# 待办摘要（只读导出）`,
     ``,
     `planId: ${state.planId}`,
     `revAtSync: ${state.revAtSync}`,
-    `自动级联分发：${state.yolo === true}`,
+    gates.cascade,
+    gates.dispatch,
     `updatedAt: ${state.updatedAt}`,
     ``,
     formatTodosChecklistFromState(state),
@@ -290,3 +401,5 @@ export function formatTodosExport(state: PlanTodoState): string {
   ];
   return lines.join("\n");
 }
+
+export { formatGateLines };

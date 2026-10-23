@@ -164,7 +164,7 @@ flowchart LR
 - **`deep-research`**——`{ question, angles?, minSupport? }`：用交叉核验的网络来源研究一个问题。研究 agent 会带上两个真正能联网的工具——`web_search`（Bing 检索，`count` 默认 6、最多 10 条）和 `web_fetch`（抓取 URL、剥掉 HTML 返回正文，默认截断到 6000 字符）。它们尽力把请求做好，同时也守住边界：只允许公网 `http`/`https`（私网、环回、链路本地一概拒绝），重定向最多跟 5 跳且每跳复查，响应体最多 2MB，单次请求超时 15 秒。
 - **`plan`**——「主会话规划、工作流执行」的执行层：`{ tasks: [...], context? }` 把已规划好的任务并行扇出，返回逐任务 ledger。
 
-`/plan <任务>` 是同一概念的交互入口：它为一个任务进入规划模式（参照官方 plan-mode 示例改造，适配分发）——会话可自由读取和搜索代码库，但写入被限制为规划产物（agentType 定义和 saved 工作流脚本）；shell 默认只读白名单（`curl`/`wget` 仅允许公网 `http`/`https` 字面目标）。每轮先输出一份 `Design:` 文档——规划者写明整体方案、带理由的关键决策和约束——随后是 `Tasks:` / `Agents:` / `Script:` 计划；所有分段都被自动提取，设计文档作为共享上下文传给每个被分发的 agent。在敲定计划之前，规划者还能与你交互：`[PLAN CHOOSE]` 请求会弹出选择面板，供你在候选方案（含推荐）间选择；`[PLAN ASK]` 请求会弹出输入框用于澄清——你的回答会被回传（`plan-mode-answer`），规划继续。有 UI 时 pi 会询问是否**批准并分发**（选项含「批准分发 id@rev」「自动级联分发」「修改计划」；关掉框不分发）；**无 UI 默认留在规划模式**，只有设置 `PI_PLAN_HEADLESS_AUTO_DISPATCH=1` 才自动批准并分发。分发后规划模式保持激活：回传的结果驱动下一轮；`[PLAN COMPLETE]` / `[WORKFLOW COMPLETE]`（无待批 Tasks）或 `/plan exit` 离模。`/plan unlock`（别名 `permission`）放开**规划主会话**的 bash/写入限制（resume 后会清掉，不会跨会话静默保持；**不**传给分发子代理的 TaskPolicy）。默认可再弹批准；**自动级联分发**（须确认）可自动再批。也可 `/plan approve [id@rev]` 从斜杠批准。
+`/plan <任务>` 是同一概念的交互入口：它为一个任务进入规划模式（参照官方 plan-mode 示例改造，适配分发）——会话可自由读取和搜索代码库，但写入被限制为规划产物（agentType 定义和 saved 工作流脚本）；shell 默认只读白名单（`curl`/`wget` 仅允许公网 `http`/`https` 字面目标）。每轮先输出一份 `Design:` 文档——规划者写明整体方案、带理由的关键决策和约束——随后是 `Tasks:` / `Agents:` / `Script:` 计划；所有分段都被自动提取，设计文档作为共享上下文传给每个被分发的 agent。在敲定计划之前，规划者还能与你交互：`[PLAN CHOOSE]` 请求会弹出选择面板，供你在候选方案（含推荐）间选择；`[PLAN ASK]` 请求会弹出输入框用于澄清——你的回答会被回传（`plan-mode-answer`），规划继续。有 UI 时 pi 会询问是否**批准并分发**（选项含「批准分发 id@rev」、开启级联/分发权限、「修改计划」；关掉框不分发）；**无 UI 默认留在规划模式**，只有设置 `PI_PLAN_HEADLESS_AUTO_DISPATCH=1` 才自动批准并分发。分发后规划模式保持激活：回传的结果驱动下一轮；`[PLAN COMPLETE]` / `[WORKFLOW COMPLETE]`（无待批 Tasks）或 `/plan exit` 离模。`/plan unlock`（别名 `permission`）放开**规划主会话**的 bash/写入限制（resume 后会清掉，不会跨会话静默保持；**不**传给分发子代理的 TaskPolicy）。默认可再弹批准；**级联**与**分发权限**两闸均开（须确认）可自动再批。也可 `/plan approve [id@rev]` 从斜杠批准。
 
 规划态持久化：进入/退出、权限与轮次变更时向 transcript 追加 `plan-session` 快照（`task`、`round`、`allowPermission` 等；`cascade` 已废弃恒 false）。`session_start` 从最新 `active: true` 快照恢复，但会**清掉** `allowPermission`。无快照或 `active: false` 则规划模式关闭。
 
@@ -187,7 +187,7 @@ Pi 可以直接用 `workflow_control` 工具管理后台运行，而不必让你
 | `/workflows save <name>` | 把最新脚本保存为可复用命令 |
 | `/workflows run <planId[@rev]>` | 重跑已批准的 plan 脚本（不弹批准框、不改 plan 文件；无批准记录、rev 不符、plan.md 缺失、plan.md / workflow.js 批准后被改动则拒绝；省略 `@rev` 取最近一次批准） |
 | `/plan` / `/plan help` | 子命令帮助卡 |
-| `/plan <任务>` | 进入规划（复杂任务先澄清；默认可再弹批准；自动级联分发=自动再批；`[PLAN COMPLETE]` / `[WORKFLOW COMPLETE]` / `/plan exit` 离模） |
+| `/plan <任务>` | 进入规划（复杂任务先澄清；默认可再弹批准；级联与分发权限均开=自动再批；`[PLAN COMPLETE]` / `[WORKFLOW COMPLETE]` / `/plan exit` 离模） |
 | `/plan status` | 当前会话与绑定产物 |
 | `/plan list` | 列出 `.pi/plans` |
 | `/plan show [id]` | 查看产物摘要（默认当前绑定） |
