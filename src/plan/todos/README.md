@@ -1,12 +1,12 @@
-# `src/plan/todos/` — 待办运行态
+# `src/plan/todos/` — 规划待办运行态
 
-与契约 `plan.md` / `workflow.js` 解耦。进度写在 `.pi/plans/<planId>/todos.json`（v2）。
+与契约 `plan.md` / `workflow.js` 解耦；不进 `contentSha`。
 
-- **允许**：勾选、下一项、导出只读摘要；**自动级联分发**（须确认：回传推进 + Tasks sync 自动再批）
-- **禁止（勾选/下一项）**：materialize / start* / 过滤 tasks[] / 写 HEADLESS env
-- **自动级联分发 ≠ HEADLESS**：无 UI 自动批仍须 `PI_PLAN_HEADLESS_AUTO_DISPATCH=1`
-- 升级：旧 v1 `yolo:true`（磁盘字段名）加载时强制关并升 v2；产品面称「自动级联分发」
+- **允许**：勾选、下一项、导出只读摘要
+- **两闸只读展示**：级联 · 分发权限（开启仅批准框或 slash，面板禁止一键开闸）
+- **禁止**：勾选 / 下一项触发 materialize / start
+- **级联 ≠ 分发权限**：级联=多轮续跑；分发权限=级联之上才允许 Tasks sync 静默再批
+- **两闸 ≠ HEADLESS**：无 UI 自动批仍须 `PI_PLAN_HEADLESS_AUTO_DISPATCH=1`
+- 升级：`todos.json` v3；v1（无论 yolo）→ 两闸 false；仅 v2 `yolo:true` → 两闸均 true；写路径停写 yolo；未知版本拒载
 
-入口：批准框「自动级联分发」、`/plan auto-cascade on|off`（别名 `cascade-auto` / `yolo`）；`/plan show` 含待办清单，`/plan status` 含自动级联一行。
-
-建议 `.gitignore`：`**/.pi/plans/**/todos.json`
+入口：批准框「开启级联」/「允许自动分发」/「开启级联并允许自动分发」、`/plan cascade`、`/plan dispatch-perm`、`/plan auto-cascade`（联开别名）；`/plan show` 含待办清单，`/plan status` 含两闸行。
