@@ -218,13 +218,13 @@ test("批准 select 无核对待办/留在规划；含批准/开启级联·自�
       approveLabelFor(artefact),
       DISPATCH_RESUME_LAST,
       DISPATCH_ENABLE_CASCADE,
-      DISPATCH_ENABLE_CASCADE_AND_AUTO,
       DISPATCH_REVISE,
     ]);
     assert.deepEqual(approveSelectOptions(artefact, { lastFailedRunId: "run-fail" }), seen);
     for (const dead of [
       DISPATCH_STAY,
       DISPATCH_AUTO_CASCADE,
+      DISPATCH_ENABLE_CASCADE_AND_AUTO,
       "立即分发（本轮）",
       "先核对待办",
       "级联（结果回传后继续规划并再弹批准）",
@@ -292,7 +292,7 @@ test("选择框取消（select 返回 undefined）不分发", async () => {
   }
 });
 
-test("批准框选开启级联并允许自动分发：确认取消则不分发、不开启", async () => {
+test("批准框选开启级联：确认取消则不分发、不开启", async () => {
   const cwd = tmp();
   try {
     const plan: DispatchPlan = {
@@ -317,7 +317,7 @@ test("批准框选开启级联并允许自动分发：确认取消则不分发�
       {
         ui: {
           notify: () => {},
-          select: async () => DISPATCH_ENABLE_CASCADE_AND_AUTO,
+          select: async () => DISPATCH_ENABLE_CASCADE,
           confirm: async () => false,
           editor: async () => undefined,
         } as any,
@@ -350,7 +350,7 @@ test("批准框选开启级联并允许自动分发：确认取消则不分发�
   }
 });
 
-test("批准框选开启级联并允许自动分发：todos 损坏则不分发、不开启", async () => {
+test("批准框选开启级联：todos 损坏则不分发、不开启", async () => {
   const cwd = tmp();
   try {
     const plan: DispatchPlan = {
@@ -379,7 +379,7 @@ test("批准框选开启级联并允许自动分发：todos 损坏则不分发�
           notify: (msg: string) => {
             notes.push(msg);
           },
-          select: async () => DISPATCH_ENABLE_CASCADE_AND_AUTO,
+          select: async () => DISPATCH_ENABLE_CASCADE,
           confirm: async () => {
             throw new Error("confirm must not run when todos are corrupt");
           },
@@ -415,7 +415,7 @@ test("批准框选开启级联并允许自动分发：todos 损坏则不分发�
   }
 });
 
-test("批准框选开启级联并允许自动分发：确认后开启并分发本轮", async () => {
+test("批准框选开启级联：确认后仅开级联并分发本轮", async () => {
   const cwd = tmp();
   const home = mkdtempSync(join(tmpdir(), "plan-approve-cascade-"));
   try {
@@ -442,7 +442,7 @@ test("批准框选开启级联并允许自动分发：确认后开启并分发�
         {
           ui: {
             notify: () => {},
-            select: async () => DISPATCH_ENABLE_CASCADE_AND_AUTO,
+            select: async () => DISPATCH_ENABLE_CASCADE,
             confirm: async () => true,
             editor: async () => undefined,
           } as any,
@@ -469,7 +469,7 @@ test("批准框选开启级联并允许自动分发：确认后开启并分发�
       );
       assert.equal(started, 1);
       assert.equal(loadTodos(cwd, artefact.planId).cascade, true);
-      assert.equal(loadTodos(cwd, artefact.planId).dispatchPerm, true);
+      assert.equal(loadTodos(cwd, artefact.planId).dispatchPerm, false);
     });
   } finally {
     rmSync(cwd, { recursive: true, force: true });
@@ -981,7 +981,7 @@ test("R-MF1：yolo_legacy_true_cleared_on_upgrade_no_auto_dispatch", async () =>
   }
 });
 
-test("R-MF2：无 UI /plan auto-cascade on 无旗拒写；有旗写入 true", async () => {
+test("R-MF2：无 UI /plan cascade on 可开；dispatch-perm on 无旗拒写，有旗写入 true", async () => {
   const cwd = tmp();
   const home = mkdtempSync(join(tmpdir(), "plan-yolo-handler-"));
   try {
@@ -1050,17 +1050,22 @@ test("R-MF2：无 UI /plan auto-cascade on 无旗拒写；有旗写入 true", as
         ui: { notify: (m: string) => notified.push(m), setStatus: () => {} },
       } as unknown as ExtensionCommandContext;
 
-      await planCmd.handler("auto-cascade on", ctx);
-      assert.equal(loadTodos(cwd, a.planId).cascade, false);
+      // cascade：无 UI 也可直接开（不含自动批）
+      await planCmd.handler("cascade on", ctx);
+      assert.equal(loadTodos(cwd, a.planId).cascade, true);
+      assert.equal(loadTodos(cwd, a.planId).dispatchPerm, false);
+
+      notified.length = 0;
+      await planCmd.handler("dispatch-perm on", ctx);
       assert.equal(loadTodos(cwd, a.planId).dispatchPerm, false);
       assert.ok(notifiesHasFlag(notified), notified.join("|"));
 
       notified.length = 0;
-      await planCmd.handler(`auto-cascade on ${YOLO_HEADLESS_FLAG}`, ctx);
+      await planCmd.handler(`dispatch-perm on ${YOLO_HEADLESS_FLAG}`, ctx);
       assert.equal(loadTodos(cwd, a.planId).cascade, true);
       assert.equal(loadTodos(cwd, a.planId).dispatchPerm, true);
 
-      await planCmd.handler("auto-cascade off", ctx);
+      await planCmd.handler("cascade off", ctx);
       assert.equal(loadTodos(cwd, a.planId).cascade, false);
       assert.equal(loadTodos(cwd, a.planId).dispatchPerm, false);
     });

@@ -44,36 +44,49 @@ test("unlock / permission modes", () => {
   assert.deepEqual(parsePlanSlashArgs("PERMISSION ON"), { kind: "unlock", mode: "on" });
 });
 
-test("auto-cascade subcommands", () => {
-  assert.deepEqual(parsePlanSlashArgs("auto-cascade off"), {
-    kind: "auto-cascade",
+test("cascade and dispatch-perm subcommands", () => {
+  assert.deepEqual(parsePlanSlashArgs("cascade on"), { kind: "cascade", mode: "on" });
+  assert.deepEqual(parsePlanSlashArgs("cascade off"), { kind: "cascade", mode: "off" });
+  assert.deepEqual(parsePlanSlashArgs("cascade"), { kind: "cascade", mode: "invalid" });
+  assert.deepEqual(parsePlanSlashArgs("dispatch-perm off"), {
+    kind: "dispatch-perm",
     mode: "off",
     understandAutoDispatch: false,
   });
-  assert.deepEqual(parsePlanSlashArgs("auto-cascade on"), {
-    kind: "auto-cascade",
+  assert.deepEqual(parsePlanSlashArgs("dispatch-perm on"), {
+    kind: "dispatch-perm",
     mode: "on",
     understandAutoDispatch: false,
   });
-  assert.deepEqual(parsePlanSlashArgs("auto-cascade on --i-understand-auto-dispatch"), {
-    kind: "auto-cascade",
+  assert.deepEqual(parsePlanSlashArgs("dispatch-perm on --i-understand-auto-dispatch"), {
+    kind: "dispatch-perm",
     mode: "on",
     understandAutoDispatch: true,
   });
-  assert.deepEqual(parsePlanSlashArgs("cascade-auto on"), {
-    kind: "auto-cascade",
+  assert.deepEqual(parsePlanSlashArgs("dispatch on"), {
+    kind: "dispatch-perm",
     mode: "on",
     understandAutoDispatch: false,
   });
-  assert.deepEqual(parsePlanSlashArgs("yolo off"), {
-    kind: "auto-cascade",
-    mode: "off",
-    understandAutoDispatch: false,
-  });
-  assert.deepEqual(parsePlanSlashArgs("auto-cascade"), {
-    kind: "auto-cascade",
+  assert.deepEqual(parsePlanSlashArgs("dispatch-perm"), {
+    kind: "dispatch-perm",
     mode: "invalid",
     understandAutoDispatch: false,
+  });
+});
+
+test("removed auto-cascade aliases become free-form start tasks", () => {
+  assert.deepEqual(parsePlanSlashArgs("auto-cascade on"), {
+    kind: "start",
+    task: "auto-cascade on",
+  });
+  assert.deepEqual(parsePlanSlashArgs("cascade-auto off"), {
+    kind: "start",
+    task: "cascade-auto off",
+  });
+  assert.deepEqual(parsePlanSlashArgs("yolo on"), {
+    kind: "start",
+    task: "yolo on",
   });
 });
 
@@ -97,8 +110,11 @@ test("catalog is the single source for help rows", () => {
   assert.doesNotMatch(help, /为备份/);
   assert.doesNotMatch(help, /\/plan todos/);
   assert.doesNotMatch(help, /危险/);
-  assert.match(help, /自动级联分发/);
+  assert.doesNotMatch(help, /auto-cascade/);
+  assert.doesNotMatch(help, /自动级联分发/);
   assert.doesNotMatch(help, /每次产物更新后/);
+  assert.match(help, /\/plan cascade/);
+  assert.match(help, /\/plan dispatch-perm/);
   assert.match(help, /\/plan <任务>/);
   for (const spec of PLAN_SUBCOMMANDS) {
     if (spec.name === "help") continue;
@@ -114,6 +130,7 @@ test("slash list uses concise description + official argumentHint shape", () => 
   assert.match(PLAN_COMMAND_ARGUMENT_HINT, /unlock \[on\|off\]/);
   assert.match(PLAN_COMMAND_ARGUMENT_HINT, /approve \[id@rev\]/);
   assert.doesNotMatch(PLAN_COMMAND_ARGUMENT_HINT, /todos/);
+  assert.doesNotMatch(PLAN_COMMAND_ARGUMENT_HINT, /auto-cascade/);
   assert.match(PLAN_COMMAND_ARGUMENT_HINT, /<任务>/);
   assert.equal(PLAN_COMMAND_DESCRIPTION, "规划");
   assert.equal(planSlashListDescription(), `规划 ${PLAN_COMMAND_ARGUMENT_HINT}`);

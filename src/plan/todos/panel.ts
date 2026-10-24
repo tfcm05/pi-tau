@@ -14,8 +14,6 @@ import {
   TodosStoreError,
 } from "./store.js";
 import {
-  AUTO_CASCADE_ENABLE_CONFIRM_BODY,
-  AUTO_CASCADE_ENABLE_CONFIRM_TITLE,
   CASCADE_ENABLE_CONFIRM_BODY,
   CASCADE_ENABLE_CONFIRM_TITLE,
   DISPATCH_PERM_ENABLE_CONFIRM_BODY,
@@ -69,18 +67,14 @@ export async function confirmEnableDispatchPerm(ui: PanelUI): Promise<boolean> {
   );
 }
 
-/** 强确认：联开两闸（旧 auto-cascade）。 */
+/** @deprecated 联开两闸已删；等同 confirmEnableDispatchPerm。 */
 export async function confirmEnableAutoCascade(ui: PanelUI): Promise<boolean> {
-  return confirmWithFallback(
-    ui,
-    AUTO_CASCADE_ENABLE_CONFIRM_TITLE,
-    AUTO_CASCADE_ENABLE_CONFIRM_BODY,
-  );
+  return confirmEnableDispatchPerm(ui);
 }
 
-/** @deprecated 用 confirmEnableAutoCascade */
+/** @deprecated 用 confirmEnableDispatchPerm */
 export async function confirmEnableYolo(ui: PanelUI): Promise<boolean> {
-  return confirmEnableAutoCascade(ui);
+  return confirmEnableDispatchPerm(ui);
 }
 
 /**

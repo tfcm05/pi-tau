@@ -43,7 +43,7 @@ export const PLAN_TODO_STATE_V = 3 as const;
 
 /** v1 + yolo:true 清零通知（不得继承为静默再批）。 */
 export const YOLO_LEGACY_CLEARED_NOTIFY =
-  "自动级联分发（原 YOLO）已升级为级联+分发权限，已关闭；若需要请用 /plan cascade 与 /plan dispatch-perm（或 /plan auto-cascade）重新打开（须确认）";
+  "自动级联分发（原 YOLO）已升级为级联+分发权限，已关闭。若需要请用 /plan cascade 与 /plan dispatch-perm 分别重新打开（须确认）";
 
 /** v2 + yolo:true → 两闸均开。 */
 export const YOLO_V2_MIGRATED_NOTIFY =
@@ -60,14 +60,16 @@ export const DISPATCH_PERM_ENABLE_CONFIRM_PHRASE =
   "将跳过批准框，在后续 Tasks sync 时自动 materialize 并 start";
 export const DISPATCH_PERM_ENABLE_CONFIRM_BODY = `${DISPATCH_PERM_ENABLE_CONFIRM_PHRASE}。可随时 /plan dispatch-perm off 关闭。`;
 
+/** @deprecated 旧联开两闸确认标题；产品面已删，仅兼容旧引用。 */
 export const AUTO_CASCADE_ENABLE_CONFIRM_TITLE = "开启级联并允许自动分发";
-export const AUTO_CASCADE_ENABLE_CONFIRM_BODY = `${DISPATCH_PERM_ENABLE_CONFIRM_PHRASE}。等同同时打开级联与分发权限。可随时 /plan auto-cascade off 关闭。`;
+/** @deprecated 旧联开两闸确认正文；产品面已删。 */
+export const AUTO_CASCADE_ENABLE_CONFIRM_BODY = `${DISPATCH_PERM_ENABLE_CONFIRM_PHRASE}。请分别用 /plan cascade 与 /plan dispatch-perm。`;
 
 /** @deprecated 旧名；等同 DISPATCH_PERM_ENABLE_CONFIRM_* */
-export const YOLO_ENABLE_CONFIRM_TITLE = AUTO_CASCADE_ENABLE_CONFIRM_TITLE;
+export const YOLO_ENABLE_CONFIRM_TITLE = DISPATCH_PERM_ENABLE_CONFIRM_TITLE;
 /** @deprecated */
 export const YOLO_ENABLE_CONFIRM_PHRASE = DISPATCH_PERM_ENABLE_CONFIRM_PHRASE;
 /** @deprecated */
-export const YOLO_ENABLE_CONFIRM_BODY = AUTO_CASCADE_ENABLE_CONFIRM_BODY;
+export const YOLO_ENABLE_CONFIRM_BODY = DISPATCH_PERM_ENABLE_CONFIRM_BODY;
 
 export const YOLO_HEADLESS_FLAG = "--i-understand-auto-dispatch";

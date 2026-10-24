@@ -74,14 +74,12 @@ test("approveSelectOptions lists live labels only", () => {
   assert.deepEqual(approveSelectOptions(artefact), [
     "批准分发 demo@3",
     DISPATCH_ENABLE_CASCADE,
-    DISPATCH_ENABLE_CASCADE_AND_AUTO,
     DISPATCH_REVISE,
   ]);
   assert.deepEqual(approveSelectOptions(artefact, { lastFailedRunId: "run-1" }), [
     "批准分发 demo@3",
     DISPATCH_RESUME_LAST,
     DISPATCH_ENABLE_CASCADE,
-    DISPATCH_ENABLE_CASCADE_AND_AUTO,
     DISPATCH_REVISE,
   ]);
   assert.deepEqual(approveSelectOptions(artefact, { cascade: true }), [
@@ -97,6 +95,7 @@ test("approveSelectOptions lists live labels only", () => {
   for (const dead of [
     DISPATCH_STAY,
     DISPATCH_AUTO_CASCADE,
+    DISPATCH_ENABLE_CASCADE_AND_AUTO,
     "立即分发（本轮）",
     "先核对待办",
     "级联（结果回传后继续规划并再弹批准）",
@@ -112,7 +111,7 @@ test("classifyDispatchChoice maps live labels; unknown/legacy stay", () => {
   assert.equal(classifyDispatchChoice("先核对待办"), "stay");
   assert.equal(classifyDispatchChoice(DISPATCH_AUTO_CASCADE), "stay");
   assert.equal(classifyDispatchChoice(DISPATCH_ENABLE_CASCADE), "enable-cascade");
-  assert.equal(classifyDispatchChoice(DISPATCH_ENABLE_CASCADE_AND_AUTO), "enable-cascade-and-auto");
+  assert.equal(classifyDispatchChoice(DISPATCH_ENABLE_CASCADE_AND_AUTO), "stay");
   assert.equal(classifyDispatchChoice(DISPATCH_ENABLE_AUTO), "enable-auto");
   assert.equal(classifyDispatchChoice(DISPATCH_REVISE), "revise");
 });

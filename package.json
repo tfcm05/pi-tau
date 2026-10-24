@@ -1,7 +1,7 @@
 {
   "name": "pi-dynamic-workflows",
-  "version": "2.1.0",
-  "description": "Dynamic workflows for Pi \u2014 fan a task out across subagents with model routing, token accounting, resume, git-worktree isolation, and a /workflows TUI.",
+  "version": "2.2.0",
+  "description": "Dynamic workflows for Pi — fan a task out across subagents with model routing, token accounting, resume, git-worktree isolation, and a /workflows TUI.",
   "type": "module",
   "scripts": {
     "build": "tsup",
