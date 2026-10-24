@@ -855,7 +855,7 @@ export class WorkflowManager extends EventEmitter {
       return false;
     }
 
-    // journal 先读：forceLive 解析（H1）依赖 maxObserved，且必须在标 running / 落盘之前完成，
+    // journal 先读：forceLive 解析依赖 maxObserved，且必须在标 running / 落盘之前完成，
     // 否则解析失败会把 paused 跑写成 running。
     const journalRecovery = recoverJournal({
       runId,

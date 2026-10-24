@@ -1,5 +1,5 @@
 /**
- * worktree 轻量合并面板（设计 v1.1.2 §5 + §8 T14–T18）
+ * worktree 轻量合并面板：冲突提示、接受/拒绝与面板刷新。
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";

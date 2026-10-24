@@ -1,5 +1,5 @@
 /**
- * M1 §6.5：空列表文案去掉「workflow 工具」「background: true」，必含 /plan。
+ * 空列表文案去掉「workflow 工具」「background: true」，必含 /plan。
  */
 import assert from "node:assert/strict";
 import test from "node:test";

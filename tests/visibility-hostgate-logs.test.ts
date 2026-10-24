@@ -1,5 +1,5 @@
 /**
- * P2 可见性：hostGate/maxCost 标注 + 只读 filePager（设计 v1.1.1 §6 T1–T10）。
+ * 可见性：hostGate/maxCost 标注 + 只读 filePager。
  * 运行：node --experimental-transform-types --import ./tests/harness/ts-js-resolve.mjs --test tests/visibility-hostgate-logs.test.ts
  */
 import assert from "node:assert/strict";

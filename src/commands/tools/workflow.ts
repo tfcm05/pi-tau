@@ -308,7 +308,7 @@ export function createWorkflowTool(options: WorkflowToolOptions = {}): ToolDefin
         );
       }
 
-      // M1：有 UI / hasUI 缺省 → 拒内联 script 直 start（fail-closed）。
+      // 有 UI 或 hasUI 缺省时拒绝仅 script 内联启动（失败即拒）。
       // `!resumeFromRunId` 仅为保险：resume 已在上方早退。
       // 已 resolve 的 name 亦不套本闸；仅显式 hasUI===false 可内联（测例/无头）。
       if (!params.name && !params.resumeFromRunId) {

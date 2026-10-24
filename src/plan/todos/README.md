@@ -7,6 +7,6 @@
 - **禁止**：勾选 / 下一项触发 materialize / start
 - **级联 ≠ 分发权限**：级联=多轮续跑；分发权限=级联之上才允许 Tasks sync 静默再批
 - **两闸 ≠ HEADLESS**：无 UI 自动批仍须 `PI_PLAN_HEADLESS_AUTO_DISPATCH=1`
-- 升级：`todos.json` v3；v1（无论 yolo）→ 两闸 false；仅 v2 `yolo:true` → 两闸均 true；写路径停写 yolo；未知版本拒载
+- 升级：当前 `todos.json` 为级联+分发权限格式；更旧的「仅推进当前项」世代（无论是否曾开自动分发）→ 两闸 false；仅「单闸自动分发」世代且曾打开 → 两闸均 true；写路径停写旧 `yolo` 字段；未知世代拒载
 
 入口：批准框「开启级联」/「允许自动分发」、`/plan cascade`、`/plan dispatch-perm`。`/plan show` 含待办清单，`/plan status` 含两闸行。

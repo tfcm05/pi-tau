@@ -24,9 +24,9 @@ export class TodosStoreError extends Error {
 
 export interface LoadTodosMeta {
   state: PlanTodoState;
-  /** v1 + yolo:true → 两闸 false 并 persist。 */
+  /** 旧待办曾开自动分发 → 两闸 false 并落盘。 */
   clearedLegacyYolo: boolean;
-  /** v2 + yolo:true → 两闸 true 并 persist。 */
+  /** 单闸自动分发世代曾打开 → 两闸 true 并落盘。 */
   migratedYoloToGates: boolean;
 }
 
@@ -74,10 +74,10 @@ function gatePair(cascade: boolean, dispatchPerm: boolean): {
 }
 
 /**
- * 规范化磁盘态。接受 v1|v2|v3；未知版本拒载。
- * - v1（无论 yolo）→ 两闸 false，升 v3；yolo:true 标 clearedLegacyYolo
- * - v2 + yolo:true → 两闸 true；yolo:false/缺省 → 两闸 false；升 v3
- * - v3 → 读 cascade/dispatchPerm；孤立 dispatchPerm normalize；停写 yolo
+ * 规范化磁盘态。接受世代 1|2|3；未知世代拒载。
+ * - 世代 1（无论是否曾开自动分发）→ 两闸 false，升为当前格式；曾打开则标 clearedLegacyYolo
+ * - 世代 2 + 曾开自动分发 → 两闸 true；未开/缺省 → 两闸 false；升为当前格式
+ * - 当前格式 → 读 cascade/dispatchPerm；孤立 dispatchPerm 归一；停写 yolo
  */
 function normalizeLoaded(
   raw: unknown,
@@ -109,7 +109,7 @@ function normalizeLoaded(
   let needsPersist = false;
 
   if (fileV === 1) {
-    // R-MF1：旧世代无论 yolo 均两闸 false
+    // 旧待办世代：无论是否曾开自动分发，两闸均 false
     clearedLegacyYolo = rawYolo;
     cascade = false;
     dispatchPerm = false;

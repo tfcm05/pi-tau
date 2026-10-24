@@ -1,7 +1,7 @@
 /**
  * 从指定点强制 live：解析 callId / checkpointId / 顶层 callIndex →
  * (forceLiveFromRunId, forceLiveFromIndex)。与 resumeMode 正交；不改 hash。
- * 合同：设计 v1.1；未结算 HITL 一律拒绝 forceLive；H2 解析期无 journal 窗元数据时不硬拒。
+ * 未结算 HITL 一律拒绝 forceLive；解析期无 journal 窗元数据时不硬拒。
  */
 
 export type ForceLiveFromInput = {
@@ -80,7 +80,7 @@ export function collectKnownRunIds(
 
 function assertInBounds(runId: string, F: number, maxIndexByRunId: ReadonlyMap<string, number>): void {
   const maxObs = maxIndexByRunId.get(runId);
-  // 无条目 ⇒ maxObserved = -1 ⇒ 全拒（H1 / N5）
+  // 无条目 ⇒ maxObserved = -1 ⇒ 全部拒绝
   if (maxObs === undefined) {
     throw new Error(
       `forceLiveFrom: run ${JSON.stringify(runId)} has no journal entries to rerun from`,

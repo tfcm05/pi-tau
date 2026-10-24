@@ -27,7 +27,7 @@ const CARET = "›";
 const DOT = "●";
 export const ELLIPSIS = "…";
 
-// 可调参数（为清晰与将来调优而暴露）——见规范 §0/§10。
+// 可调参数（为清晰与将来调优而暴露）。
 const LW_MIN = 14;
 const RW_MIN = 24;
 const GAP_NM = 2; // agent 名称列与 model 列之间的最少空格数
@@ -69,7 +69,7 @@ const AGENT_DOT_COLOR: Record<string, string> = {
   aborted: "dim",
 };
 
-/** 计算左（"Phases"）框外部宽度，按规范 §3.1 钳制。 */
+/** 计算左（"Phases"）框外部宽度并钳制。 */
 function computeLeftWidth(phases: PhaseRow[], width: number): number {
   const titleNeed = visibleWidth("阶段") + 2 /*空格*/ + 1 /*┌*/ + 1 /*┬*/ + 3 /*最少虚线*/;
   let contentMax = 0;
@@ -147,7 +147,7 @@ function rightAgentRow(
   let nameOut = labelBase;
   let modelOut = model;
   if (modelRoom < 0) {
-    // model 放不下：丢弃它（规范 §4.4 步骤 1/2），必要时截断名称。
+    // model 放不下：丢弃它，必要时截断名称。
     modelOut = "";
     modelStart = nameStart;
     modelRoom = 0;
@@ -264,7 +264,7 @@ export function renderPhasesAgents(
   const selPhase = phases[selPhaseIdx];
   const agents = selPhase ? agentsOf(selPhase.title) : [];
 
-  // 窄终端降级：单栏（规范 §7.1）。
+  // 窄终端降级：单栏。
   if (width < LW_MIN + RW_MIN - 1) {
     return renderSinglePane(state, phases, selPhaseIdx, agents, width, theme, bodyCap, inAgents);
   }
@@ -274,7 +274,7 @@ export function renderPhasesAgents(
   const leftInner = leftW - 2;
   const rightInner = rightW - 2;
 
-  // 垂直滚动，保证当前项始终可见（规范 §7.2）。
+  // 垂直滚动，保证当前项始终可见。
   const leftRows = scrollWindow(phases.length, inAgents ? selPhaseIdx : state.cursor, bodyCap);
   const rightRows = scrollWindow(agents.length, inAgents ? state.cursor : 0, bodyCap);
   const bodyRows = Math.max(1, Math.min(bodyCap, Math.max(leftRows.count, rightRows.count)));
@@ -333,7 +333,7 @@ export function renderPhasesAgents(
   });
 }
 
-/** model 列起点在各 agent 行间对齐（规范 §4.3），并钳制到字段。 */
+/** model 列起点在各 agent 行间对齐，并钳制到字段。 */
 function computeModelColStart(agents: AgentRow[], innerW: number): number {
   let maxName = 0;
   for (const a of agents) maxName = Math.max(maxName, visibleWidth(a.label));
@@ -356,7 +356,7 @@ export function scrollWindow(total: number, active: number, cap: number): Scroll
   return { start, count: cap, more: start + cap < total };
 }
 
-/** 窄终端单栏（规范 §7.1）：以全宽显示当前栏。 */
+/** 窄终端单栏：以全宽显示当前栏。 */
 function renderSinglePane(
   state: NavigatorState,
   phases: PhaseRow[],
@@ -409,7 +409,7 @@ function renderSinglePane(
 }
 
 /**
- * Phases | agents 帧上方的两行头部（规范 §1）：
+ * Phases | agents 帧上方的两行头部：
  *   第 0 行：<name>                          (ACCENT_BOLD)
  *   第 1 行：<status>            <done>/<total> agent[s] · <tokens>   (DIM)
  * 右段先构建且从不截断；左段按剩余宽度截断并加省略号。

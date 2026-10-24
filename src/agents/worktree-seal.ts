@@ -239,7 +239,7 @@ export function worktreeSlug(name: string): string {
   );
 }
 
-/** 解析 git toplevel；失败返回 undefined（H2 fail-closed）。 */
+/** 解析 git toplevel；失败返回 undefined（失败即拒）。 */
 export async function resolveGitToplevel(cwd: string): Promise<string | undefined> {
   if (!cwd || !isAbsolute(cwd)) return undefined;
   try {
@@ -278,7 +278,7 @@ export type MergeSealedWorktreeResult =
 
 /**
  * 在 repoRoot 上将合法 pi/wf 分支 merge --no-ff 进当前 HEAD。
- * argv 调 git；失败 abort 后再验 porcelain（H1）。
+ * argv 调 git；失败 abort 后再验 porcelain。
  */
 export async function mergeSealedWorktreeBranch(opts: {
   repoRoot: string;

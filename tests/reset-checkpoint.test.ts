@@ -1,5 +1,5 @@
 /**
- * HITL resetCheckpoint：设计 v1.1.2 §6 / §9 核心测例。
+ * HITL resetCheckpoint：未结算检查点重置与拒绝路径。
  * 运行：npm run test:unit -- tests/reset-checkpoint.test.ts
  */
 import assert from "node:assert/strict";

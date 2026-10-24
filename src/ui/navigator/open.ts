@@ -726,7 +726,7 @@ export function openWorkflowNavigator(
               break;
             }
             case "rerunFromFailed": {
-              // 失败一键 R：仅 failed 露有效动作（H1-A）；与 timeline r 同确认流
+              // 失败一键 R：仅 failed 露有效动作；与 timeline r 同确认流
               const id = state.activeRunId(model, snapshot()) ?? state.runId;
               if (!id) {
                 ui.notify("未选择运行", "warning");

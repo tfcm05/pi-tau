@@ -232,7 +232,7 @@ function footerHint(
           "o 策略旁证",
           "y 密封策略",
         );
-        // 仅 failed 且有摘要/可锚时提示 R（H1-A）
+        // 仅 failed 且有摘要/可锚时提示 R
         if (item.row.status === "failed" && item.row.failSummary) {
           parts.push("R 从失败步重跑");
         }

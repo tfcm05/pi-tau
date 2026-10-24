@@ -1,5 +1,5 @@
 /**
- * 失败摘要 + 一键 forceLive（设计 v1.1.1 §6 T1–T15，除 T10 走 tsc/docs:check）。
+ * 失败摘要 + 一键 forceLive（类型/文档检查另测）。
  * 运行：npm run test:unit -- tests/navigator-fail-forcelive.test.ts
  */
 import test from "node:test";

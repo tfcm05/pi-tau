@@ -1,4 +1,4 @@
-/** forceLiveFrom 解析：未结算 HITL / H1 / 互斥 / callId。 */
+/** forceLiveFrom 解析：未结算 HITL、互斥与 callId。 */
 import assert from "node:assert/strict";
 import test from "node:test";
 import {

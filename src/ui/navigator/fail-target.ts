@@ -1,6 +1,6 @@
 /**
  * 失败重跑锚点：从当前快照解析 forceLiveFrom.callId（零新执行语义）。
- * 合同：设计 v1.1.1 §3（失败锚点排序与 live/persisted 优先级）。
+ * 失败锚点：优先 live 快照，回落已落盘；按失败时间排序。
  */
 
 import type { PersistedRunState } from "../../infra/persistence/run.js";
@@ -161,7 +161,7 @@ export function formatFailSummaryFallback(
   return `${line.slice(0, Math.max(0, maxLen - 1))}…`;
 }
 
-/** H1-A / §4.4：仅 failed 可走有效 R；aborted 短路文案。 */
+/** 仅 failed 可走有效重跑；aborted 短路文案。 */
 export type RerunFromFailedGate = "ok" | "aborted" | "not-failed" | "missing";
 
 export function rerunFromFailedGate(status: string | undefined): RerunFromFailedGate {

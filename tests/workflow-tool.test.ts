@@ -86,7 +86,7 @@ function invoke(
   params: Record<string, unknown>,
   /**
    * 少传第 4 参 → 默认 `{ hasUI: false }`（测例无头可内联）。
-   * 显式传 `undefined` / `{}` / `{ hasUI: true }` / `{ hasUI: null }` 原样交给 execute（测 M1 闸）。
+   * 显式传 `undefined` / `{}` / `{ hasUI: true }` / `{ hasUI: null }` 原样交给 execute（测内联闸）。
    */
   ctx?: unknown,
 ): Promise<{ content: { text: string }[]; details: unknown }> {
@@ -531,7 +531,7 @@ return 'unreachable'`;
 });
 
 // ---------------------------------------------------------------------------
-// M1 内联闸（design v1.3.1 §9）
+// 内联闸：有 UI / hasUI 缺省拒仅 script；显式 hasUI===false 可内联
 // ---------------------------------------------------------------------------
 
 const INLINE_REJECT = /内联 script 不能经 workflow tool 直接执行/;

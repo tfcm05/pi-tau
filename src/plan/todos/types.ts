@@ -10,9 +10,10 @@ export interface PlanTodoItem {
 }
 
 /**
- * v1：旧「仅推进 current、不自动批」语义（产品曾称 YOLO）；加载时两闸强制 false（R-MF1）。
- * v2：单闸 `yolo`=自动级联分发；仅 v2 + yolo:true → 两闸均 true 并升 v3。
- * v3：两闸 `cascade` + `dispatchPerm`；写路径停写 yolo。
+ * `v` 为磁盘世代字段（读写必须保留数字，供迁移识别）：
+ * - 1：旧「仅推进当前项、不自动批」（产品曾称 YOLO）；加载时两闸强制 false。
+ * - 2：单闸 `yolo`=自动级联分发；仅当曾打开自动分发 → 两闸均 true，并写成当前格式。
+ * - 3（当前）：两闸 `cascade` + `dispatchPerm`；写路径停写 yolo。
  */
 export interface PlanTodoState {
   v: 1 | 2 | 3;
@@ -33,7 +34,7 @@ export interface PlanTodoState {
    */
   dispatchPerm?: boolean;
   /**
-   * 仅迁移读；写路径停写。v1/v2 磁盘可能仍带此字段。
+   * 仅迁移读；写路径停写。旧世代磁盘可能仍带此字段。
    * @deprecated 用 cascade + dispatchPerm
    */
   yolo?: boolean;
@@ -41,11 +42,11 @@ export interface PlanTodoState {
 
 export const PLAN_TODO_STATE_V = 3 as const;
 
-/** v1 + yolo:true 清零通知（不得继承为静默再批）。 */
+/** 旧待办曾开自动分发：升级后两闸关闭的通知（不得继承为静默再批）。 */
 export const YOLO_LEGACY_CLEARED_NOTIFY =
   "自动级联分发（原 YOLO）已升级为级联+分发权限，已关闭。若需要请用 /plan cascade 与 /plan dispatch-perm 分别重新打开（须确认）";
 
-/** v2 + yolo:true → 两闸均开。 */
+/** 单闸自动分发世代曾打开：升级后两闸均开的通知。 */
 export const YOLO_V2_MIGRATED_NOTIFY =
   "已拆成级联+分发权限（均开，等同原自动级联）";
 

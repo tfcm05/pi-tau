@@ -1,5 +1,5 @@
 /**
- * forceLiveFrom 集成测：T1–T15 核心路径（设计 v1.1）。
+ * forceLiveFrom 集成测：解析 callId/checkpoint、未结算 HITL 拒绝、从锚点重跑。
  */
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -239,7 +239,7 @@ test(
 );
 
 test(
-  "T13：persistForceLiveFrom true 拒绝（N3）",
+  "persistForceLiveFrom true 时拒绝写入",
   withTempCwd(async (cwd) => {
     let n = 0;
     const agent = {

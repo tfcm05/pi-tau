@@ -28,7 +28,7 @@
 - **manager 惰性构造**：`createWorkflowTool` 自带 `WorkflowManager` 回退，但只在首次
   `execute` 时 new——构造器会扫描并重写 cwd 的运行存储，只要 schema/description 的调用方
   （上下文测量、release gate）绝不能顺带碰真实存储。
-- **内联闸（M1）**：无 `name`、无 resume、仅 `script` 时，`hasUI === true` 或
+- **内联闸**：无 `name`、无 resume、仅 `script` 时，`hasUI === true` 或
   `null`/`undefined` → 拒（0× start）；仅显式 `hasUI === false` 可内联。`name` /
   resume / plan `dispatchPinnedArtefact` 不受本闸。禁止用 `meta.name` 猜 saved 免批。
 - **后台是默认**：`background` 缺省 true，立即返回 runId，结果由 `installResultDelivery`

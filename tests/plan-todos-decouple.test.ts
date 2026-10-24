@@ -1,4 +1,4 @@
-/** 待办解耦 + 级联×分发权限两闸 — AC / R-MF1 / R-MF2。 */
+/** 待办解耦 + 级联×分发权限两闸。 */
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -65,7 +65,7 @@ function tmp(): string {
   return mkdtempSync(join(tmpdir(), "plan-todos-"));
 }
 
-test("AC1：新计划仅 <id>/plan.md + workflow.js；md 无待办节", () => {
+test("新计划仅 <id>/plan.md + workflow.js；md 无待办节", () => {
   const cwd = tmp();
   try {
     const plan: DispatchPlan = {
@@ -89,7 +89,7 @@ test("AC1：新计划仅 <id>/plan.md + workflow.js；md 无待办节", () => {
   }
 });
 
-test("AC2：勾选只改 store；契约 rev 不变", () => {
+test("勾选只改 store；契约 rev 不变", () => {
   const cwd = tmp();
   try {
     const plan: DispatchPlan = {
@@ -110,7 +110,7 @@ test("AC2：勾选只改 store；契约 rev 不变", () => {
   }
 });
 
-test("MF1：仅改 todos → contentSha/rev 不变；残留 ## 待办不进 sha", () => {
+test("仅改 todos → contentSha/rev 不变；残留 ## 待办不进 sha", () => {
   const cwd = tmp();
   try {
     const plan: DispatchPlan = {
@@ -477,7 +477,7 @@ test("批准框选开启级联：确认后仅开级联并分发本轮", async ()
   }
 });
 
-test("MF4：仅平铺 → list 空+warning；load undefined；新 sync 只子目录", () => {
+test("仅平铺 → list 空+warning；load undefined；新 sync 只子目录", () => {
   const cwd = tmp();
   try {
     mkdirSync(join(cwd, ".pi/plans"), { recursive: true });
@@ -521,7 +521,7 @@ test("MF4：仅平铺 → list 空+warning；load undefined；新 sync 只子目
   }
 });
 
-test("AC8：同 text 双 task → done 不串（taskKey 优先）", () => {
+test("同 text 双 task → done 不串（taskKey 优先）", () => {
   const cwd = tmp();
   try {
     const planId = "dup";
@@ -656,7 +656,7 @@ test("workflow-result + cascade → advanceCurrent；0× materialize（本回合
   }
 });
 
-test("AC3：两闸开 + hasUI===true + Tasks sync → 1× dispatch（不弹 select）", async () => {
+test("两闸开 + hasUI===true + Tasks sync → 1× dispatch（不弹 select）", async () => {
   const cwd = tmp();
   const home = mkdtempSync(join(tmpdir(), "plan-yolo-auto-"));
   const realMaterialize = __dispatchTestHooks.materializePlan;
@@ -808,7 +808,7 @@ test("闸关 + HEADLESS → capsule issuer 为 headless-auto", async () => {
   }
 });
 
-test("AC5：两闸开 + 无 UI + 无 HEADLESS → 不自动批", async () => {
+test("两闸开 + 无 UI + 无 HEADLESS → 不自动批", async () => {
   const cwd = tmp();
   const prev = process.env.PI_PLAN_HEADLESS_AUTO_DISPATCH;
   delete process.env.PI_PLAN_HEADLESS_AUTO_DISPATCH;
@@ -866,7 +866,7 @@ test("AC5：两闸开 + 无 UI + 无 HEADLESS → 不自动批", async () => {
   }
 });
 
-test("R-MF1：yolo_legacy_true_cleared_on_upgrade_no_auto_dispatch", async () => {
+test("旧待办自动分发标记升级后两闸关闭且不自动批", async () => {
   const cwd = tmp();
   const home = mkdtempSync(join(tmpdir(), "plan-yolo-legacy-"));
   try {
@@ -877,7 +877,7 @@ test("R-MF1：yolo_legacy_true_cleared_on_upgrade_no_auto_dispatch", async () =>
         { task: "旧yolo", tasks: [{ description: "一步" }], script: "plan", agentsNote: "", design: "d" },
         null,
       );
-      // 手写 v1 + yolo:true（旧语义世代）
+      // 手写旧待办（仅推进当前项）且曾打开自动分发
       const abs = join(cwd, todosRelativePath(a.planId));
       writeFileSync(
         abs,
@@ -907,7 +907,7 @@ test("R-MF1：yolo_legacy_true_cleared_on_upgrade_no_auto_dispatch", async () =>
       assert.equal("yolo" in disk, false);
       assert.equal(disk.v, 3);
 
-      // 再写回 v1+true，验证 turn 路径也会迁移并 notify（不静默自动批）
+      // 再写回旧待办+曾开自动分发，验证 turn 路径也会迁移并 notify（不静默自动批）
       writeFileSync(
         abs,
         JSON.stringify(
@@ -981,7 +981,7 @@ test("R-MF1：yolo_legacy_true_cleared_on_upgrade_no_auto_dispatch", async () =>
   }
 });
 
-test("R-MF2：无 UI /plan cascade on 可开；dispatch-perm on 无旗拒写，有旗写入 true", async () => {
+test("无 UI 可开级联；分发权限无旗拒写，有旗写入 true", async () => {
   const cwd = tmp();
   const home = mkdtempSync(join(tmpdir(), "plan-yolo-handler-"));
   try {
@@ -1143,7 +1143,7 @@ test("旧 session.cascade=true 不升级两闸；仍弹 select", async () => {
   }
 });
 
-test("N1：自动分发 materialize 失败 → 有 UI 弹回 select", async () => {
+test("自动分发 materialize 失败 → 有 UI 弹回 select", async () => {
   const cwd = tmp();
   const realMaterialize = __dispatchTestHooks.materializePlan;
   __dispatchTestHooks.materializePlan = (() => {
@@ -1201,7 +1201,7 @@ test("N1：自动分发 materialize 失败 → 有 UI 弹回 select", async () =
   }
 });
 
-test("MF4：session.planPath 平铺 → sync/approve 显式失败 notify", async () => {
+test("session.planPath 平铺 → sync/approve 显式失败 notify", async () => {
   const cwd = tmp();
   const home = mkdtempSync(join(tmpdir(), "plan-flat-home-"));
   try {
@@ -1323,7 +1323,7 @@ test("MF4：session.planPath 平铺 → sync/approve 显式失败 notify", async
   }
 });
 
-test("AC7：v2_yolo_true_migrates_both_gates_true", () => {
+test("单闸自动分发世代曾打开则升级后两闸均开", () => {
   const cwd = tmp();
   try {
     const a = syncArtefactFromDispatchPlan(
@@ -1364,7 +1364,7 @@ test("AC7：v2_yolo_true_migrates_both_gates_true", () => {
   }
 });
 
-test("AC10：孤立 dispatchPerm=true → 读后 false", () => {
+test("孤立 dispatchPerm=true → 读后 false", () => {
   const cwd = tmp();
   try {
     const a = syncArtefactFromDispatchPlan(
@@ -1401,7 +1401,7 @@ test("AC10：孤立 dispatchPerm=true → 读后 false", () => {
   }
 });
 
-test("AC11：setCascade(false) 同一 save 清 dispatchPerm", () => {
+test("setCascade(false) 同一 save 清 dispatchPerm", () => {
   const cwd = tmp();
   try {
     const a = syncArtefactFromDispatchPlan(
@@ -1420,7 +1420,7 @@ test("AC11：setCascade(false) 同一 save 清 dispatchPerm", () => {
   }
 });
 
-test("AC8：批准分发 alone 永不写闸", async () => {
+test("批准分发 alone 永不写闸", async () => {
   const cwd = tmp();
   const home = mkdtempSync(join(tmpdir(), "plan-approve-alone-"));
   try {
@@ -1483,7 +1483,7 @@ test("AC8：批准分发 alone 永不写闸", async () => {
   }
 });
 
-test("AC2：仅开级联 → 不自动批；批准分发（级联已开）无开启确认", async () => {
+test("仅开级联 → 不自动批；批准分发（级联已开）无开启确认", async () => {
   const cwd = tmp();
   const home = mkdtempSync(join(tmpdir(), "plan-cascade-only-"));
   try {
@@ -1569,7 +1569,7 @@ test("AC2：仅开级联 → 不自动批；批准分发（级联已开）无开
   }
 });
 
-test("AC12：auto_dispatch_hasUI_undefined_without_headless_no_start", async () => {
+test("自动分发时 hasUI 缺省且无 HEADLESS → 不 start", async () => {
   const cwd = tmp();
   const prev = process.env.PI_PLAN_HEADLESS_AUTO_DISPATCH;
   delete process.env.PI_PLAN_HEADLESS_AUTO_DISPATCH;
@@ -1633,7 +1633,7 @@ test("AC12：auto_dispatch_hasUI_undefined_without_headless_no_start", async () 
 });
 
 
-test("AC6：COMPLETE/exit 后两闸均为 false", async () => {
+test("COMPLETE/exit 后两闸均为 false", async () => {
   const cwd = tmp();
   const prevHeadless = process.env.PI_PLAN_HEADLESS_AUTO_DISPATCH;
   try {
