@@ -10,7 +10,6 @@ export type PlanSubcommandName =
   | "show"
   | "cascade"
   | "dispatch-perm"
-  | "auto-cascade"
   | "approve"
   | "unlock"
   | "exit";
@@ -35,19 +34,13 @@ export const PLAN_SUBCOMMANDS: readonly PlanSubcommandSpec[] = [
   {
     name: "cascade",
     aliases: [],
-    summary: "开/关级联（回传后继续规划；每轮仍确认分发）",
+    summary: "开/关级联（回传后继续规划，每轮仍确认分发）",
     usage: "on|off",
   },
   {
     name: "dispatch-perm",
     aliases: ["dispatch"],
-    summary: "开/关分发权限（须级联已开；将跳过批准框自动分发）",
-    usage: "on|off [--i-understand-auto-dispatch]",
-  },
-  {
-    name: "auto-cascade",
-    aliases: ["cascade-auto", "yolo"],
-    summary: "联开/联关两闸（等同旧自动级联分发）",
+    summary: "开/关分发权限（须级联已开，将跳过批准框自动分发）",
     usage: "on|off [--i-understand-auto-dispatch]",
   },
   {
@@ -70,7 +63,7 @@ export const PLAN_SUBCOMMANDS: readonly PlanSubcommandSpec[] = [
  * 约定与官方 prompt-template 一致：`<>` 必填、`[]` 可选。
  */
 export const PLAN_COMMAND_ARGUMENT_HINT =
-  "[<任务>|status|list|show|cascade on|off|dispatch-perm on|off|auto-cascade on|off|approve [id@rev]|unlock [on|off]|exit]";
+  "[<任务>|status|list|show|cascade on|off|dispatch-perm on|off|approve [id@rev]|unlock [on|off]|exit]";
 
 /**
  * 斜杠列表短说明（不含参数；参数走 argumentHint）。
@@ -94,7 +87,6 @@ export type PlanSlashIntent =
   | { kind: "show"; id?: string }
   | { kind: "cascade"; mode: "on" | "off" | "invalid" }
   | { kind: "dispatch-perm"; mode: "on" | "off" | "invalid"; understandAutoDispatch: boolean }
-  | { kind: "auto-cascade"; mode: "on" | "off" | "invalid"; understandAutoDispatch: boolean }
   | { kind: "approve"; ref?: string }
   | { kind: "unlock"; mode: "on" | "off" | "toggle" }
   | { kind: "exit" }
@@ -155,14 +147,6 @@ export function parsePlanSlashArgs(args: string): PlanSlashIntent {
       const understandAutoDispatch = rest.some((t) => t === "--i-understand-auto-dispatch");
       return { kind: "dispatch-perm", mode: modeRaw, understandAutoDispatch };
     }
-    case "auto-cascade": {
-      const modeRaw = (rest[0] ?? "").toLowerCase();
-      if (modeRaw !== "on" && modeRaw !== "off") {
-        return { kind: "auto-cascade", mode: "invalid", understandAutoDispatch: false };
-      }
-      const understandAutoDispatch = rest.some((t) => t === "--i-understand-auto-dispatch");
-      return { kind: "auto-cascade", mode: modeRaw, understandAutoDispatch };
-    }
     case "approve":
       return { kind: "approve", ref: rest[0] };
     case "unlock": {
@@ -194,17 +178,16 @@ export function formatPlanHelp(): string {
     "list ← ls",
     "status ← st",
     "dispatch-perm ← dispatch",
-    "auto-cascade ← cascade-auto / yolo",
   ].join(" · ");
 
   return [
-    "规划 — 编写（可多轮）→ Tasks 后 UI 批准（可选开级联 / 分发权限）→ 启动；两闸均开则自动再批。规划模式外批准须 /plan approve <id@rev>。",
+    "规划 — 编写（可多轮）→ Tasks 后 UI 批准（可选开级联 / 分发权限）→ 启动。两闸均开则自动再批。规划模式外批准须 /plan approve <id@rev>。",
     "",
     "用法",
     body,
     "",
     `无参数或 /plan help 显示本页。别名：${aliases}`,
-    "运行控制见 /workflows；子代理不受规划主会话的工具钩子约束。",
+    "运行控制见 /workflows。子代理不受规划主会话的工具钩子约束。",
   ].join("\n");
 }
 
@@ -239,15 +222,10 @@ const DISPATCH_PERM_MODE_COMPLETIONS = [
   { mode: "off", description: "关闭" },
 ] as const;
 
-const AUTO_CASCADE_MODE_COMPLETIONS = [
-  { mode: "on", description: "联开两闸（须 --i-understand-auto-dispatch 或 UI 确认）" },
-  { mode: "off", description: "两闸都关" },
-] as const;
-
 /**
  * `/plan` 参数分层补全。
  * - 空 / 首词前缀 → 规范子命令名（含 help）
- * - unlock / cascade / dispatch-perm / auto-cascade + 空格或第二词前缀 → on/off
+ * - unlock / cascade / dispatch-perm + 空格或第二词前缀 → on/off
  * - 无匹配 → null（自由任务输入不强迫子命令）
  *
  * 宿主用 item.value **整段替换** argumentPrefix。
@@ -284,13 +262,6 @@ export function getPlanArgumentCompletions(
     }
     if (headLower === "dispatch-perm" || headLower === "dispatch") {
       return mapModes(DISPATCH_PERM_MODE_COMPLETIONS);
-    }
-    if (
-      headLower === "auto-cascade" ||
-      headLower === "cascade-auto" ||
-      headLower === "yolo"
-    ) {
-      return mapModes(AUTO_CASCADE_MODE_COMPLETIONS);
     }
     return null;
   }

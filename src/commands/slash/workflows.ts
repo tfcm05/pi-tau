@@ -161,7 +161,7 @@ export function registerWorkflowCommands(
 
   pi.registerCommand("workflows", {
     description:
-      "执行与运维层：无参数打开导航器；管控已有 run（status/stop/pause/resume/rerun/rerun-failed/reset-checkpoint/signal/rm）；save 入库；run <planId[@rev]> 重跑已批准的 plan 脚本；按名跑见 saved 斜杠。新开编排请用 /plan。docker-sandboxes [prune]｜capsules",
+      "执行与运维层：无参数打开导航器。管控已有 run（status/stop/pause/resume/rerun/rerun-failed/reset-checkpoint/signal/rm）。save 入库。run <planId[@rev]> 重跑已批准的 plan 脚本。按名跑见 saved 斜杠。新开编排请用 /plan。docker-sandboxes [prune] | capsules",
     async handler(args: string, ctx: ExtensionCommandContext) {
       const manager = getManager();
       const parts = args.trim().split(/\s+/).filter(Boolean);
@@ -189,7 +189,7 @@ export function registerWorkflowCommands(
           }
           const runs = manager.listRuns();
           if (!runs.length) {
-            await print("还没有 workflow 运行。请用 /plan 编写并批准后分发（已批准的可 /workflows run <planId>），或先 /workflows save 再按名启动；也可用已有 saved 斜杠或 /deep-research。");
+            await print("还没有 workflow 运行。请用 /plan 编写并批准后分发（已批准的可 /workflows run <planId>），或先 /workflows save 再按名启动。也可用已有 saved 斜杠或 /deep-research。");
             return;
           }
           await print(["workflow 运行：", ...runs.map(summarizeRun), "", USAGE].join("\n"));
@@ -324,7 +324,7 @@ export function registerWorkflowCommands(
           );
           if (!target) {
             ctx.ui.notify(
-              "无可重跑锚点（无带 callId 的失败步）；可用 /workflows rerun <id> <callId>",
+              "无可重跑锚点（无带 callId 的失败步）。可用 /workflows rerun <id> <callId>",
               "warning",
             );
             return;
@@ -366,7 +366,7 @@ export function registerWorkflowCommands(
             const ok = await manager.resetCheckpoint(id, checkpointId, { confirm });
             ctx.ui.notify(
               ok
-                ? `已清除人工闸 ${checkpointId} · ${id}（保持 paused；请重新 attach 或自行 resume）`
+                ? `已清除人工闸 ${checkpointId} · ${id}（保持 paused。请重新 attach 或自行 resume）`
                 : "已取消清除人工闸",
               "info",
             );
@@ -560,8 +560,8 @@ export function registerWorkflowCommands(
             return;
           }
           const header = result.empty
-            ? "无带 label=dw-tool-sandbox 的容器（只读；清理：/workflows docker-sandboxes prune）"
-            : "dw-tool-sandbox 容器（只读列表；清理：/workflows docker-sandboxes prune）：";
+            ? "无带 label=dw-tool-sandbox 的容器（只读。清理：/workflows docker-sandboxes prune）"
+            : "dw-tool-sandbox 容器（只读列表。清理：/workflows docker-sandboxes prune）：";
           await print([header, result.output].join("\n"));
           return;
         }
@@ -573,7 +573,7 @@ export function registerWorkflowCommands(
           const dir = capsulesDir(getCwd());
           const report = findOrphanCapsuleIds({ capsulesDir: dir, recentRuns: runs });
           const lines: string[] = [
-            "Capsule 文件一览（只读；orphan = 近 300 条 run 的 args.capsuleId 未引用，不是可删；本命令无删除）",
+            "Capsule 文件一览（只读。orphan = 近 300 条 run 的 args.capsuleId 未引用，不是可删。本命令无删除）",
             `目录：${dir}`,
             `合计 ${report.rows.length} · 未引用 ${report.orphans.length} · 损坏/无法解析 ${report.corrupt} · 近 300 已引用 ${report.referenced.size}`,
             "",

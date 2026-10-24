@@ -25,14 +25,12 @@ import {
 import {
   advanceCurrent,
   clearGates,
-  confirmEnableAutoCascade,
   confirmEnableCascade,
   confirmEnableDispatchPerm,
   loadTodos,
   loadTodosWithMeta,
   setCascade,
   setDispatchPerm,
-  setGates,
   YOLO_LEGACY_CLEARED_NOTIFY,
   YOLO_V2_MIGRATED_NOTIFY,
 } from "../todos/index.js";
@@ -52,7 +50,10 @@ import type { PlanSessionState } from "./persist.js";
 export const DISPATCH_REVISE = "修改计划";
 /** 关级联时：开启级联（弱确认；本轮一并分发）。 */
 export const DISPATCH_ENABLE_CASCADE = "开启级联（每轮仍确认分发）";
-/** 关级联时：联开两闸（强确认；本轮一并分发）。 */
+/**
+ * 旧联开两闸选项文案；不列入 approveSelectOptions；classify → stay。
+ * 测例可断言缺席。
+ */
 export const DISPATCH_ENABLE_CASCADE_AND_AUTO = "开启级联并允许自动分发";
 /** 已开级联且未开分发权限：仅开分发权限（强确认；本轮一并分发）。 */
 export const DISPATCH_ENABLE_AUTO = "允许自动分发";
@@ -80,7 +81,7 @@ export function approveSelectOptions(
   const options = [approveLabel];
   if (opts?.lastFailedRunId) options.push(DISPATCH_RESUME_LAST);
   if (!cascade) {
-    options.push(DISPATCH_ENABLE_CASCADE, DISPATCH_ENABLE_CASCADE_AND_AUTO);
+    options.push(DISPATCH_ENABLE_CASCADE);
   } else if (!dispatchPerm) {
     options.push(DISPATCH_ENABLE_AUTO);
   }
@@ -100,7 +101,6 @@ export type DispatchChoiceKind =
   | "stay"
   | "resume"
   | "enable-cascade"
-  | "enable-cascade-and-auto"
   | "enable-auto";
 
 /** 选择框取消或未知/旧文案都留在规划模式。仅 APPROVE_PREFIX 与当前选项会分发。 */
@@ -110,9 +110,8 @@ export function classifyDispatchChoice(choice: string | undefined): DispatchChoi
   if (choice.startsWith(APPROVE_PREFIX)) return "dispatch";
   if (choice === DISPATCH_REVISE) return "revise";
   if (choice === DISPATCH_ENABLE_CASCADE) return "enable-cascade";
-  if (choice === DISPATCH_ENABLE_CASCADE_AND_AUTO) return "enable-cascade-and-auto";
   if (choice === DISPATCH_ENABLE_AUTO) return "enable-auto";
-  // 旧 DISPATCH_AUTO_CASCADE 等未知文案 → stay（fail-closed）
+  // 旧 DISPATCH_AUTO_CASCADE / DISPATCH_ENABLE_CASCADE_AND_AUTO 等未知文案 → stay（fail-closed）
   return "stay";
 }
 
@@ -520,27 +519,6 @@ export async function runExplicitApproveFlow(
     return true;
   };
 
-  const enableBothOrAbort = async (): Promise<boolean> => {
-    if (!loadGatesOrAbort().ok) return false;
-    const ok = await confirmEnableAutoCascade(ctx.ui);
-    if (!ok) {
-      ctx.ui.notify("已取消，两闸仍关。", "info");
-      return false;
-    }
-    try {
-      setGates(deps.getCwd(), artefact.planId, { cascade: true, dispatchPerm: true });
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      ctx.ui.notify(`待办写入失败：${msg}`, "error");
-      return false;
-    }
-    ctx.ui.notify(
-      "已开级联并允许自动分发：回传后推进；有新 Tasks 将自动批准分发（仍 ≠ 无头 env）。",
-      "warning",
-    );
-    return true;
-  };
-
   let choice: string | undefined;
   if (ctx.hasUI === true) {
     const gates = loadGatesOrAbort();
@@ -582,8 +560,6 @@ export async function runExplicitApproveFlow(
   }
   if (kind === "enable-cascade") {
     if (!(await enableCascadeOrAbort())) return;
-  } else if (kind === "enable-cascade-and-auto") {
-    if (!(await enableBothOrAbort())) return;
   } else if (kind === "enable-auto") {
     if (!(await enableDispatchPermOrAbort())) return;
   } else if (kind === "dispatch") {

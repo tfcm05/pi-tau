@@ -19,14 +19,12 @@ import {
 } from "../artefact/index.js";
 import {
   clearGates,
-  confirmEnableAutoCascade,
   confirmEnableCascade,
   confirmEnableDispatchPerm,
   loadTodos,
   loadTodosWithMeta,
   setCascade,
   setDispatchPerm,
-  setGates,
   YOLO_HEADLESS_FLAG,
 } from "../todos/index.js";
 import {
@@ -237,8 +235,8 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
         ? `${s.planId}@${s.planRev}${s.planPath ? ` · ${s.planPath}` : ""}${s.savedName ? ` → saved ${s.savedName}` : ""}`
         : "（尚未绑定 — 先写出 Tasks 或 .pi/plans/<id>/plan.md）";
     const perm = s.allowPermission
-      ? "已放开（仅规划主会话；不影响子代理 TaskPolicy；/plan unlock off 可关）"
-      : "限制中（shell 只读 · 写入仅规划产物；/plan unlock on 仅放开规划主会话）";
+      ? "已放开（仅规划主会话，不影响子代理 TaskPolicy。/plan unlock off 可关）"
+      : "限制中（shell 只读 · 写入仅规划产物。/plan unlock on 仅放开规划主会话）";
     const run = s.activeRunId ? s.activeRunId : "无";
     const fail = s.lastFailedRunId ? s.lastFailedRunId : "无";
     let cascadeLine = "级联：关";
@@ -529,52 +527,6 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
             setDispatchPerm(getCwd(), id, true);
             ctx.ui.notify(
               "已开分发权限：有新 Tasks 将跳过批准框自动 materialize/start（仍 ≠ 无头 env）。",
-              "warning",
-            );
-            return;
-          }
-          case "auto-cascade": {
-            if (intent.mode === "invalid") {
-              ctx.ui.notify(
-                `用法：/plan auto-cascade on|off [${YOLO_HEADLESS_FLAG}]（别名 cascade-auto / yolo）。联开两闸须确认或带旗。`,
-                "warning",
-              );
-              return;
-            }
-            const id = session?.planId;
-            if (!id) {
-              ctx.ui.notify("当前无绑定产物，无法切换级联/分发权限。", "warning");
-              return;
-            }
-            if (intent.mode === "off") {
-              setGates(getCwd(), id, { cascade: false, dispatchPerm: false });
-              ctx.ui.notify("已关级联与分发权限。", "info");
-              return;
-            }
-            const uiPresent =
-              typeof (ctx as { hasUI?: boolean }).hasUI === "boolean"
-                ? (ctx as { hasUI?: boolean }).hasUI === true
-                : typeof ctx.ui?.confirm === "function" || typeof ctx.ui?.select === "function";
-            if (!uiPresent) {
-              if (!intent.understandAutoDispatch) {
-                ctx.ui.notify(
-                  `无 UI 联开两闸须带 ${YOLO_HEADLESS_FLAG}（将跳过批准框并自动 materialize/start）。`,
-                  "warning",
-                );
-                return;
-              }
-              setGates(getCwd(), id, { cascade: true, dispatchPerm: true });
-              ctx.ui.notify("已开级联并允许自动分发（无头确认旗）。有新 Tasks 且设 HEADLESS env 才会自动批。", "warning");
-              return;
-            }
-            const ok = await confirmEnableAutoCascade(ctx.ui);
-            if (!ok) {
-              ctx.ui.notify("已取消，两闸仍关。", "info");
-              return;
-            }
-            setGates(getCwd(), id, { cascade: true, dispatchPerm: true });
-            ctx.ui.notify(
-              "已开级联并允许自动分发：回传后推进；有新 Tasks 将自动批准分发（仍 ≠ 无头 env）。",
               "warning",
             );
             return;

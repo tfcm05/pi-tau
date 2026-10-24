@@ -71,7 +71,7 @@ test("runPlanTurn: Tasks + [PLAN COMPLETE] stays in plan and offers approve UI",
           select: async (prompt: string, options: string[]) => {
             selects.push(prompt);
             assert.match(options[0]!, /^批准分发 /);
-            assert.deepEqual(options.slice(1), [DISPATCH_ENABLE_CASCADE, DISPATCH_ENABLE_CASCADE_AND_AUTO, DISPATCH_REVISE]);
+            assert.deepEqual(options.slice(1), [DISPATCH_ENABLE_CASCADE, DISPATCH_REVISE]);
             assert.ok(!options.includes(DISPATCH_STAY), options.join("|"));
             assert.doesNotMatch(prompt, /待办：/);
             assert.doesNotMatch(prompt, /自动级联/);
@@ -446,7 +446,7 @@ test("default re-prompt: cascade field ignored; still pops approve UI (no silent
   }
 });
 
-test("approve select has auto-cascade, no 核对待办/留在规划; 批准分发 dispatches", async () => {
+test("approve select has cascade only (no combined), no 核对待办/留在规划; 批准分发 dispatches", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "plan-slim-approve-"));
   const home = mkdtempSync(join(tmpdir(), "plan-slim-home-"));
   try {
@@ -483,9 +483,9 @@ test("approve select has auto-cascade, no 核对待办/留在规划; 批准分�
               assert.deepEqual(options, [
                 approveLabelFor(art),
                 DISPATCH_ENABLE_CASCADE,
-                DISPATCH_ENABLE_CASCADE_AND_AUTO,
                 DISPATCH_REVISE,
               ]);
+              assert.ok(!options.includes(DISPATCH_ENABLE_CASCADE_AND_AUTO), options.join("|"));
               assert.ok(!options.includes(DISPATCH_STAY), options.join("|"));
               assert.doesNotMatch(prompt, /待办：/);
               assert.doesNotMatch(prompt, /自动级联/);
