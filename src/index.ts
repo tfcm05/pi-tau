@@ -138,31 +138,8 @@ export type {
   WorkflowRunResult,
 } from "./workflow/index.js";
 export { parseWorkflowScript, runWorkflow } from "./workflow/index.js";
-export type {
-  AlignmentEvidence,
-  CapabilityDescriptor,
-  CapabilityDiagnostic,
-  DynamicReferenceDescriptor,
-  OptionDescriptor,
-  OptionShape,
-  PresentAtVersion,
-  RuntimeBindingAssembly,
-  StaticCapabilityFact,
-  WorkflowCapabilityContract,
-  WorkflowCapabilityDefinition,
-  WorkflowRuntimeImplementations,
-} from "./workflow/contract/contract.js";
-export {
-  CapabilityClassification,
-  CapabilityOrigin,
-  CapabilitySupport,
-  DiagnosticSeverity,
-  DiscoveryPlacement,
-  defineWorkflowCapabilityContract,
-  WORKFLOW_CAPABILITY_CONTRACT,
-  WORKFLOW_CAPABILITY_DEFINITION,
-  WorkflowCapabilityContractError,
-} from "./workflow/contract/contract.js";
+
+// 能力契约（Capability contract）不经本文件导出；文档/生成见 ./workflow/contract/，门禁 docs:check。
 export { registerWorkflowCommands } from "./commands/slash/workflows.js";
 export type {
   WorkflowControlInput,

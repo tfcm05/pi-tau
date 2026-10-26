@@ -7,7 +7,7 @@ import {
   extractCurlWgetUrls,
   isSafeCommand,
   planNetworkFetchAllowed,
-} from "../src/plan/policy/bash.js";
+} from "../src/plan/host-policy/bash.js";
 import { isPrivateIp, looksLikePublicHttpUrl } from "../src/infra/net/public-url.js";
 
 const SAFE = [

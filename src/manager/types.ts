@@ -275,7 +275,7 @@ export interface ExecOptions {
    * P0 DispatchCapsule（完整卡）。计划分发写入；agent() fail-closed 闸门依赖它。
    * 不可替代 args.capsuleId 指针——整卡走此字段或 capsules 目录。
    */
-  capsule?: import("../policy/types.js").DispatchCapsule;
+  capsule?: import("../sealed-tool-policy/types.js").DispatchCapsule;
 }
 
 export interface WorkflowResumeOptions {

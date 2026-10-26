@@ -5,8 +5,8 @@
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { WorkflowManager } from "../../manager/index.js";
 import type { WorkflowStorage } from "../../infra/persistence/saved.js";
-import { isBashLikeTool, isSafeCommand } from "../policy/bash.js";
-import { isPlanningArtefactPath, isWriteTool } from "../policy/write.js";
+import { isBashLikeTool, isSafeCommand } from "../host-policy/bash.js";
+import { isPlanningArtefactPath, isWriteTool } from "../host-policy/write.js";
 import { planningPrompt, planRefinePrompt } from "../parse/prompts.js";
 import { needsClarification } from "../artefact/complexity.js";
 import {

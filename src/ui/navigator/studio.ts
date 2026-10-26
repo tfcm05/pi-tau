@@ -11,7 +11,7 @@ import {
   verifyPolicyDenied,
   type DeniedVerifyStatus,
   type PolicyDeniedEvent,
-} from "../../policy/index.js";
+} from "../../sealed-tool-policy/index.js";
 import type { PersistedRunState } from "../../infra/persistence/run.js";
 import type { WorkflowSnapshot } from "../../infra/runtime/snapshot.js";
 import { formatGateCostSuffix } from "./visibility-annotate.js";

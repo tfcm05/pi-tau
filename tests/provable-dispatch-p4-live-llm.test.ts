@@ -17,7 +17,7 @@ import {
   bindPolicySession,
   unbindPolicySession,
   type PolicyDeniedEvent,
-} from "../src/policy/index.js";
+} from "../src/sealed-tool-policy/index.js";
 import {
   formatPlanArtefact,
   materializePlan,

@@ -40,9 +40,9 @@ import {
   type PolicySealBinding,
   type TaskPolicy,
   type ToolSandboxContext,
-} from "../src/policy/index.js";
+} from "../src/sealed-tool-policy/index.js";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { isSensitivePath } from "../src/policy/enforce.js";
+import { isSensitivePath } from "../src/sealed-tool-policy/enforce.js";
 import { buildContainerLaunchSpec, dockerEnsureGone, dockerKillAndRm } from "../src/workflow/process-sandbox.js";
 
 function makePolicy(root: string, overrides: Partial<TaskPolicy> = {}): TaskPolicy {
@@ -1167,7 +1167,7 @@ test("dockerClientEnv：只带 PATH + docker 连接变量；不带宿主密钥/�
 });
 
 test("沙箱：baseToolsOverride 键与沙箱接管名重名 → 拒；无重名/缺省通过", async () => {
-  const { assertBaseOverrideDoesNotShadowSandbox } = await import("../src/policy/index.js");
+  const { assertBaseOverrideDoesNotShadowSandbox } = await import("../src/sealed-tool-policy/index.js");
   assert.doesNotThrow(() => assertBaseOverrideDoesNotShadowSandbox(undefined));
   assert.doesNotThrow(() => assertBaseOverrideDoesNotShadowSandbox({ grep: {}, my_tool: {} }));
   for (const name of ["bash", "read", "write", "edit"]) {

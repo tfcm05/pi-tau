@@ -12,7 +12,7 @@ import { execFile } from "node:child_process";
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative } from "node:path";
 import { promisify } from "node:util";
-import { isSensitivePath } from "../policy/enforce.js";
+import { isSensitivePath } from "../sealed-tool-policy/enforce.js";
 import { isSensitiveEnvKey } from "./process-sandbox.js";
 
 const execFileAsync = promisify(execFile);

@@ -19,7 +19,7 @@ import {
   wrapToolsWithTaskPolicy,
   PATH_B_MILESTONE,
   type PolicyDeniedEvent,
-} from "../src/policy/index.js";
+} from "../src/sealed-tool-policy/index.js";
 import {
   formatPlanArtefact,
   materializePlan,

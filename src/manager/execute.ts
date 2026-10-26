@@ -32,7 +32,7 @@ import {
   signPolicyDenied,
   type DispatchCapsule,
   type PolicyDeniedEvent,
-} from "../policy/index.js";
+} from "../sealed-tool-policy/index.js";
 import { runWorkflow, type WorkflowRunResult } from "../workflow/index.js";
 import { clampSnapshotText, IN_MEMORY_TERMINAL_STATUSES } from "./persist.js";
 

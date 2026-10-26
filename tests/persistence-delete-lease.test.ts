@@ -33,8 +33,8 @@ import { join } from "node:path";
 import { createRunPersistence, type PersistedRunState } from "../src/infra/persistence/run.js";
 import { workflowProjectPaths } from "../src/infra/persistence/paths.js";
 import { createWorkflowLogger } from "../src/infra/runtime/logger.js";
-import { writeSealedPolicy } from "../src/policy/seal.js";
-import { policySidecarPath } from "../src/policy/journal.js";
+import { writeSealedPolicy } from "../src/sealed-tool-policy/seal.js";
+import { policySidecarPath } from "../src/sealed-tool-policy/journal.js";
 import { WorkflowManager } from "../src/manager/manager.js";
 
 /** 每个用例一个临时 cwd：这些路径是真的文件，内存桩糊不过去。 */

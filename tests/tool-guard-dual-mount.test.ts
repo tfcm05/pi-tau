@@ -4,11 +4,11 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import policyGateExtension from "../src/policy/gate-extension.js";
-import { PATH_B_WRAP_MARKER, maybeWrapToolsForActiveSeal, wrapToolWithTaskPolicy } from "../src/policy/path-b.js";
-import { ToolGuard } from "../src/policy/tool-guard.js";
-import { evaluateSealedToolCall } from "../src/policy/decide.js";
-import { prepareAgentPolicyGate } from "../src/policy/prepare-agent.js";
+import policyGateExtension from "../src/sealed-tool-policy/gate-extension.js";
+import { PATH_B_WRAP_MARKER, maybeWrapToolsForActiveSeal, wrapToolWithTaskPolicy } from "../src/sealed-tool-policy/path-b.js";
+import { ToolGuard } from "../src/sealed-tool-policy/tool-guard.js";
+import { evaluateSealedToolCall } from "../src/sealed-tool-policy/decide.js";
+import { prepareAgentPolicyGate } from "../src/sealed-tool-policy/prepare-agent.js";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const root = join(fileURLToPath(new URL("..", import.meta.url)));
@@ -50,12 +50,12 @@ test("Path B 挂载点：wrap 标记仍武装", () => {
 test("源码静态：runner 仍 import Path B；gate 仍为 Path A 入口", () => {
   const runner = readFileSync(join(root, "src/agents/agent/runner.ts"), "utf8");
   assert.match(runner, /maybeWrapToolsForActiveSeal/);
-  const gate = readFileSync(join(root, "src/policy/gate-extension.ts"), "utf8");
+  const gate = readFileSync(join(root, "src/sealed-tool-policy/gate-extension.ts"), "utf8");
   assert.match(gate, /evaluateSealedToolCall/);
-  const pathB = readFileSync(join(root, "src/policy/path-b.ts"), "utf8");
+  const pathB = readFileSync(join(root, "src/sealed-tool-policy/path-b.ts"), "utf8");
   assert.match(pathB, /evaluateSealedToolCall/);
   // 共享沙箱：tool-sandbox 从 sandbox-shared 取 dockerClientEnv，不复制敏感名单
-  const toolSb = readFileSync(join(root, "src/policy/tool-sandbox.ts"), "utf8");
+  const toolSb = readFileSync(join(root, "src/sealed-tool-policy/tool-sandbox.ts"), "utf8");
   assert.match(toolSb, /sandbox-shared/);
   assert.doesNotMatch(toolSb, /SENSITIVE_ENV_PREFIXES/);
 });

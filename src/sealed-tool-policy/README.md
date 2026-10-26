@@ -1,6 +1,6 @@
-# `src/policy/` — 可证明分发（Provable Dispatch）
+# `src/sealed-tool-policy/` — 可证明分发（Provable Dispatch）
 
-子代理侧的**任务卡闸门**：与 `plan/policy`（只罩规划主会话）解耦。批准分发时签发
+子代理侧的**任务卡闸门**：与 `plan/host-policy`（只罩规划主会话）解耦。批准分发时签发
 `DispatchCapsule`，每个 `agent()` 启动前密封 `TaskPolicy`，经 fail-closed 的
 policy-gate 扩展在 `tool_call` 上执行。
 
@@ -155,4 +155,4 @@ createCodingTools 的 read/bash/…、options.tools、systemTools、structured_o
 
 - → `infra/persistence`（runs / capsules 目录）、`infra/net/public-url`、`infra/runtime/errors`；真 host loader → `@mariozechner/pi-coding-agent` loader
 - ← `workflow/agent-call`（prepare）、`plan/artefact`（签发）、`ui/navigator/studio`（只读 sidecar）
-- **不**与 `plan/policy` 共用判定函数
+- **不**与 `plan/host-policy` 共用判定函数

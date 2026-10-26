@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync, symlinkSync, rmSync, mkdtempSync } from "node
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
-import { findOrphanCapsuleIds, listCapsuleFiles } from "../src/policy/capsule.js";
+import { findOrphanCapsuleIds, listCapsuleFiles } from "../src/sealed-tool-policy/capsule.js";
 
 function scratch(): string {
   return mkdtempSync(join(tmpdir(), "dw-cap-"));

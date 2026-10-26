@@ -1,6 +1,6 @@
 /**
  * 可证明的分发（P0）：DispatchCapsule / TaskPolicy / policy.denied。
- * 与主会话 plan/policy 解耦——子代理单独一套卡。
+ * 与主会话 plan/host-policy 解耦——子代理单独一套卡。
  */
 
 /** 子代理 bash：禁止 inherit-unlock（unlock 仅主会话）。 */

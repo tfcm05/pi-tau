@@ -19,3 +19,7 @@
 **C — 减乒乓**
 - `verifyPlanPin` / `verifyPlanPinHashes`：materialize 后 pin、批准再跑、prepare-agent、resume scriptRev 一律经此。
 - todos / settings：同 turn 缓存，禁止无故整文件双读（可观察计数）。
+
+**D — 命名消歧与导出收窄**
+- `plan/policy` → `plan/host-policy`（主会话 bash/write）；`policy` → `sealed-tool-policy`（子代理 Provable Dispatch）。双轨保留。
+- Capability contract 退出 `src/index.ts` 运行时导出；文档/生成仍走 `workflow/contract` + `docs:check`。

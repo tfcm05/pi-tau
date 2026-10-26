@@ -5,9 +5,9 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { listCapsuleFiles, readCapsule } from "../../policy/capsule.js";
-import { verifyPlanPin } from "../../policy/verify-plan-pin.js";
-import type { DispatchCapsule } from "../../policy/types.js";
+import { listCapsuleFiles, readCapsule } from "../../sealed-tool-policy/capsule.js";
+import { verifyPlanPin } from "../../sealed-tool-policy/verify-plan-pin.js";
+import type { DispatchCapsule } from "../../sealed-tool-policy/types.js";
 import { stripTodoSection } from "./format.js";
 import { buildScriptFromArtefact, ensureTrailingNewline, readWorkflowScript } from "./materialize.js";
 import { parsePlanRefId } from "./parse.js";

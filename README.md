@@ -168,7 +168,7 @@ flowchart LR
 
 规划态持久化：进入/退出、权限与轮次变更时向 transcript 追加 `plan-session` 快照（`task`、`round`、`allowPermission` 等；`cascade` 已废弃恒 false）。`session_start` 从最新 `active: true` 快照恢复，但会**清掉** `allowPermission`。无快照或 `active: false` 则规划模式关闭。
 
-**信任边界：** plan 的 tool 钩子只约束规划主会话；分发出去的子代理另走 **Provable Dispatch**（`DispatchCapsule` + 密封 `TaskPolicy` + fail-closed gate），不受 `/plan unlock` 影响——源码改动本就发生在分发阶段。详见下文「可证明分发」与 [`src/policy/README.md`](./src/policy/README.md)。
+**信任边界：** plan 的 tool 钩子只约束规划主会话；分发出去的子代理另走 **Provable Dispatch**（`DispatchCapsule` + 密封 `TaskPolicy` + fail-closed gate），不受 `/plan unlock` 影响——源码改动本就发生在分发阶段。详见下文「可证明分发」与 [`src/sealed-tool-policy/README.md`](./src/sealed-tool-policy/README.md)。
 
 saved 工作流在与内置工作流同名时总是胜出——无论是斜杠命令路径还是自然语言路径——因此保存你自己的 `deep-research` 会在所有地方遮蔽内置版本。
 
@@ -349,7 +349,7 @@ docker ps -a --filter label=dw-tool-sandbox --format 'table {{.ID}}\t{{.Names}}\
 | `subprocess` | 真 `fork(script-subprocess)` + 子进程 env allowlist 剥离；子进程内再开 Worker + **本地** SAB；跨进程预算经 IPC `sync-result` |
 | `container` | `docker create` + `docker start -a -i`：`--network none --pull=never --cap-drop ALL --read-only --security-opt no-new-privileges`（另带 pids / memory / cpus 上限）+ stdout NDJSON / stderr 日志；需本机 docker 与**本地已有**镜像；缺 docker / 缺镜像 / 缺入口 → fail-closed，**不**降回 worker |
 
-**限制：** SharedArrayBuffer **不能**跨进程；`agent()` RPC 仍在**宿主**执行（不是完整工具沙箱）；subprocess 仍同 UID，并和宿主共用网络命名空间；`--pull=never` 只禁止这次容器创建时的隐式 pull，不等于任意进程隔离、任意工具沙箱，也不等于已经禁掉一切 pull。细节见 [`src/workflow/README.md`](./src/workflow/README.md) 与 [`src/workflow/process-sandbox.ts`](./src/workflow/process-sandbox.ts)；策略边界见 [`src/policy/README.md`](./src/policy/README.md)。
+**限制：** SharedArrayBuffer **不能**跨进程；`agent()` RPC 仍在**宿主**执行（不是完整工具沙箱）；subprocess 仍同 UID，并和宿主共用网络命名空间；`--pull=never` 只禁止这次容器创建时的隐式 pull，不等于任意进程隔离、任意工具沙箱，也不等于已经禁掉一切 pull。细节见 [`src/workflow/README.md`](./src/workflow/README.md) 与 [`src/workflow/process-sandbox.ts`](./src/workflow/process-sandbox.ts)；策略边界见 [`src/sealed-tool-policy/README.md`](./src/sealed-tool-policy/README.md)。
 
 ## 确定性与限制
 

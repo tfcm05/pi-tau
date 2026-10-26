@@ -21,7 +21,7 @@ import {
   type PolicyDeniedEvent,
   type PolicySealBinding,
   type TaskPolicy,
-} from "../src/policy/index.js";
+} from "../src/sealed-tool-policy/index.js";
 
 function tmp(prefix: string): string {
   return realpathSync(mkdtempSync(join(tmpdir(), prefix)));

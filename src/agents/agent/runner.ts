@@ -72,14 +72,14 @@ import {
   subagentExcludedTools,
   type ContextMode,
 } from "./tools.js";
-import { getActivePolicySeal } from "../../policy/bind.js";
-import { maybeWrapToolsForActiveSeal } from "../../policy/path-b.js";
+import { getActivePolicySeal } from "../../sealed-tool-policy/bind.js";
+import { maybeWrapToolsForActiveSeal } from "../../sealed-tool-policy/path-b.js";
 import {
   coveredToolNames,
   installSealedToolSurfaceGuard,
   sealBaseToolsOverride,
   type LooseAgentTool,
-} from "../../policy/tool-surface.js";
+} from "../../sealed-tool-policy/tool-surface.js";
 import {
   assertNoUnconfinedHostFsTools,
   assertToolSandboxReady,
@@ -89,7 +89,7 @@ import {
   createToolSandboxContext,
   resolveToolSandboxMode,
   type ToolSandboxMode,
-} from "../../policy/tool-sandbox.js";
+} from "../../sealed-tool-policy/tool-sandbox.js";
 
 /** 进程级子代理 id 计数器：跨并发工作流运行保持唯一。 */
 let workflowAgentSeq = 0;

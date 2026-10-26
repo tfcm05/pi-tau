@@ -4,8 +4,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { verifyPlanPin, verifyPlanPinHashes } from "../src/policy/verify-plan-pin.js";
-import { sha256Text } from "../src/policy/hash.js";
+import { verifyPlanPin, verifyPlanPinHashes } from "../src/sealed-tool-policy/verify-plan-pin.js";
+import { sha256Text } from "../src/sealed-tool-policy/hash.js";
 import {
   __todosDiskReadCount,
   beginTodosTurnCache,

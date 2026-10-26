@@ -34,7 +34,7 @@ export default defineConfig([
   },
   {
     ...base,
-    entry: { "policy-gate": "src/policy/gate-extension.ts" },
+    entry: { "policy-gate": "src/sealed-tool-policy/gate-extension.ts" },
     clean: false,
   },
 ]);

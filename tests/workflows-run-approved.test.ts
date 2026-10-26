@@ -20,7 +20,7 @@ import { startPlanDispatch, type StartPlanDispatchOptions } from "../src/plan/se
 import type { PlanSessionState } from "../src/plan/session/persist.js";
 import type { DispatchPlan } from "../src/plan/parse/parse.js";
 import { setTodoDone, loadTodos } from "../src/plan/todos/index.js";
-import { capsulesDir, writeCapsule } from "../src/policy/index.js";
+import { capsulesDir, writeCapsule } from "../src/sealed-tool-policy/index.js";
 import { workflowHomeDir, workflowProjectPaths } from "../src/infra/persistence/paths.js";
 import { makeCommandRegistryPi } from "./helpers/mock-pi.js";
 import { withFakeHomeAsync } from "./helpers/fake-home.js";

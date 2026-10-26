@@ -67,7 +67,7 @@ import {
   type ListRunWorktreesResult,
   type MergeRunWorktreesResult,
 } from "./worktree-cleanup.js";
-import { assertScriptRevOrConfirm, scriptPinFromArgs } from "../policy/index.js";
+import { assertScriptRevOrConfirm, scriptPinFromArgs } from "../sealed-tool-policy/index.js";
 import {
   buildMaxIndexByRunId,
   collectKnownRunIds,

@@ -1,10 +1,10 @@
-# `src/plan/policy/` — 规划模式权限判定
+# `src/plan/host-policy/` — 规划模式权限判定
 
 规划模式的两道权限闸门的**纯判定函数**：不注册钩子、不持状态；实际阻断
 发生在 `../session/register.js` 的 `tool_call` 钩子里
 （`session.allowPermission` / `/plan unlock` 为真时整体跳过）。
 
-这与顶层 [`../../policy/`](../../policy/README.md)（Provable Dispatch / 子代理 TaskPolicy）
+这与顶层 [`../../sealed-tool-policy/`](../../sealed-tool-policy/README.md)（Provable Dispatch / 子代理 TaskPolicy）
 **不是同一套判定**；unlock 只影响本目录钩子覆盖的主会话。
 
 ## 文件分工

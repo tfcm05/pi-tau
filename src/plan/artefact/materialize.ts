@@ -13,7 +13,7 @@ import {
   capsuleArgsPointer,
   issueCapsule,
   type DispatchCapsule,
-} from "../../policy/index.js";
+} from "../../sealed-tool-policy/index.js";
 import type { PlanArtefact, PlanDispatchPackage, PlanRef } from "./types.js";
 import { workflowScriptRelativePath } from "./paths.js";
 import { formatPlanArtefact, stripTodoSection } from "./format.js";

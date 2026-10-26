@@ -47,7 +47,7 @@ import {
   GATES_LEGACY_CLEARED_NOTIFY,
 } from "../src/plan/todos/index.js";
 import { stripTodoSection } from "../src/plan/artefact/format.js";
-import { capsulesDir, listCapsuleFiles, readCapsule, sha256Text } from "../src/policy/index.js";
+import { capsulesDir, listCapsuleFiles, readCapsule, sha256Text } from "../src/sealed-tool-policy/index.js";
 import type { PlanSessionState } from "../src/plan/session/persist.js";
 import type { DispatchPlan } from "../src/plan/parse/parse.js";
 import { parsePlanSlashArgs } from "../src/plan/session/slash.js";

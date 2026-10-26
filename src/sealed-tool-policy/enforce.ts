@@ -1,5 +1,5 @@
 /**
- * 子代理 TaskPolicy 判定（独立模块，不与 plan/policy 共用判定函数）。
+ * 子代理 TaskPolicy 判定（独立模块，不与 plan/host-policy 共用判定函数）。
  * 仅复用 net 辅助：looksLikePublicHttpUrl / isPrivateIp。
  */
 

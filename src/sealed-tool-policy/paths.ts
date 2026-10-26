@@ -8,13 +8,21 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { workflowProjectPaths } from "../infra/persistence/paths.js";
 
-/** 包根（src/policy → ../..；dist/policy-gate.js → ..）。 */
+/** 包根（src/sealed-tool-policy → ../..；dist/policy-gate.js → ..）。 */
 function packageRootFromHere(): string {
   const here = dirname(fileURLToPath(import.meta.url));
   if (here.endsWith(`${join("dist")}`) || here.endsWith("/dist") || here.endsWith("\\dist")) {
     return dirname(here);
   }
-  if (here.includes(`${join("src", "policy")}`) || here.endsWith("/src/policy") || here.endsWith("\\src\\policy")) {
+  // 历史目录名 src/policy 与现名 sealed-tool-policy 同等对待
+  const underSrcPolicy =
+    here.includes(`${join("src", "sealed-tool-policy")}`) ||
+    here.endsWith("/src/sealed-tool-policy") ||
+    here.endsWith("\\src\\sealed-tool-policy") ||
+    here.includes(`${join("src", "policy")}`) ||
+    here.endsWith("/src/policy") ||
+    here.endsWith("\\src\\policy");
+  if (underSrcPolicy) {
     return join(here, "..", "..");
   }
   return join(here, "..");

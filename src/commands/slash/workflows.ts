@@ -26,9 +26,9 @@ import {
   resolveFailedForceLiveTarget,
   rerunFromFailedGate,
 } from "../../ui/navigator/fail-target.js";
-import { listDockerSandboxContainers, pruneDockerSandboxContainers } from "../../policy/docker-diagnose.js";
-import { findOrphanCapsuleIds } from "../../policy/capsule.js";
-import { capsulesDir } from "../../policy/paths.js";
+import { listDockerSandboxContainers, pruneDockerSandboxContainers } from "../../sealed-tool-policy/docker-diagnose.js";
+import { findOrphanCapsuleIds } from "../../sealed-tool-policy/capsule.js";
+import { capsulesDir } from "../../sealed-tool-policy/paths.js";
 import { parseRunRef, resolveApprovedPlan } from "../../plan/artefact/index.js";
 import { startPlanDispatch } from "../../plan/session/dispatch.js";
 

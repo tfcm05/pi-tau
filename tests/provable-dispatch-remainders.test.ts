@@ -9,7 +9,7 @@ import { join } from "node:path";
 import {
   assertPolicyGateLoadedByHostLoader,
   resolvePolicyGateExtensionPath,
-} from "../src/policy/index.js";
+} from "../src/sealed-tool-policy/index.js";
 import {
   assertOrchestratorSandboxMode,
   buildOrchestratorSandboxPlan,

@@ -8,8 +8,8 @@ export {
   isBashLikeTool,
   planNetworkFetchAllowed,
   extractCurlWgetUrls,
-} from "./policy/bash.js";
-export { isPlanningArtefactPath, isWriteTool } from "./policy/write.js";
+} from "./host-policy/bash.js";
+export { isPlanningArtefactPath, isWriteTool } from "./host-policy/write.js";
 export {
   extractDispatchPlan,
   extractTasks,

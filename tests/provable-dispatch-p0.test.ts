@@ -47,8 +47,8 @@ import {
   readSealedPolicy,
   capsulesDir,
   type DispatchCapsule,
-} from "../src/policy/index.js";
-import policyGateExtension from "../src/policy/gate-extension.js";
+} from "../src/sealed-tool-policy/index.js";
+import policyGateExtension from "../src/sealed-tool-policy/gate-extension.js";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
   formatPlanArtefact,

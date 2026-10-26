@@ -9,7 +9,7 @@ import type { WorkflowManager } from "../../manager/index.js";
 import type { WorkflowStorage } from "../../infra/persistence/saved.js";
 import { createWebTools } from "../../workflow/patterns/research/index.js";
 import { materializePlan as materializePlanDefault, type PlanArtefact } from "../artefact/index.js";
-import { capsulesDir, writeCapsule, assertCapsulePresent, verifyPlanPinHashes } from "../../policy/index.js";
+import { capsulesDir, writeCapsule, assertCapsulePresent, verifyPlanPinHashes } from "../../sealed-tool-policy/index.js";
 import type { PlanSessionState } from "./persist.js";
 import { PLAN_HEADLESS_AUTO_DISPATCH_ENV, resolveHeadlessDispatchChoice } from "./headless.js";
 

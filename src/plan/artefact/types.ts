@@ -55,7 +55,7 @@ export interface PlanDispatchPackage {
   args: Record<string, unknown>;
   description: string;
   /** P0 签发的分发胶囊；缺则 headless / 可证明路径应拒绝。 */
-  capsule?: import("../../policy/types.js").DispatchCapsule;
+  capsule?: import("../../sealed-tool-policy/types.js").DispatchCapsule;
   tokenBudget?: number | null;
   /** 软成本预算（与脚本/工具 costBudget 同合同）。 */
   costBudget?: number | null;
