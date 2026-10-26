@@ -31,8 +31,8 @@ import {
   loadTodosWithMeta,
   setCascade,
   setDispatchPerm,
-  YOLO_LEGACY_CLEARED_NOTIFY,
-  YOLO_V2_MIGRATED_NOTIFY,
+  GATES_LEGACY_CLEARED_NOTIFY,
+  GATES_V2_MIGRATED_NOTIFY,
 } from "../todos/index.js";
 import { bindArtefactToSession, startPlanDispatch } from "./dispatch.js";
 import { type PlanInteraction, showPlanInteraction } from "../ui.js";
@@ -175,15 +175,6 @@ export function canAutoDispatch(
   return hasUI === true || headlessChoice === "dispatch";
 }
 
-/** @deprecated 用 canAutoDispatch */
-export function canYoloAutoDispatch(
-  hasUI: boolean,
-  yolo: boolean | undefined,
-  headlessChoice: ReturnType<typeof resolveHeadlessDispatchChoice> = resolveHeadlessDispatchChoice(),
-): boolean {
-  return canAutoDispatch(hasUI, yolo, yolo, headlessChoice);
-}
-
 export async function runPlanTurn(
   event: AgentEndEvent,
   ctx: ExtensionContext,
@@ -252,9 +243,9 @@ export async function runPlanTurn(
         try {
           const meta = loadTodosWithMeta(deps.getCwd(), session.planId);
           if (meta.clearedLegacyYolo) {
-            ctx.ui.notify(YOLO_LEGACY_CLEARED_NOTIFY, "warning");
+            ctx.ui.notify(GATES_LEGACY_CLEARED_NOTIFY, "warning");
           } else if (meta.migratedYoloToGates) {
-            ctx.ui.notify(YOLO_V2_MIGRATED_NOTIFY, "info");
+            ctx.ui.notify(GATES_V2_MIGRATED_NOTIFY, "info");
           }
           if (meta.state.cascade === true) {
             advanceCurrent(deps.getCwd(), session.planId);
@@ -321,9 +312,9 @@ export async function runPlanTurn(
     try {
       const pre = loadTodosWithMeta(deps.getCwd(), session.planId);
       if (pre.clearedLegacyYolo) {
-        ctx.ui.notify(YOLO_LEGACY_CLEARED_NOTIFY, "warning");
+        ctx.ui.notify(GATES_LEGACY_CLEARED_NOTIFY, "warning");
       } else if (pre.migratedYoloToGates) {
-        ctx.ui.notify(YOLO_V2_MIGRATED_NOTIFY, "info");
+        ctx.ui.notify(GATES_V2_MIGRATED_NOTIFY, "info");
       }
     } catch {
       /* 损坏：sync 侧另处理 */
@@ -593,7 +584,7 @@ async function dispatchPinnedArtefact(
   session: PlanSessionState,
   artefact: PlanArtefact,
   options?: {
-    issuer?: "user-approve" | "headless-auto" | "yolo-auto" | "cascade" | "auto-dispatch";
+    issuer?: "user-approve" | "headless-auto" | "auto-dispatch";
     repopOnDrift?: boolean;
   },
 ): Promise<"dispatched" | "rev-drift" | "failed"> {

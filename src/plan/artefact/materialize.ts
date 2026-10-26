@@ -90,6 +90,7 @@ export function planRefFromArtefact(doc: PlanArtefact): PlanRef {
 export interface MaterializeOptions {
   /** 项目根（TaskPolicy readRoot/writeRoot 锚定）。缺省 process.cwd()。 */
   projectRoot?: string;
+  /** 生产写面请用 user-approve / headless-auto / auto-dispatch；legacy 仅测试种盘。 */
   issuer?: DispatchCapsule["issuer"];
   /** 覆盖自动推导的策略卡（测试用）。 */
   policies?: DispatchCapsule["policies"];

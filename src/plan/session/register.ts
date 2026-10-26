@@ -25,7 +25,7 @@ import {
   loadTodosWithMeta,
   setCascade,
   setDispatchPerm,
-  YOLO_HEADLESS_FLAG,
+  DISPATCH_PERM_HEADLESS_FLAG,
 } from "../todos/index.js";
 import {
   PLAN_SESSION_ENTRY,
@@ -476,7 +476,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
           case "dispatch-perm": {
             if (intent.mode === "invalid") {
               ctx.ui.notify(
-                `用法：/plan dispatch-perm on|off [${YOLO_HEADLESS_FLAG}]（别名 dispatch）。开启须级联已开，且确认或带旗。`,
+                `用法：/plan dispatch-perm on|off [${DISPATCH_PERM_HEADLESS_FLAG}]（别名 dispatch）。开启须级联已开，且确认或带旗。`,
                 "warning",
               );
               return;
@@ -510,7 +510,7 @@ export function registerPlanMode(pi: ExtensionAPI, options: PlanModeOptions): vo
             if (!uiPresent) {
               if (!intent.understandAutoDispatch) {
                 ctx.ui.notify(
-                  `无 UI 开启分发权限须带 ${YOLO_HEADLESS_FLAG}（将跳过批准框并自动 materialize/start）。`,
+                  `无 UI 开启分发权限须带 ${DISPATCH_PERM_HEADLESS_FLAG}（将跳过批准框并自动 materialize/start）。`,
                   "warning",
                 );
                 return;

@@ -3,6 +3,8 @@
  * register.ts 只做接线；帮助、路由与补全都从这里出，避免用法字符串散落。
  */
 
+import { DISPATCH_PERM_HEADLESS_FLAG } from "../todos/types.js";
+
 export type PlanSubcommandName =
   | "help"
   | "status"
@@ -41,7 +43,7 @@ export const PLAN_SUBCOMMANDS: readonly PlanSubcommandSpec[] = [
     name: "dispatch-perm",
     aliases: ["dispatch"],
     summary: "开/关分发权限（须级联已开，将跳过批准框自动分发）",
-    usage: "on|off [--i-understand-auto-dispatch]",
+    usage: `on|off [${DISPATCH_PERM_HEADLESS_FLAG}]`,
   },
   {
     name: "approve",
@@ -144,7 +146,7 @@ export function parsePlanSlashArgs(args: string): PlanSlashIntent {
       if (modeRaw !== "on" && modeRaw !== "off") {
         return { kind: "dispatch-perm", mode: "invalid", understandAutoDispatch: false };
       }
-      const understandAutoDispatch = rest.some((t) => t === "--i-understand-auto-dispatch");
+      const understandAutoDispatch = rest.some((t) => t === DISPATCH_PERM_HEADLESS_FLAG);
       return { kind: "dispatch-perm", mode: modeRaw, understandAutoDispatch };
     }
     case "approve":
@@ -218,7 +220,7 @@ const ON_OFF_COMPLETIONS = [
 ] as const;
 
 const DISPATCH_PERM_MODE_COMPLETIONS = [
-  { mode: "on", description: "开启分发权限（须 --i-understand-auto-dispatch 或 UI 确认）" },
+  { mode: "on", description: `开启分发权限（须 ${DISPATCH_PERM_HEADLESS_FLAG} 或 UI 确认）` },
   { mode: "off", description: "关闭" },
 ] as const;
 

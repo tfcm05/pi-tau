@@ -41,6 +41,10 @@ export interface DispatchCapsule {
   budget?: { tokenBudget?: number; maxAgents?: number };
   policies: TaskPolicy[];
   issuedAt: string;
+  /**
+   * 签发方。写面仅用 user-approve / headless-auto / auto-dispatch；
+   * yolo-auto / cascade 为历史落盘值，读路径仍计已批准（见 APPROVED_ISSUERS），禁止映射为 headless-auto。
+   */
   issuer: "user-approve" | "headless-auto" | "yolo-auto" | "cascade" | "auto-dispatch";
 }
 

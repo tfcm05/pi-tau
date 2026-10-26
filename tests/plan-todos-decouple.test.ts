@@ -21,7 +21,6 @@ import {
 } from "../src/plan/artefact/index.js";
 import {
   canAutoDispatch,
-  canYoloAutoDispatch,
   classifyDispatchChoice,
   approveSelectOptions,
   DISPATCH_STAY,
@@ -42,13 +41,10 @@ import {
   setCascade,
   setGates,
   setTodoDone,
-  setYolo,
   syncTodosFromTasks,
   todosRelativePath,
-  YOLO_ENABLE_CONFIRM_PHRASE,
-  YOLO_HEADLESS_FLAG,
-  YOLO_LEGACY_CLEARED_NOTIFY,
-  YOLO_V2_MIGRATED_NOTIFY,
+  DISPATCH_PERM_HEADLESS_FLAG,
+  GATES_LEGACY_CLEARED_NOTIFY,
 } from "../src/plan/todos/index.js";
 import { stripTodoSection } from "../src/plan/artefact/format.js";
 import { capsulesDir, listCapsuleFiles, readCapsule, sha256Text } from "../src/policy/index.js";
@@ -125,7 +121,7 @@ test("仅改 todos → contentSha/rev 不变；残留 ## 待办不进 sha", () =
     const sha1 = pack1.capsule!.planRef.contentSha256;
     const todos = loadTodos(cwd, a.planId);
     setTodoDone(cwd, a.planId, todos.items[0].id, true);
-    setYolo(cwd, a.planId, true);
+    setGates(cwd, a.planId, { cascade: true, dispatchPerm: true });
     const pack2 = materializePlan(loadPlanArtefact(cwd, a.planId)!, { projectRoot: cwd });
     assert.equal(pack2.capsule!.planRef.contentSha256, sha1);
     assert.equal(pack2.planRef.rev, a.rev);
@@ -156,7 +152,7 @@ test("勾选/下一项零次 materialize；classify 无 todos/cascade", () => {
       agentsNote: "",
     };
     const a = syncArtefactFromDispatchPlan(cwd, "t", plan, null);
-    setYolo(cwd, a.planId, true);
+    setGates(cwd, a.planId, { cascade: true, dispatchPerm: true });
     const before = readFileSync(join(cwd, workflowScriptRelativePath(a.planId)), "utf8");
     advanceCurrent(cwd, a.planId);
     const after = readFileSync(join(cwd, workflowScriptRelativePath(a.planId)), "utf8");
@@ -590,7 +586,7 @@ test("workflow-result + cascade → advanceCurrent；0× materialize（本回合
       agentsNote: "",
     };
     const a = syncArtefactFromDispatchPlan(cwd, "t", plan, null);
-    setYolo(cwd, a.planId, true);
+    setGates(cwd, a.planId, { cascade: true, dispatchPerm: true });
     const beforeIdx = loadTodos(cwd, a.planId).currentIndex;
     const startInBackground = mock.fn(() => ({ runId: "should-not" }));
     const notifies: string[] = [];
@@ -676,7 +672,7 @@ test("两闸开 + hasUI===true + Tasks sync → 1× dispatch（不弹 select）"
         },
         null,
       );
-      setYolo(cwd, a.planId, true);
+      setGates(cwd, a.planId, { cascade: true, dispatchPerm: true });
       assert.equal(canAutoDispatch(true, true, true), true);
       assert.equal(canAutoDispatch(undefined, true, true), false);
       const session: PlanSessionState = {
@@ -819,7 +815,7 @@ test("两闸开 + 无 UI + 无 HEADLESS → 不自动批", async () => {
       { task: "无头yolo", tasks: [{ description: "一步" }], script: "plan", agentsNote: "", design: "d" },
       null,
     );
-    setYolo(cwd, a.planId, true);
+    setGates(cwd, a.planId, { cascade: true, dispatchPerm: true });
     assert.equal(canAutoDispatch(false, true, true, "stay"), false);
     const notices: string[] = [];
     const started: string[] = [];
@@ -973,7 +969,7 @@ test("旧待办自动分发标记升级后两闸关闭且不自动批", async ()
       );
       assert.equal(selects.length, 1, "must still pop select after legacy clear");
       assert.equal(started.length, 0);
-      assert.ok(notices.some((n) => n.includes(YOLO_LEGACY_CLEARED_NOTIFY) || /自动级联分发（原 YOLO）已升级/.test(n)));
+      assert.ok(notices.some((n) => n.includes(GATES_LEGACY_CLEARED_NOTIFY) || /自动级联分发（原 YOLO）已升级/.test(n)));
     });
   } finally {
     rmSync(cwd, { recursive: true, force: true });
@@ -1061,7 +1057,7 @@ test("无 UI 可开级联；分发权限无旗拒写，有旗写入 true", async
       assert.ok(notifiesHasFlag(notified), notified.join("|"));
 
       notified.length = 0;
-      await planCmd.handler(`dispatch-perm on ${YOLO_HEADLESS_FLAG}`, ctx);
+      await planCmd.handler(`dispatch-perm on ${DISPATCH_PERM_HEADLESS_FLAG}`, ctx);
       assert.equal(loadTodos(cwd, a.planId).cascade, true);
       assert.equal(loadTodos(cwd, a.planId).dispatchPerm, true);
 
@@ -1076,7 +1072,7 @@ test("无 UI 可开级联；分发权限无旗拒写，有旗写入 true", async
 });
 
 function notifiesHasFlag(notified: string[]): boolean {
-  return notified.some((n) => n.includes(YOLO_HEADLESS_FLAG) || /须带/.test(n));
+  return notified.some((n) => n.includes(DISPATCH_PERM_HEADLESS_FLAG) || /须带/.test(n));
 }
 
 test("旧 session.cascade=true 不升级两闸；仍弹 select", async () => {
@@ -1156,7 +1152,7 @@ test("自动分发 materialize 失败 → 有 UI 弹回 select", async () => {
       { task: "失败回落", tasks: [{ description: "一步" }], script: "plan", agentsNote: "", design: "d" },
       null,
     );
-    setYolo(cwd, a.planId, true);
+    setGates(cwd, a.planId, { cascade: true, dispatchPerm: true });
     const selects: number[] = [];
     const notices: string[] = [];
     const session: PlanSessionState = {

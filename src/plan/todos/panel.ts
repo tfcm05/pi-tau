@@ -18,8 +18,8 @@ import {
   CASCADE_ENABLE_CONFIRM_TITLE,
   DISPATCH_PERM_ENABLE_CONFIRM_BODY,
   DISPATCH_PERM_ENABLE_CONFIRM_TITLE,
-  YOLO_LEGACY_CLEARED_NOTIFY,
-  YOLO_V2_MIGRATED_NOTIFY,
+  GATES_LEGACY_CLEARED_NOTIFY,
+  GATES_V2_MIGRATED_NOTIFY,
   type PlanTodoState,
 } from "./types.js";
 
@@ -67,16 +67,6 @@ export async function confirmEnableDispatchPerm(ui: PanelUI): Promise<boolean> {
   );
 }
 
-/** @deprecated 联开两闸已删；等同 confirmEnableDispatchPerm。 */
-export async function confirmEnableAutoCascade(ui: PanelUI): Promise<boolean> {
-  return confirmEnableDispatchPerm(ui);
-}
-
-/** @deprecated 用 confirmEnableDispatchPerm */
-export async function confirmEnableYolo(ui: PanelUI): Promise<boolean> {
-  return confirmEnableDispatchPerm(ui);
-}
-
 /**
  * 交互待办面板。损坏 store → fail-closed 拒载 + notify，不静默重建。
  * 两闸只读；禁止面板一键无确认开闸。
@@ -92,9 +82,9 @@ export async function showTodosPanel(
     const meta = loadTodosWithMeta(cwd, planId);
     state = meta.state;
     if (meta.clearedLegacyYolo) {
-      ui.notify(YOLO_LEGACY_CLEARED_NOTIFY, "warning");
+      ui.notify(GATES_LEGACY_CLEARED_NOTIFY, "warning");
     } else if (meta.migratedYoloToGates) {
-      ui.notify(YOLO_V2_MIGRATED_NOTIFY, "info");
+      ui.notify(GATES_V2_MIGRATED_NOTIFY, "info");
     }
   } catch (error) {
     const msg =

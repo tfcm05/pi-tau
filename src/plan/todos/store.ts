@@ -350,16 +350,6 @@ export function clearGates(cwd: string, planId: string): void {
   }
 }
 
-/** @deprecated 用 setGates / setCascade+setDispatchPerm */
-export function setYolo(cwd: string, planId: string, yolo: boolean): PlanTodoState {
-  return setGates(cwd, planId, { cascade: yolo, dispatchPerm: yolo });
-}
-
-/** @deprecated 用 clearGates */
-export function clearYolo(cwd: string, planId: string): void {
-  clearGates(cwd, planId);
-}
-
 export function formatTodosChecklistFromState(state: PlanTodoState): string {
   if (!state.items.length) return "（尚无待办条目）";
   return state.items
