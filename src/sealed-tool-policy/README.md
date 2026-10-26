@@ -1,8 +1,25 @@
-# `src/policy/` — 可证明分发（Provable Dispatch）
+# `src/sealed-tool-policy/` — 可证明分发（Provable Dispatch）
 
-子代理侧的**任务卡闸门**：与 `plan/policy`（只罩规划主会话）解耦。批准分发时签发
+子代理侧的**任务卡闸门**：与 `plan/host-policy`（只罩规划主会话）解耦。批准分发时签发
 `DispatchCapsule`，每个 `agent()` 启动前密封 `TaskPolicy`，经 fail-closed 的
 policy-gate 扩展在 `tool_call` 上执行。
+
+## ToolGuard（对外一概念）
+
+公开叙事只有一个 **ToolGuard** = **prepare** + **enforce**（见 `tool-guard.ts`）：
+
+| 面 | 符号 | 作用 |
+| --- | --- | --- |
+| prepare | `prepareAgentPolicyGate` | `agent()` 前：密封、gate 断言、计划哈希复核 |
+| enforce | `evaluateSealedToolCall` | Path A / Path B / surface 共用的唯一判定核 |
+
+**运行时双挂仍武装**（不可拆一留一）：
+
+- **Path A**：`gate-extension` → 子会话 `tool_call`
+- **Path B**：`path-b` → ALS 下 wrap `customTools.execute`
+
+tool-surface / tool-sandbox 内聚进同一叙事；sandbox 仍 opt-in，与编排
+`process-sandbox` **概念硬分**（共享仅限 `sandbox-shared` 的敏感键/docker 客户端 env）。
 
 ## 做什么
 
@@ -138,4 +155,4 @@ createCodingTools 的 read/bash/…、options.tools、systemTools、structured_o
 
 - → `infra/persistence`（runs / capsules 目录）、`infra/net/public-url`、`infra/runtime/errors`；真 host loader → `@mariozechner/pi-coding-agent` loader
 - ← `workflow/agent-call`（prepare）、`plan/artefact`（签发）、`ui/navigator/studio`（只读 sidecar）
-- **不**与 `plan/policy` 共用判定函数
+- **不**与 `plan/host-policy` 共用判定函数

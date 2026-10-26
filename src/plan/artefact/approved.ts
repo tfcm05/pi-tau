@@ -5,9 +5,9 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { listCapsuleFiles, readCapsule } from "../../policy/capsule.js";
-import { sha256Text } from "../../policy/hash.js";
-import type { DispatchCapsule } from "../../policy/types.js";
+import { listCapsuleFiles, readCapsule } from "../../sealed-tool-policy/capsule.js";
+import { verifyPlanPin } from "../../sealed-tool-policy/verify-plan-pin.js";
+import type { DispatchCapsule } from "../../sealed-tool-policy/types.js";
 import { stripTodoSection } from "./format.js";
 import { buildScriptFromArtefact, ensureTrailingNewline, readWorkflowScript } from "./materialize.js";
 import { parsePlanRefId } from "./parse.js";
@@ -102,13 +102,17 @@ export function resolveApprovedPlan(
   } catch {
     return fail(`计划文件 ${doc.path} 无法读取。`);
   }
-  if (sha256Text(planBytes) !== capsule.planRef.contentSha256) {
-    return fail(`${doc.path} 在批准后被改动。`);
-  }
-
   const script = ensureTrailingNewline(readWorkflowScript(cwd, doc.planId) ?? buildScriptFromArtefact(doc));
-  if (sha256Text(script) !== capsule.script.scriptSha256) {
-    return fail(`${doc.planId} 的 workflow.js 在批准后被改动。`);
+  const pin = verifyPlanPin({
+    expectedContentSha256: capsule.planRef.contentSha256,
+    expectedScriptSha256: capsule.script.scriptSha256,
+    planBytes,
+    scriptBytes: script,
+  });
+  if (!pin.ok) {
+    if (pin.code === "content-drift") return fail(`${doc.path} 在批准后被改动。`);
+    if (pin.code === "script-drift") return fail(`${doc.planId} 的 workflow.js 在批准后被改动。`);
+    return fail(pin.reason);
   }
   return { ok: true, doc, capsule };
 }

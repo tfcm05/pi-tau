@@ -118,6 +118,28 @@ export function getProjectLocalWorkflowSettingsPath(cwd: string): string {
  * （`<cwd>/.pi/workflows/settings.json`）→ 工作流主目录下 `projects/<key>/`
  * 下的项目覆盖。这样仓库能随项目携带默认值，而用户自己的项目覆盖仍然胜出。
  */
+/** 同 turn 内同一路径不重复整文件读。 */
+let settingsTurnCache: Map<string, WorkflowSettings> | null = null;
+/** @internal 测试：读盘次数。 */
+export let __settingsDiskReadCount = 0;
+
+export function beginSettingsTurnCache(): void {
+  settingsTurnCache = new Map();
+}
+
+export function endSettingsTurnCache(): void {
+  settingsTurnCache = null;
+}
+
+export function withSettingsTurnCache<T>(fn: () => T): T {
+  beginSettingsTurnCache();
+  try {
+    return fn();
+  } finally {
+    endSettingsTurnCache();
+  }
+}
+
 export function loadWorkflowSettings(settingsPathOrOptions?: string | WorkflowSettingsOptions): WorkflowSettings {
   const options = normalizeOptions(settingsPathOrOptions);
   const globalSettings = readSettings(options.settingsPath ?? getWorkflowSettingsPath());
@@ -147,6 +169,7 @@ export function saveWorkflowSettings(
 
   const existing = readObject(path);
   writeFileSync(path, `${JSON.stringify({ ...existing, ...normalizeSettings(settings) }, null, 2)}\n`, { encoding: "utf-8", mode: 0o600 });
+  settingsTurnCache?.delete(path);
 }
 
 /** 保存全局偏好，并同步更新现有项目覆盖（若有）。 */
@@ -165,12 +188,18 @@ function normalizeOptions(settingsPathOrOptions?: string | WorkflowSettingsOptio
 }
 
 function readSettings(path: string): WorkflowSettings {
-  if (!existsSync(path)) return {};
-  try {
-    return normalizeSettings(JSON.parse(readFileSync(path, "utf-8")));
-  } catch {
-    return {};
+  if (settingsTurnCache?.has(path)) return settingsTurnCache.get(path)!;
+  __settingsDiskReadCount += 1;
+  let result: WorkflowSettings = {};
+  if (existsSync(path)) {
+    try {
+      result = normalizeSettings(JSON.parse(readFileSync(path, "utf-8")));
+    } catch {
+      result = {};
+    }
   }
+  settingsTurnCache?.set(path, result);
+  return result;
 }
 
 function normalizeSettings(value: unknown): WorkflowSettings {

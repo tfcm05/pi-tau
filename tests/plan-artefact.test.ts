@@ -20,8 +20,8 @@ import {
 } from "../src/plan/artefact/index.js";
 import { todosRelativePath } from "../src/plan/todos/index.js";
 import type { DispatchPlan } from "../src/plan/parse/parse.js";
-import { isPlanningArtefactPath } from "../src/plan/policy/write.js";
-import { sha256Text } from "../src/policy/index.js";
+import { isPlanningArtefactPath } from "../src/plan/host-policy/write.js";
+import { sha256Text } from "../src/sealed-tool-policy/index.js";
 
 test("needsClarification: 短任务跳过，长/多子句要问", () => {
   assert.equal(needsClarification("修 bug"), false);

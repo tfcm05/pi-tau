@@ -37,7 +37,7 @@ import {
   type PolicySealBinding,
   type TaskPolicy,
   type ToolSandboxContext,
-} from "../src/policy/index.js";
+} from "../src/sealed-tool-policy/index.js";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 
 const BASE_IMAGE = process.env.DW_LIVE_DOCKER_IMAGE ?? "node:20-bookworm-slim";

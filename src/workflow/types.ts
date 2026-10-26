@@ -250,9 +250,9 @@ export interface WorkflowRunOptions extends WorkflowAgentOptions {
   /** 每个实时 agent 完成后调用，让调用方能持久化 journal。 */
   onAgentJournal?: (entry: JournalEntry) => void;
   /** P0：本次运行的 DispatchCapsule；有则 agent() 走 fail-closed 策略闸。 */
-  capsule?: import("../policy/types.js").DispatchCapsule;
+  capsule?: import("../sealed-tool-policy/types.js").DispatchCapsule;
   /** P0：策略拒绝回调（journal / navigator）。 */
-  onPolicyDenied?: (event: import("../policy/types.js").PolicyDeniedEvent) => void;
+  onPolicyDenied?: (event: import("../sealed-tool-policy/types.js").PolicyDeniedEvent) => void;
   /** 由 WorkflowManager.resume() 提供的活跃持久化 checkpoint 响应。 */
   resumeCheckpoint?: WorkflowCheckpoint;
   /** 在对外可观察之前，先持久化一次 checkpoint 转移。 */

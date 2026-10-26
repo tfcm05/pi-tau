@@ -9,7 +9,7 @@ import type { WorkflowManager } from "../../manager/index.js";
 import type { WorkflowStorage } from "../../infra/persistence/saved.js";
 import { createWebTools } from "../../workflow/patterns/research/index.js";
 import { materializePlan as materializePlanDefault, type PlanArtefact } from "../artefact/index.js";
-import { capsulesDir, writeCapsule, assertCapsulePresent } from "../../policy/index.js";
+import { capsulesDir, writeCapsule, assertCapsulePresent, verifyPlanPinHashes } from "../../sealed-tool-policy/index.js";
 import type { PlanSessionState } from "./persist.js";
 import { PLAN_HEADLESS_AUTO_DISPATCH_ENV, resolveHeadlessDispatchChoice } from "./headless.js";
 
@@ -33,7 +33,8 @@ export function bindArtefactToSession(session: PlanSessionState, doc: PlanArtefa
 
 export interface StartPlanDispatchOptions {
   /** 无 UI 自动批准时必须为 headless-auto。 */
-  issuer?: "user-approve" | "headless-auto" | "yolo-auto" | "cascade" | "auto-dispatch";
+  /** 新签发仅允许写面 issuer；旧盘 yolo-auto/cascade 只读兼容，见 APPROVED_ISSUERS。 */
+  issuer?: "user-approve" | "headless-auto" | "auto-dispatch";
   /** 测试可注入；缺省 process.env 判定。 */
   headless?: boolean;
   /** 成功通知文案：approve（缺省，批准分发）或 rerun（`/workflows run` 重跑已批准版）。 */
@@ -95,12 +96,20 @@ export async function startPlanDispatch(
   }
 
   if (options.pin) {
-    if (pack.capsule.planRef.contentSha256 !== options.pin.contentSha256) {
-      ctx.ui.notify("分发拒绝：落成后的计划内容与批准记录不一致。", "error");
-      return undefined;
-    }
-    if (pack.capsule.script.scriptSha256 !== options.pin.scriptSha256) {
-      ctx.ui.notify("分发拒绝：落成后的 workflow.js 与批准记录不一致。", "error");
+    const pin = verifyPlanPinHashes(
+      {
+        contentSha256: pack.capsule.planRef.contentSha256,
+        scriptSha256: pack.capsule.script.scriptSha256,
+      },
+      options.pin,
+    );
+    if (!pin.ok) {
+      ctx.ui.notify(
+        pin.code === "script-drift"
+          ? "分发拒绝：落成后的 workflow.js 与批准记录不一致。"
+          : "分发拒绝：落成后的计划内容与批准记录不一致。",
+        "error",
+      );
       return undefined;
     }
   }

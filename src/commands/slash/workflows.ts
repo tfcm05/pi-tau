@@ -26,9 +26,9 @@ import {
   resolveFailedForceLiveTarget,
   rerunFromFailedGate,
 } from "../../ui/navigator/fail-target.js";
-import { listDockerSandboxContainers, pruneDockerSandboxContainers } from "../../policy/docker-diagnose.js";
-import { findOrphanCapsuleIds } from "../../policy/capsule.js";
-import { capsulesDir } from "../../policy/paths.js";
+import { listDockerSandboxContainers, pruneDockerSandboxContainers } from "../../sealed-tool-policy/docker-diagnose.js";
+import { findOrphanCapsuleIds } from "../../sealed-tool-policy/capsule.js";
+import { capsulesDir } from "../../sealed-tool-policy/paths.js";
 import { parseRunRef, resolveApprovedPlan } from "../../plan/artefact/index.js";
 import { startPlanDispatch } from "../../plan/session/dispatch.js";
 
@@ -502,7 +502,14 @@ export function registerWorkflowCommands(
             },
             approved.doc,
             {
-              issuer: approved.capsule.issuer,
+              // 写面仅 user-approve|headless-auto|auto-dispatch；旧 yolo-auto/cascade 再跑用 user-approve（禁止映射 headless）
+              issuer:
+                approved.capsule.issuer === "yolo-auto" || approved.capsule.issuer === "cascade"
+                  ? "user-approve"
+                  : approved.capsule.issuer === "headless-auto" ||
+                      approved.capsule.issuer === "auto-dispatch"
+                    ? approved.capsule.issuer
+                    : "user-approve",
               notice: "rerun",
               pin: {
                 contentSha256: approved.capsule.planRef.contentSha256,

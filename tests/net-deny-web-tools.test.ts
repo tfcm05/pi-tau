@@ -3,8 +3,8 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { evaluateToolCall, isInherentNetworkTool } from "../src/policy/enforce.js";
-import type { TaskPolicy } from "../src/policy/types.js";
+import { evaluateToolCall, isInherentNetworkTool } from "../src/sealed-tool-policy/enforce.js";
+import type { TaskPolicy } from "../src/sealed-tool-policy/types.js";
 
 function denyNetPolicy(cwd: string): TaskPolicy {
   return {

@@ -161,3 +161,14 @@ export {
   DOCKER_SANDBOX_PS_FORMAT,
   type DockerSandboxListResult,
 } from "./docker-diagnose.js";
+
+export { ToolGuard } from "./tool-guard.js";
+
+export {
+  verifyPlanPin,
+  verifyPlanPinHashes,
+  type VerifyPlanPinInput,
+  type VerifyPlanPinResult,
+  type VerifyPlanPinOk,
+  type VerifyPlanPinFail,
+} from "./verify-plan-pin.js";

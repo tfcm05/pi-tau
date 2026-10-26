@@ -33,3 +33,6 @@ export {
   createToolUpdateWorkflowDisplay,
   createWidgetWorkflowDisplay,
 } from "./widget.js";
+
+export { toSnapshotLines } from "./snapshot-lines.js";
+export type { SnapshotLine, ToSnapshotLinesOptions } from "./snapshot-lines.js";

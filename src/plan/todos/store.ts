@@ -30,6 +30,38 @@ export interface LoadTodosMeta {
   migratedYoloToGates: boolean;
 }
 
+/** 同 turn 内同一路径不重复整文件读；测试可观察。 */
+let todosTurnCache: Map<string, LoadTodosMeta> | null = null;
+/** @internal 测试：累计读盘次数（含 cache miss）。 */
+export let __todosDiskReadCount = 0;
+
+export function beginTodosTurnCache(): void {
+  todosTurnCache = new Map();
+}
+
+export function endTodosTurnCache(): void {
+  todosTurnCache = null;
+}
+
+export function withTodosTurnCache<T>(fn: () => T): T {
+  beginTodosTurnCache();
+  try {
+    return fn();
+  } finally {
+    endTodosTurnCache();
+  }
+}
+
+export async function withTodosTurnCacheAsync<T>(fn: () => Promise<T>): Promise<T> {
+  beginTodosTurnCache();
+  try {
+    return await fn();
+  } finally {
+    endTodosTurnCache();
+  }
+}
+
+
 function emptyState(planId: string, rev = 0): PlanTodoState {
   return {
     v: PLAN_TODO_STATE_V,
@@ -158,8 +190,14 @@ function normalizeLoaded(
 /** 读 store；缺文件 → 空态；损坏 → 抛 TodosStoreError（面板 fail-closed）。 */
 export function loadTodosWithMeta(cwd: string, planId: string): LoadTodosMeta {
   const abs = resolve(cwd, todosRelativePath(planId));
+  if (todosTurnCache?.has(abs)) {
+    return todosTurnCache.get(abs)!;
+  }
+  __todosDiskReadCount += 1;
   if (!existsSync(abs)) {
-    return { state: emptyState(planId), clearedLegacyYolo: false, migratedYoloToGates: false };
+    const empty = { state: emptyState(planId), clearedLegacyYolo: false, migratedYoloToGates: false };
+    todosTurnCache?.set(abs, empty);
+    return empty;
   }
   let parsed: unknown;
   try {
@@ -174,7 +212,9 @@ export function loadTodosWithMeta(cwd: string, planId: string): LoadTodosMeta {
   if (needsPersist) {
     saveTodos(cwd, state);
   }
-  return { state, clearedLegacyYolo, migratedYoloToGates };
+  const meta = { state, clearedLegacyYolo, migratedYoloToGates };
+  todosTurnCache?.set(abs, meta);
+  return meta;
 }
 
 export function loadTodos(cwd: string, planId: string): PlanTodoState {
@@ -196,6 +236,7 @@ export function saveTodos(cwd: string, state: PlanTodoState): PlanTodoState {
   const abs = resolve(cwd, todosRelativePath(state.planId));
   mkdirSync(dirname(abs), { recursive: true });
   writeFileSync(abs, `${JSON.stringify(next, null, 2)}\n`, "utf8");
+  todosTurnCache?.delete(abs);
   return next;
 }
 
@@ -348,16 +389,6 @@ export function clearGates(cwd: string, planId: string): void {
   } catch {
     // 损坏或缺失：忽略（exit 仍继续）
   }
-}
-
-/** @deprecated 用 setGates / setCascade+setDispatchPerm */
-export function setYolo(cwd: string, planId: string, yolo: boolean): PlanTodoState {
-  return setGates(cwd, planId, { cascade: yolo, dispatchPerm: yolo });
-}
-
-/** @deprecated 用 clearGates */
-export function clearYolo(cwd: string, planId: string): void {
-  clearGates(cwd, planId);
 }
 
 export function formatTodosChecklistFromState(state: PlanTodoState): string {

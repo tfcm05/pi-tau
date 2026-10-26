@@ -18,7 +18,7 @@ import {
   readPolicyDenied,
   loadJournalHmacKey,
   type TaskPolicy,
-} from "../src/policy/index.js";
+} from "../src/sealed-tool-policy/index.js";
 import {
   buildStudioProjection,
   runHasPolicyDenied,

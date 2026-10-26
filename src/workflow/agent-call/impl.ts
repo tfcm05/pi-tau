@@ -44,7 +44,7 @@ import {
   bindPolicySession,
   unbindPolicySession,
   onPolicyDenied,
-} from "../../policy/index.js";
+} from "../../sealed-tool-policy/index.js";
 // 仅类型导入（编译期擦除），避免与 run.ts 形成运行时循环依赖。
 import type { RuntimeState } from "../run.js";
 

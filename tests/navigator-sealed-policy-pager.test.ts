@@ -19,7 +19,7 @@ import {
   openSealedPolicyFile,
   resolveSealedPolicyTaskKey,
 } from "../src/ui/navigator/file-pager.js";
-import { safePolicyFileStem, sealedPolicyPath } from "../src/policy/seal.js";
+import { safePolicyFileStem, sealedPolicyPath } from "../src/sealed-tool-policy/seal.js";
 import { workflowProjectPaths } from "../src/infra/persistence/paths.js";
 
 function tempProject(): { cwd: string; runsDir: string } {

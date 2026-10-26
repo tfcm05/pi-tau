@@ -6,7 +6,7 @@ import { constants as fsConstants, promises as fsp } from "node:fs";
 import { basename, join } from "node:path";
 import { workflowProjectPaths } from "../../infra/persistence/paths.js";
 import { RUN_ID_PATTERN } from "../../infra/persistence/run.js";
-import { safePolicyFileStem } from "../../policy/seal.js";
+import { safePolicyFileStem } from "../../sealed-tool-policy/seal.js";
 
 /** sidecar：扁平 .log / .policy.jsonl；sealedPolicy：runs/<id>/policies/<safe>.json */
 export type FilePagerKind = "log" | "policy" | "sealedPolicy";

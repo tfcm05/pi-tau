@@ -9,6 +9,7 @@ import type { ExtensionCommandContext, ExtensionContext } from "@earendil-works/
 import { registerWorkflowCommands } from "../src/commands/slash/workflows.js";
 import {
   loadPlanArtefact,
+  materializePlan,
   parseRunRef,
   resolveApprovedPlan,
   syncArtefactFromDispatchPlan,
@@ -19,7 +20,7 @@ import { startPlanDispatch, type StartPlanDispatchOptions } from "../src/plan/se
 import type { PlanSessionState } from "../src/plan/session/persist.js";
 import type { DispatchPlan } from "../src/plan/parse/parse.js";
 import { setTodoDone, loadTodos } from "../src/plan/todos/index.js";
-import { capsulesDir } from "../src/policy/index.js";
+import { capsulesDir, writeCapsule } from "../src/sealed-tool-policy/index.js";
 import { workflowHomeDir, workflowProjectPaths } from "../src/infra/persistence/paths.js";
 import { makeCommandRegistryPi } from "./helpers/mock-pi.js";
 import { withFakeHomeAsync } from "./helpers/fake-home.js";
@@ -67,9 +68,9 @@ async function withEnv(fn: (env: Env) => Promise<void>): Promise<void> {
           return { runId: `run-${starts.length}` };
         }),
       };
-      const storage = { save: () => ({}) } as never;
+      const storage = { save: (_entry: { name: string; description: string; script: string }) => ({}) };
       const h = makeCommandRegistryPi();
-      registerWorkflowCommands(h.pi, manager as never, { cwd, storage });
+      registerWorkflowCommands(h.pi, manager as never, { cwd, storage: storage as never });
       const handler = h.commands[0]!.handler;
       const notified: string[] = [];
       const ctx = {
@@ -80,7 +81,7 @@ async function withEnv(fn: (env: Env) => Promise<void>): Promise<void> {
       const deps = {
         getManager: () => manager as never,
         getCwd: () => cwd,
-        getStorage: () => storage,
+        getStorage: () => storage as never,
         persistSession() {},
       };
       async function dispatch(
@@ -114,6 +115,20 @@ async function withEnv(fn: (env: Env) => Promise<void>): Promise<void> {
         },
         dispatch,
         async approve(doc, issuer = "user-approve") {
+          // 旧 issuer 只种盘（读兼容夹具），不经 startPlanDispatch 写面。
+          if (issuer === "yolo-auto" || issuer === "cascade") {
+            const pack = materializePlan(doc, { projectRoot: cwd, issuer: "user-approve" });
+            assert.ok(pack.capsule, "materialize must yield capsule");
+            pack.capsule.issuer = issuer;
+            writeCapsule(capsulesDir(cwd), pack.capsule);
+            storage.save({
+              name: pack.savedName,
+              description: pack.description,
+              script: pack.script,
+            });
+            starts.length = 0;
+            return;
+          }
           const { runId } = await dispatch(doc, { issuer, headless: false });
           assert.ok(runId, "approve dispatch must start");
           starts.length = 0;

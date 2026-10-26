@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EventEmitter } from "node:events";
-import { listDockerSandboxContainers, pruneDockerSandboxContainers } from "../src/policy/docker-diagnose.js";
+import { listDockerSandboxContainers, pruneDockerSandboxContainers } from "../src/sealed-tool-policy/docker-diagnose.js";
 
 function fakeSpawn(opts: { code?: number; stdout?: string; stderr?: string; error?: Error }) {
   return ((_cmd: string, _args: string[]) => {

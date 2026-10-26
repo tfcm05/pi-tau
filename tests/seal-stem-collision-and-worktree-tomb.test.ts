@@ -21,7 +21,7 @@ import {
   safePolicyFileStem,
   sealedPolicyPath,
   writeSealedPolicy,
-} from "../src/policy/seal.js";
+} from "../src/sealed-tool-policy/seal.js";
 import {
   openSealedPolicyFile,
   resolveSealedPolicyTaskKey,

@@ -3,6 +3,7 @@
  */
 
 import { sha256Text } from "./hash.js";
+import { verifyPlanPin } from "./verify-plan-pin.js";
 import { WorkflowError, WorkflowErrorCode } from "../infra/runtime/errors.js";
 
 export function scriptSha256Of(script: string): string {
@@ -29,8 +30,12 @@ export interface ScriptRevCheckInput {
  */
 export async function assertScriptRevOrConfirm(input: ScriptRevCheckInput): Promise<void> {
   if (!input.expectedSha256) return;
+  const pin = verifyPlanPin({
+    expectedScriptSha256: input.expectedSha256,
+    scriptBytes: input.runScript,
+  });
+  if (pin.ok) return;
   const actual = scriptSha256Of(input.runScript);
-  if (actual === input.expectedSha256) return;
   const rev = input.scriptRev != null ? ` (scriptRev=${input.scriptRev})` : "";
   const message =
     `脚本内容与批准时的 capsule 不一致${rev}。` +
