@@ -73,10 +73,10 @@ resume：缺省 prefix，首个未命中（firstMiss）后全部实时。replay-
 
 ## 工具沙箱与编排沙箱的区别
 
-P2.1 的 `DW_ORCHESTRATOR_SANDBOX` 只把**编排脚本**放进沙箱；`agent()` 里的 `bash`/`read`/`write`/`edit` 仍在宿主执行。P3 另有 opt-in 的 `DW_TOOL_SANDBOX=subprocess|container`（或 `WorkflowAgentOptions.toolSandbox`），由 `agents/agent/runner.ts` 在受管 `agent()` 装配工具时接入，实现与限制见 [`../policy/README.md`](../sealed-tool-policy/README.md) 的「P3/P4」与沙箱节。两个开关互相独立，开了一个，另一个不会跟着开。
+P2.1 的 `DW_ORCHESTRATOR_SANDBOX` 只把**编排脚本**放进沙箱；`agent()` 里的 `bash`/`read`/`write`/`edit` 仍在宿主执行。P3 另有 opt-in 的 `DW_TOOL_SANDBOX=subprocess|container`（或 `WorkflowAgentOptions.toolSandbox`），由 `agents/agent/runner.ts` 在受管 `agent()` 装配工具时接入，实现与限制见 [`../sealed-tool-policy/README.md`](../sealed-tool-policy/README.md) 的「P3/P4」与沙箱节。两个开关互相独立，开了一个，另一个不会跟着开。
 
 - 工具沙箱只对带密封的受管 `agent()` 生效；没有密封、缺 docker / 缺本地镜像、模式写错 → 抛错，不降回宿主直跑。
-- `subprocess` 是轻量约束（env/cwd/生命周期），不是隔离边界；`container` 的写根是 rw 挂载，写入落在宿主磁盘；只读叠加仅写根顶层 `.git`/`.husky`/`.githooks`；细节见 [`../policy/README.md`](../sealed-tool-policy/README.md)。
+- `subprocess` 是轻量约束（env/cwd/生命周期），不是隔离边界；`container` 的写根是 rw 挂载，写入落在宿主磁盘；只读叠加仅写根顶层 `.git`/`.husky`/`.githooks`；细节见 [`../sealed-tool-policy/README.md`](../sealed-tool-policy/README.md)。
 - 调用 docker CLI 时，进程 env 里会带上 `DOCKER_HOST` 等连接变量（`dockerClientEnv`）；P2.1 的 `docker info` 探针和容器编排启动用的是同一份。这些变量只给 docker 客户端，不会进容器。
 
 ## 对外接口与依赖
