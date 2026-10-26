@@ -68,9 +68,9 @@ async function withEnv(fn: (env: Env) => Promise<void>): Promise<void> {
           return { runId: `run-${starts.length}` };
         }),
       };
-      const storage = { save: () => ({}) } as never;
+      const storage = { save: (_entry: { name: string; description: string; script: string }) => ({}) };
       const h = makeCommandRegistryPi();
-      registerWorkflowCommands(h.pi, manager as never, { cwd, storage });
+      registerWorkflowCommands(h.pi, manager as never, { cwd, storage: storage as never });
       const handler = h.commands[0]!.handler;
       const notified: string[] = [];
       const ctx = {
@@ -81,7 +81,7 @@ async function withEnv(fn: (env: Env) => Promise<void>): Promise<void> {
       const deps = {
         getManager: () => manager as never,
         getCwd: () => cwd,
-        getStorage: () => storage,
+        getStorage: () => storage as never,
         persistSession() {},
       };
       async function dispatch(
@@ -118,6 +118,7 @@ async function withEnv(fn: (env: Env) => Promise<void>): Promise<void> {
           // 旧 issuer 只种盘（读兼容夹具），不经 startPlanDispatch 写面。
           if (issuer === "yolo-auto" || issuer === "cascade") {
             const pack = materializePlan(doc, { projectRoot: cwd, issuer: "user-approve" });
+            assert.ok(pack.capsule, "materialize must yield capsule");
             pack.capsule.issuer = issuer;
             writeCapsule(capsulesDir(cwd), pack.capsule);
             storage.save({

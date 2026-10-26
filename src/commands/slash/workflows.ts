@@ -502,7 +502,14 @@ export function registerWorkflowCommands(
             },
             approved.doc,
             {
-              issuer: approved.capsule.issuer,
+              // 写面仅 user-approve|headless-auto|auto-dispatch；旧 yolo-auto/cascade 再跑用 user-approve（禁止映射 headless）
+              issuer:
+                approved.capsule.issuer === "yolo-auto" || approved.capsule.issuer === "cascade"
+                  ? "user-approve"
+                  : approved.capsule.issuer === "headless-auto" ||
+                      approved.capsule.issuer === "auto-dispatch"
+                    ? approved.capsule.issuer
+                    : "user-approve",
               notice: "rerun",
               pin: {
                 contentSha256: approved.capsule.planRef.contentSha256,

@@ -2,8 +2,6 @@
  * agent() 启动前：写密封 → 断言 gate → 返回 binding（fail-closed）。
  */
 
-import { readFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
 import { WorkflowError, WorkflowErrorCode } from "../infra/runtime/errors.js";
 import {
   assertGateExtensionConfigured,
@@ -17,8 +15,8 @@ import { writeSealedPolicy } from "./seal.js";
 import { ensurePolicyGateOnPaths, resolvePolicyGateExtensionPath } from "./paths.js";
 import type { PolicySealBinding } from "./bind.js";
 import { workflowProjectPaths } from "../infra/persistence/paths.js";
-import { sha256Json, sha256Text } from "./hash.js";
-import { stripTodoSection } from "../plan/artefact/format.js";
+import { sha256Json } from "./hash.js";
+import { verifyPlanPin } from "./verify-plan-pin.js";
 
 export async function prepareAgentPolicyGate(options: {
   capsule: DispatchCapsule;
@@ -39,21 +37,17 @@ export async function prepareAgentPolicyGate(options: {
   const policy = assertTaskPolicy(options.capsule, options.taskKey);
   const policySha256 = sha256Json(policy);
 
-  // 运行期复核计划内容哈希（可证明路径）
+  // 运行期复核计划内容哈希（可证明路径）——一律经 verifyPlanPin
   const planPath = options.capsule.planRef.path;
   if (planPath) {
-    const abs = join(options.projectRoot, planPath);
-    if (!existsSync(abs)) {
+    const pin = verifyPlanPin({
+      expectedContentSha256: options.capsule.planRef.contentSha256,
+      planPath,
+      projectRoot: options.projectRoot,
+    });
+    if (!pin.ok) {
       throw new WorkflowError(
-        `provable dispatch: plan file missing for contentSha256 check (${planPath})`,
-        WorkflowErrorCode.SCRIPT_VALIDATION_ERROR,
-        { recoverable: false },
-      );
-    }
-    const content = stripTodoSection(readFileSync(abs, "utf8"));
-    if (sha256Text(content) !== options.capsule.planRef.contentSha256) {
-      throw new WorkflowError(
-        `provable dispatch: plan contentSha256 drift (fail-closed)`,
+        `provable dispatch: ${pin.reason}`,
         WorkflowErrorCode.SCRIPT_VALIDATION_ERROR,
         { recoverable: false },
       );

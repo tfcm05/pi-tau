@@ -69,7 +69,7 @@ function counts(agents: WorkflowAgentSnapshot[]) {
 function agentLine(agent: WorkflowAgentSnapshot): Extract<SnapshotLine, { kind: "agent" }> {
   return {
     kind: "agent",
-    id: agent.id,
+    id: String(agent.id),
     status: agent.status,
     label: agent.label,
     phase: agent.phase,

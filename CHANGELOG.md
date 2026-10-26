@@ -16,3 +16,6 @@
 - Snapshot 行模型 `toSnapshotLines` → display / panel 只渲染。
 - `sandbox-shared`：敏感键名单与 docker 客户端 env 单处；编排/工具沙箱概念仍硬分。
 
+**C — 减乒乓**
+- `verifyPlanPin` / `verifyPlanPinHashes`：materialize 后 pin、批准再跑、prepare-agent、resume scriptRev 一律经此。
+- todos / settings：同 turn 缓存，禁止无故整文件双读（可观察计数）。

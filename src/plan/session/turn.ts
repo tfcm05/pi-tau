@@ -31,6 +31,7 @@ import {
   loadTodosWithMeta,
   setCascade,
   setDispatchPerm,
+  withTodosTurnCacheAsync,
   GATES_LEGACY_CLEARED_NOTIFY,
   GATES_V2_MIGRATED_NOTIFY,
 } from "../todos/index.js";
@@ -176,6 +177,14 @@ export function canAutoDispatch(
 }
 
 export async function runPlanTurn(
+  event: AgentEndEvent,
+  ctx: ExtensionContext,
+  deps: PlanTurnDeps,
+): Promise<void> {
+  return withTodosTurnCacheAsync(() => runPlanTurnUncached(event, ctx, deps));
+}
+
+async function runPlanTurnUncached(
   event: AgentEndEvent,
   ctx: ExtensionContext,
   deps: PlanTurnDeps,
