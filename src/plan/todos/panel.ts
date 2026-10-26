@@ -4,6 +4,7 @@
  */
 
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
+import { confirmWithUi } from "../../ui/confirm.js";
 import {
   advanceCurrent,
   formatGateLines,
@@ -27,9 +28,6 @@ const ACT_TOGGLE = "勾选/取消当前项";
 const ACT_NEXT = "下一项";
 const ACT_EXPORT = "导出只读摘要";
 const ACT_DONE = "完成核对";
-const ACT_CONFIRM = "确认开启";
-const ACT_CANCEL = "取消";
-
 export interface TodosPanelResult {
   state: PlanTodoState | null;
   /** 面板是否正常关闭（完成核对或取消）。 */
@@ -41,26 +39,14 @@ type PanelUI = Pick<ExtensionUIContext, "select" | "notify"> & {
   confirm?: ExtensionUIContext["confirm"];
 };
 
-async function confirmWithFallback(
-  ui: PanelUI,
-  title: string,
-  body: string,
-): Promise<boolean> {
-  if (typeof ui.confirm === "function") {
-    return Boolean(await ui.confirm(title, body));
-  }
-  const choice = await ui.select(`${title}\n${body}`, [ACT_CONFIRM, ACT_CANCEL]);
-  return choice === ACT_CONFIRM;
-}
-
 /** 弱确认：开级联（不含跳过批准框）。 */
 export async function confirmEnableCascade(ui: PanelUI): Promise<boolean> {
-  return confirmWithFallback(ui, CASCADE_ENABLE_CONFIRM_TITLE, CASCADE_ENABLE_CONFIRM_BODY);
+  return confirmWithUi(ui, CASCADE_ENABLE_CONFIRM_TITLE, CASCADE_ENABLE_CONFIRM_BODY);
 }
 
 /** 强确认：开分发权限。 */
 export async function confirmEnableDispatchPerm(ui: PanelUI): Promise<boolean> {
-  return confirmWithFallback(
+  return confirmWithUi(
     ui,
     DISPATCH_PERM_ENABLE_CONFIRM_TITLE,
     DISPATCH_PERM_ENABLE_CONFIRM_BODY,

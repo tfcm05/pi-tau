@@ -161,3 +161,5 @@ export {
   DOCKER_SANDBOX_PS_FORMAT,
   type DockerSandboxListResult,
 } from "./docker-diagnose.js";
+
+export { ToolGuard } from "./tool-guard.js";

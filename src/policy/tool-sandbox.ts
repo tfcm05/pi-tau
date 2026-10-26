@@ -32,9 +32,9 @@ import { constants as osConstants, homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import type { BashOperations, EditOperations, ReadOperations, WriteOperations } from "@earendil-works/pi-coding-agent";
 import { WorkflowError, WorkflowErrorCode } from "../infra/runtime/errors.js";
+import { dockerClientEnv } from "../workflow/sandbox-shared.js";
 import {
   buildOrchestratorChildEnv,
-  dockerClientEnv,
   dockerEnsureGone,
   dockerKillAndRm,
   probeDockerAvailable,

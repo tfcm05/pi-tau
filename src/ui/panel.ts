@@ -11,6 +11,7 @@ import {
   fmtTokenSegment,
   shorten,
   statusIcon,
+  toSnapshotLines,
   tokenFigures,
 } from "./display/index.js";
 import type { WorkflowAgentSnapshot, WorkflowSnapshot } from "../infra/runtime/snapshot.js";
@@ -134,7 +135,7 @@ export function clampMaxAgents(value: number | undefined): number {
   return Math.min(1000, Math.floor(value));
 }
 
-/** 详细模式下某次运行的按阶段 + 按代理内容行（与 renderWorkflowLines 结构一致）。 */
+/** 详细模式 body：结构来自 toSnapshotLines，此处只做中文/短 token 渲染。 */
 function renderRunBody(
   snap: WorkflowSnapshot,
   agents: WorkflowAgentSnapshot[],
@@ -142,45 +143,49 @@ function renderRunBody(
   theme: Theme,
 ): string[] {
   const dim = (t: string) => theme.fg("dim", t);
+  // 面板把缺 phase 归一成「（无阶段）」桶，避免再走平行分桶。
+  const normalized: WorkflowSnapshot = {
+    ...snap,
+    agents: agents.map((a) => (a.phase ? a : { ...a, phase: "（无阶段）" })),
+    phases: snap.phases.length
+      ? snap.phases
+      : [...new Set(agents.map((a) => a.phase || "（无阶段）"))],
+  };
+  const model = toSnapshotLines(normalized, {
+    maxAgents,
+    includeHeader: false,
+    includeUnphased: false,
+  });
   const lines: string[] = [];
-  // 按阶段分组代理，先声明的顺序在前，然后是发现顺序（与导航器一致）。
-  const order = snap.phases.length ? [...snap.phases] : [];
-  const byPhase = new Map<string, WorkflowAgentSnapshot[]>();
-  for (const a of agents) {
-    const key = a.phase ?? "（无阶段）";
-    if (!byPhase.has(key)) byPhase.set(key, []);
-    byPhase.get(key)?.push(a);
-    if (!order.includes(key)) order.push(key);
-  }
-  for (const title of order) {
-    const phaseAgents = byPhase.get(title) ?? [];
-    if (!phaseAgents.length) continue;
-    const done = phaseAgents.filter((a) => a.status === "done").length;
-    const running = phaseAgents.filter((a) => a.status === "running").length;
-    const errors = phaseAgents.filter((a) => a.status === "error").length;
-    const skipped = phaseAgents.filter((a) => a.status === "skipped").length;
-    const complete = done + errors + skipped === phaseAgents.length;
-    const marker = running > 0 || (!complete && snap.currentPhase === title) ? "▶" : complete ? "✓" : " ";
-    const phaseMeta = [
-      `${done}/${phaseAgents.length} 个 agent`,
-      running ? `${running} 运行中` : "",
-      errors ? `${errors} 错误` : "",
-      fmtTokenSegment(aggregateAgentUsage(phaseAgents), fmtTokensShort),
-    ]
-      .filter(Boolean)
-      .join(" · ");
-    lines.push(theme.fg("accent", `  ${marker} ${title}`) + dim(`  ${phaseMeta}`));
-
-    const visible = phaseAgents.slice(-maxAgents);
-    for (const a of visible) {
-      const segment = fmtTokenSegment(tokenFigures(a.tokenUsage, a.tokens), fmtTokensShort);
-      const tok = segment ? dim(` ${segment}`) : "";
-      const mdl = shortModel(a.model);
-      const model = mdl ? dim(` · ${mdl}`) : "";
-      lines.push(`    [${a.id}] ${statusIcon(a.status)} ${shorten(a.label, 40)}${tok}${model}`);
-    }
-    if (phaseAgents.length > visible.length) {
-      lines.push(dim(`    … ${phaseAgents.length - visible.length} 个更早的 agent`));
+  let phaseAgents: WorkflowAgentSnapshot[] = [];
+  for (const row of model) {
+    switch (row.kind) {
+      case "phase": {
+        phaseAgents = normalized.agents.filter((a) => a.phase === row.title);
+        const phaseMeta = [
+          `${row.done}/${row.total} 个 agent`,
+          row.running ? `${row.running} 运行中` : "",
+          row.errors ? `${row.errors} 错误` : "",
+          fmtTokenSegment(aggregateAgentUsage(phaseAgents), fmtTokensShort),
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        lines.push(theme.fg("accent", `  ${row.marker} ${row.title}`) + dim(`  ${phaseMeta}`));
+        break;
+      }
+      case "agent": {
+        const segment = fmtTokenSegment(tokenFigures(row.tokenUsage, row.tokens), fmtTokensShort);
+        const tok = segment ? dim(` ${segment}`) : "";
+        const mdl = shortModel(row.model);
+        const modelBit = mdl ? dim(` · ${mdl}`) : "";
+        lines.push(`    [${row.id}] ${statusIcon(row.status)} ${shorten(row.label, 40)}${tok}${modelBit}`);
+        break;
+      }
+      case "more":
+        lines.push(dim(`    … ${row.count} 个更早的 agent`));
+        break;
+      default:
+        break;
     }
   }
   return lines;

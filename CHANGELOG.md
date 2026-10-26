@@ -10,3 +10,9 @@
 - `startPlanDispatch` 写面 issuer 收窄为 `user-approve` | `headless-auto` | `auto-dispatch`；**禁止**新发 `yolo-auto` / `cascade`。
 - 落盘 capsule 的 `issuer ∈ {yolo-auto, cascade}` **仍计已批准**（`APPROVED_ISSUERS`）；**不**映射为 `headless-auto`。
 
+**B — ToolGuard / 确认 / Snapshot / 沙箱共享**
+- 对外一概念 `ToolGuard`（prepare+enforce）；Path A∪B 双挂仍武装，`evaluateSealedToolCall` 唯一判定核。
+- 确认复用 `ui.confirm`（`confirmWithUi` 薄封装）；无永久 ConfirmPort。
+- Snapshot 行模型 `toSnapshotLines` → display / panel 只渲染。
+- `sandbox-shared`：敏感键名单与 docker 客户端 env 单处；编排/工具沙箱概念仍硬分。
+
